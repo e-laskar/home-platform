@@ -90,3 +90,21 @@ async fn it_rejects_dimming_a_light_that_cannot_be_dimmed() {
     let message = "Kitchen does not support this command";
     assert_eq!(body, json!({ "message": message }));
 }
+
+#[tokio::test]
+async fn it_answers_only_to_its_own_addresses() {
+    let server = Server::start();
+    let port = server.url.rsplit_once(':').unwrap().1;
+    let status = |host: String, path: &'static str| {
+        let url = format!("{}{path}", server.url);
+        async move {
+            let request = reqwest::Client::new().get(url).header("host", host);
+            request.send().await.unwrap().status()
+        }
+    };
+
+    for path in ["/api/devices", "/"] {
+        assert_eq!(status(format!("evil.example:{port}"), path).await, 403);
+        assert_eq!(status(format!("localhost:{port}"), path).await, 200);
+    }
+}

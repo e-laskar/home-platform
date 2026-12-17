@@ -9,7 +9,10 @@ use tokio::{
     net::{TcpListener, TcpStream},
     time::timeout,
 };
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
+use tokio_tungstenite::{
+    MaybeTlsStream, WebSocketStream, connect_async,
+    tungstenite::{self, client::IntoClientRequest},
+};
 
 const PATIENCE: Duration = Duration::from_secs(2);
 
@@ -19,6 +22,7 @@ struct World {
     feed: Option<WebSocketStream<MaybeTlsStream<TcpStream>>>,
     shown: Value,
     reply: Option<(u16, Value)>,
+    website_status: Option<u16>,
 }
 
 impl World {
@@ -81,6 +85,13 @@ impl World {
             .unwrap();
         let status = response.status().as_u16();
         (status, response.json().await.unwrap_or(Value::Null))
+    }
+
+    fn as_seen_from(&self, website: &str) -> (String, String) {
+        let port = self.address.rsplit_once(':').unwrap().1;
+        let host = format!("{website}:{port}");
+        let origin = format!("http://{host}");
+        (host, origin)
     }
 
     async fn simulate(&self, name: &str, action: Value) {
@@ -184,6 +195,42 @@ async fn told_the_brightness_range(world: &mut World) {
 #[then(expr = "the dashboard offers no brightness control for {string}")]
 async fn no_brightness_control(world: &mut World, name: String) {
     assert_eq!(world.device(&name).get("brightness"), Some(&Value::Null));
+}
+
+#[when(expr = "a website on {string} asks to turn on {string}")]
+async fn website_turns_on(world: &mut World, website: String, name: String) {
+    let (host, origin) = world.as_seen_from(&website);
+    let path = format!("/api/devices/{}/commands", id(&name));
+    let response = reqwest::Client::new()
+        .post(format!("http://{}{path}", world.address))
+        .header("host", host)
+        .header("origin", origin)
+        .json(&json!({ "type": "turn_on" }))
+        .send()
+        .await
+        .unwrap();
+    world.website_status = Some(response.status().as_u16());
+}
+
+#[when(expr = "a website on {string} opens the live feed")]
+async fn website_opens_the_live_feed(world: &mut World, website: String) {
+    let (host, origin) = world.as_seen_from(&website);
+    let url = format!("ws://{}/api/live", world.address);
+    let mut request = url.into_client_request().unwrap();
+    request.headers_mut().insert("host", host.parse().unwrap());
+    request
+        .headers_mut()
+        .insert("origin", origin.parse().unwrap());
+    world.website_status = Some(match connect_async(request).await {
+        Ok((_, response)) => response.status().as_u16(),
+        Err(tungstenite::Error::Http(response)) => response.status().as_u16(),
+        Err(error) => panic!("the live feed could not be reached: {error}"),
+    });
+}
+
+#[then("the website is refused")]
+async fn website_is_refused(world: &mut World) {
+    assert_eq!(world.website_status, Some(403));
 }
 
 #[tokio::main]
