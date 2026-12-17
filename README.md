@@ -15,6 +15,7 @@ cargo run -p server
 
 Open <http://127.0.0.1:8080>. There is no login yet, so the server only listens on this machine.
 Change that with `HOME_PLATFORM_ADDR`, at your own risk. `HOME_PLATFORM_WEB` sets the dashboard folder.
+It answers only when reached by IP address or `localhost`, so a website cannot reach it under its own name (DNS rebinding).
 
 Act on the simulated light from outside the dashboard:
 

@@ -58,5 +58,9 @@ pub fn app(dashboard: &Path) -> Router {
         }
     });
 
-    adapter_http::router(home, feed, dashboard).merge(simulator::router(lights))
+    adapter_http::router(home, feed, dashboard)
+        .merge(simulator::router(lights))
+        .layer(axum::middleware::from_fn(
+            adapter_http::refuse_other_websites,
+        ))
 }

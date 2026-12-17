@@ -2,8 +2,10 @@
 
 mod devices;
 mod dto;
+mod host;
 mod live;
 
+pub use host::refuse_other_websites;
 pub use live::LiveFeed;
 
 use application::Home;
