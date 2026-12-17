@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import Dashboard from './Dashboard.svelte';
+import { DIM_DELAY_MS } from './Light.svelte';
 import { FakeSocket, fetchMock, installFakes, removeFakes } from './testing';
 
 beforeEach(installFakes);
@@ -141,6 +142,7 @@ test('dimming a light shows the new brightness only once the server confirms', a
 	expect(screen.getByText('On at 100%')).toBeTruthy();
 
 	await fireEvent.change(slider(), { target: { value: '40' } });
+	await vi.advanceTimersByTimeAsync(DIM_DELAY_MS);
 
 	expect(sentCommand()).toBe('{"type":"set_brightness","percent":40}');
 	expect(screen.getByText('On at 100%')).toBeTruthy();
@@ -171,6 +173,35 @@ test('the slider follows the brightness the light actually chose', async () => {
 	await vi.waitFor(() => expect(slider().value).toBe('50'));
 });
 
+test('quick slider moves send only the last brightness, once the slider settles', async () => {
+	fetchMock.mockResolvedValue(new Response(JSON.stringify(light(true, 70))));
+	render(Dashboard);
+	await serverSays(true, 100);
+
+	await fireEvent.change(slider(), { target: { value: '30' } });
+	await vi.advanceTimersByTimeAsync(DIM_DELAY_MS - 1);
+	await fireEvent.change(slider(), { target: { value: '70' } });
+	await vi.advanceTimersByTimeAsync(DIM_DELAY_MS - 1);
+	expect(fetchMock).not.toHaveBeenCalled();
+
+	await vi.advanceTimersByTimeAsync(1);
+
+	expect(fetchMock).toHaveBeenCalledOnce();
+	expect(sentCommand()).toBe('{"type":"set_brightness","percent":70}');
+});
+
+test('the brightness sent is where the slider was released, not where a new drag has taken it', async () => {
+	fetchMock.mockResolvedValue(new Response(JSON.stringify(light(true, 30))));
+	render(Dashboard);
+	await serverSays(true, 100);
+
+	await fireEvent.change(slider(), { target: { value: '30' } });
+	await fireEvent.input(slider(), { target: { value: '59' } });
+	await vi.advanceTimersByTimeAsync(DIM_DELAY_MS);
+
+	expect(sentCommand()).toBe('{"type":"set_brightness","percent":30}');
+});
+
 test('the slider cannot be used while disconnected', async () => {
 	render(Dashboard);
 	await serverSays(true, 100);
@@ -188,6 +219,16 @@ test('a light that cannot be dimmed has no slider', async () => {
 
 	expect(screen.queryByRole('slider')).toBeNull();
 	expectShownAs('On');
+});
+
+test('the slider cannot be used while the light is off, so it never turns the light on', async () => {
+	render(Dashboard);
+	await serverSays(false, 100);
+	expect(slider().disabled).toBe(true);
+
+	await serverSays(true, 100);
+
+	expect(slider().disabled).toBe(false);
 });
 
 test('a dimmable light that is off does not show a brightness', async () => {

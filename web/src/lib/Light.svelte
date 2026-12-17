@@ -1,3 +1,7 @@
+<script lang="ts" module>
+	export const DIM_DELAY_MS = 300;
+</script>
+
 <script lang="ts">
 	import { sendCommand, type Command, type Device } from './api';
 
@@ -27,10 +31,18 @@
 		switching = false;
 	}
 
-	async function dim(slider: HTMLInputElement) {
-		const confirmed = await send({ type: 'set_brightness', percent: slider.valueAsNumber });
+	async function dim(slider: HTMLInputElement, percent: number) {
+		const confirmed = await send({ type: 'set_brightness', percent });
 		// The slider already moved, so put it where the light really is.
 		slider.value = String((confirmed ?? light).brightness);
+	}
+
+	let settling: ReturnType<typeof setTimeout> | undefined;
+
+	function dimOnceSettled(slider: HTMLInputElement) {
+		const percent = slider.valueAsNumber;
+		clearTimeout(settling);
+		settling = setTimeout(() => dim(slider, percent), DIM_DELAY_MS);
 	}
 </script>
 
@@ -56,8 +68,8 @@
 			max="100"
 			value={light.brightness}
 			aria-label="{light.name} brightness"
-			disabled={!connected}
-			onchange={(event) => dim(event.currentTarget)}
+			disabled={!connected || !light.on}
+			onchange={(event) => dimOnceSettled(event.currentTarget)}
 		/>
 	{/if}
 </li>
