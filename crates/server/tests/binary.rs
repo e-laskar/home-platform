@@ -108,3 +108,25 @@ async fn it_answers_only_to_its_own_addresses() {
         assert_eq!(status(format!("localhost:{port}"), path).await, 200);
     }
 }
+
+#[tokio::test]
+async fn it_checks_the_device_before_the_brightness() {
+    let server = Server::start();
+    let dim_to_150 = |id: &'static str| {
+        let url = format!("{}/api/devices/{id}/commands", server.url);
+        async move {
+            let request = reqwest::Client::new().post(url);
+            let body = json!({ "type": "set_brightness", "percent": 150 });
+            let response = request.json(&body).send().await.unwrap();
+            let status = response.status().as_u16();
+            (status, response.json::<Value>().await.unwrap())
+        }
+    };
+
+    let unknown = json!({ "message": "Unknown device attic" });
+    assert_eq!(dim_to_150("attic").await, (404, unknown));
+    let not_dimmable = json!({ "message": "Kitchen does not support this command" });
+    assert_eq!(dim_to_150("kitchen").await, (422, not_dimmable));
+    let out_of_range = json!({ "message": "Brightness must be between 1% and 100%" });
+    assert_eq!(dim_to_150("living-room").await, (422, out_of_range));
+}

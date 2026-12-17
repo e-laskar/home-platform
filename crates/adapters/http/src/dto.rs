@@ -1,5 +1,5 @@
 use application::Home;
-use domain::{Brightness, Command, Device, InvalidBrightness, OnOff};
+use domain::{Brightness, CommandRequest, Device, OnOff};
 use serde::{Deserialize, Serialize};
 use std::time::UNIX_EPOCH;
 
@@ -41,14 +41,12 @@ pub(crate) enum CommandDto {
     SetBrightness { percent: i64 },
 }
 
-impl TryFrom<CommandDto> for Command {
-    type Error = InvalidBrightness;
-
-    fn try_from(command: CommandDto) -> Result<Self, InvalidBrightness> {
-        Ok(match command {
+impl From<CommandDto> for CommandRequest {
+    fn from(command: CommandDto) -> Self {
+        match command {
             CommandDto::TurnOn => Self::TurnOn,
             CommandDto::TurnOff => Self::TurnOff,
-            CommandDto::SetBrightness { percent } => Self::SetBrightness(Brightness::new(percent)?),
-        })
+            CommandDto::SetBrightness { percent } => Self::SetBrightness { percent },
+        }
     }
 }

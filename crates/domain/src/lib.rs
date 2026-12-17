@@ -5,7 +5,7 @@ mod device;
 mod event;
 mod light;
 
-pub use command::Command;
+pub use command::{Command, CommandRequest, Refusal};
 pub use device::{Device, DeviceId, State};
 pub use event::Event;
 pub use light::{Brightness, InvalidBrightness, LightValue, OnOff};

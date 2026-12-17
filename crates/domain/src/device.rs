@@ -1,4 +1,4 @@
-use crate::{Command, Event, LightValue};
+use crate::{Brightness, Command, CommandRequest, Event, LightValue, Refusal};
 use std::time::SystemTime;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -51,11 +51,14 @@ impl Device {
         self.state
     }
 
-    /// Whether the device has the capability this command needs.
-    pub fn supports(&self, command: Command) -> bool {
-        match command {
-            Command::TurnOn | Command::TurnOff => true,
-            Command::SetBrightness(_) => self.dimmable,
+    pub fn command_for(&self, request: CommandRequest) -> Result<Command, Refusal> {
+        match request {
+            CommandRequest::TurnOn => Ok(Command::TurnOn),
+            CommandRequest::TurnOff => Ok(Command::TurnOff),
+            CommandRequest::SetBrightness { .. } if !self.dimmable => Err(Refusal::NotSupported),
+            CommandRequest::SetBrightness { percent } => Brightness::new(percent)
+                .map(Command::SetBrightness)
+                .map_err(Refusal::InvalidBrightness),
         }
     }
 
@@ -78,7 +81,7 @@ impl Device {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Brightness, OnOff};
+    use crate::{InvalidBrightness, OnOff};
     use std::time::Duration;
 
     fn at(seconds: u64, on_off: OnOff) -> State {
@@ -129,14 +132,35 @@ mod tests {
         Device::new(DeviceId::new("living-room"), "Living room", state)
     }
 
+    fn dim_to(percent: i64) -> CommandRequest {
+        CommandRequest::SetBrightness { percent }
+    }
+
     #[test]
     fn only_a_light_created_with_a_brightness_can_be_dimmed() {
-        let dim = Command::SetBrightness(Brightness::FULL);
         let light = kitchen();
-        assert!(light.supports(Command::TurnOn) && light.supports(Command::TurnOff));
-        assert!(!light.supports(dim));
+        assert_eq!(
+            light.command_for(CommandRequest::TurnOn),
+            Ok(Command::TurnOn)
+        );
+        assert_eq!(
+            light.command_for(CommandRequest::TurnOff),
+            Ok(Command::TurnOff)
+        );
+        assert_eq!(light.command_for(dim_to(40)), Err(Refusal::NotSupported));
 
-        assert!(living_room().supports(dim));
+        let forty = Command::SetBrightness(Brightness::new(40).unwrap());
+        assert_eq!(living_room().command_for(dim_to(40)), Ok(forty));
+    }
+
+    #[test]
+    fn a_light_says_it_cannot_be_dimmed_before_checking_the_brightness() {
+        let out_of_range = Err(Refusal::InvalidBrightness(InvalidBrightness));
+        assert_eq!(
+            kitchen().command_for(dim_to(150)),
+            Err(Refusal::NotSupported)
+        );
+        assert_eq!(living_room().command_for(dim_to(150)), out_of_range);
     }
 
     #[test]
@@ -147,7 +171,7 @@ mod tests {
         light.record(at(2, OnOff::Off));
 
         assert_eq!(light.state(), dimmed(at(2, OnOff::Off), 40));
-        assert!(light.supports(Command::SetBrightness(Brightness::FULL)));
+        assert!(light.command_for(dim_to(100)).is_ok());
     }
 
     #[test]
@@ -158,6 +182,6 @@ mod tests {
 
         assert_eq!(light.state(), at(1, OnOff::Off));
         assert_eq!(event, None);
-        assert!(!light.supports(Command::SetBrightness(Brightness::FULL)));
+        assert_eq!(light.command_for(dim_to(100)), Err(Refusal::NotSupported));
     }
 }

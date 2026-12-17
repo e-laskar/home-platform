@@ -2,7 +2,7 @@
 
 pub mod ports;
 
-use domain::{Command, Device, DeviceId, LightValue, State};
+use domain::{CommandRequest, Device, DeviceId, InvalidBrightness, LightValue, Refusal, State};
 use ports::{Clock, DeviceGateway, DeviceRepository, EventPublisher, NoResponse};
 use std::{
     fmt,
@@ -13,6 +13,7 @@ use std::{
 pub enum Error {
     UnknownDevice(DeviceId),
     NotSupported { name: String },
+    InvalidBrightness(InvalidBrightness),
     DidNotRespond { name: String },
 }
 
@@ -21,6 +22,7 @@ impl fmt::Display for Error {
         match self {
             Self::UnknownDevice(id) => write!(f, "Unknown device {}", id.as_str()),
             Self::NotSupported { name } => write!(f, "{name} does not support this command"),
+            Self::InvalidBrightness(invalid) => invalid.fmt(f),
             Self::DidNotRespond { name } => write!(f, "{name} did not respond"),
         }
     }
@@ -59,13 +61,20 @@ impl Home {
     }
 
     /// Sends a command, and records the new state only once the device confirms it.
-    pub async fn send_command(&self, id: &DeviceId, command: Command) -> Result<Device, Error> {
+    pub async fn send_command(
+        &self,
+        id: &DeviceId,
+        request: CommandRequest,
+    ) -> Result<Device, Error> {
         let device = self.find(id)?;
-        if !device.supports(command) {
-            return Err(Error::NotSupported {
-                name: device.name().to_owned(),
-            });
-        }
+        let command = device
+            .command_for(request)
+            .map_err(|refusal| match refusal {
+                Refusal::NotSupported => Error::NotSupported {
+                    name: device.name().to_owned(),
+                },
+                Refusal::InvalidBrightness(invalid) => Error::InvalidBrightness(invalid),
+            })?;
         let confirmed =
             self.gateway
                 .send(id, command)
