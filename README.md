@@ -2,7 +2,7 @@
 
 Local-first home automation. It runs on your own server or Raspberry Pi and sends nothing to the cloud.
 
-Status: step 1, one simulated light controlled from the dashboard.
+Status: step 2 in progress. Two simulated lights are controlled from the dashboard, and one can be dimmed.
 
 ## Run
 
@@ -46,6 +46,7 @@ cargo mutants --workspace
 A `MISSED` (Rust) or `Survived` (Stryker) mutant is a bug no test would notice: improve a test, or remove the code if nothing needs it.
 If the change truly makes no difference, ignore it with a comment that says why.
 
+Stryker uses four workers, because more can overload a small machine and make tests time out, which counts as caught.
 Rust builds go to the temporary folder. If `/tmp` is small, set `TMPDIR` to a folder on disk.
 CI mutates the changed Rust lines of each pull request, all Rust code on `main`, and the whole dashboard every time.
 

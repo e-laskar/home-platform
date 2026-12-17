@@ -10,7 +10,7 @@ use application::{
     ports::{Clock, DeviceRepository},
 };
 use axum::Router;
-use domain::{Device, DeviceId, OnOff, State};
+use domain::{Brightness, Device, DeviceId, LightValue, OnOff, State};
 use std::{path::Path, sync::Arc, thread, time::SystemTime};
 
 struct SystemClock;
@@ -21,17 +21,25 @@ impl Clock for SystemClock {
     }
 }
 
-/// Builds the whole platform with one simulated light, "Kitchen".
+/// Builds the whole platform with simulated lights: "Kitchen", and "Living room" which can be dimmed.
 pub fn app(dashboard: &Path) -> Router {
-    let kitchen = DeviceId::new("kitchen");
     let devices = InMemoryDevices::default();
-    let off = State {
-        value: OnOff::Off,
-        reported_at: SystemClock.now(),
-    };
-    devices.save(Device::new(kitchen.clone(), "Kitchen", off));
+    let simulated = [
+        ("kitchen", "Kitchen", None),
+        ("living-room", "Living room", Some(Brightness::FULL)),
+    ]
+    .map(|(id, name, brightness)| {
+        let id = DeviceId::new(id);
+        let value = LightValue {
+            on_off: OnOff::Off,
+            brightness,
+        };
+        let reported_at = SystemClock.now();
+        devices.save(Device::new(id.clone(), name, State { value, reported_at }));
+        (id, value)
+    });
 
-    let (lights, reports) = SimulatedLights::new([kitchen]);
+    let (lights, reports) = SimulatedLights::new(simulated);
     let lights = Arc::new(lights);
     let feed = LiveFeed::default();
     let home = Arc::new(Home::new(

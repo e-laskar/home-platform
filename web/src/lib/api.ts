@@ -3,20 +3,27 @@ export type Device = {
 	id: string;
 	name: string;
 	on: boolean;
+	/** Percentage, or null if the light cannot be dimmed. */
+	brightness: number | null;
 	/** Milliseconds since the Unix epoch. */
 	reportedAt: number;
 };
 
+export type Command =
+	| { type: 'turn_on' }
+	| { type: 'turn_off' }
+	| { type: 'set_brightness'; percent: number };
+
 const RETRY_MS = 1000;
 
-/** Sends a command. Throws an Error with a readable message if it failed. */
-export async function sendCommand(id: string, type: 'turn_on' | 'turn_off'): Promise<void> {
+/** Returns the state the device confirmed. Throws an Error with a readable message if it failed. */
+export async function sendCommand(id: string, command: Command): Promise<Device> {
 	let response: Response;
 	try {
 		response = await fetch(`/api/devices/${encodeURIComponent(id)}/commands`, {
 			method: 'POST',
 			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({ type })
+			body: JSON.stringify(command)
 		});
 	} catch {
 		throw new Error('The server cannot be reached');
@@ -26,6 +33,7 @@ export async function sendCommand(id: string, type: 'turn_on' | 'turn_off'): Pro
 		const body = await response.json().catch(() => null);
 		throw new Error(body?.message ?? 'The command failed');
 	}
+	return response.json();
 }
 
 /**

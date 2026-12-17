@@ -11,7 +11,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use domain::{Command, Device, DeviceId, Event, OnOff};
+use domain::{Brightness, Command, Device, DeviceId, Event, InvalidBrightness, OnOff};
 use serde::{Deserialize, Serialize};
 use std::{path::Path as FilePath, sync::Arc, time::UNIX_EPOCH};
 use tokio::sync::broadcast::{self, error::RecvError};
@@ -40,17 +40,21 @@ struct DeviceDto {
     id: String,
     name: String,
     on: bool,
+    /// Percentage, or null if the light cannot be dimmed.
+    brightness: Option<u8>,
     /// Milliseconds since the Unix epoch.
     reported_at: u64,
 }
 
 impl From<Device> for DeviceDto {
     fn from(device: Device) -> Self {
-        let since_epoch = device.state().reported_at.duration_since(UNIX_EPOCH);
+        let domain::State { value, reported_at } = device.state();
+        let since_epoch = reported_at.duration_since(UNIX_EPOCH);
         Self {
             id: device.id().as_str().to_owned(),
             name: device.name().to_owned(),
-            on: device.state().value == OnOff::On,
+            on: value.on_off == OnOff::On,
+            brightness: value.brightness.map(Brightness::percent),
             reported_at: since_epoch.map_or(0, |elapsed| elapsed.as_millis() as u64),
         }
     }
@@ -61,14 +65,18 @@ impl From<Device> for DeviceDto {
 enum CommandDto {
     TurnOn,
     TurnOff,
+    SetBrightness { percent: i64 },
 }
 
-impl From<CommandDto> for Command {
-    fn from(command: CommandDto) -> Self {
-        match command {
+impl TryFrom<CommandDto> for Command {
+    type Error = InvalidBrightness;
+
+    fn try_from(command: CommandDto) -> Result<Self, InvalidBrightness> {
+        Ok(match command {
             CommandDto::TurnOn => Self::TurnOn,
             CommandDto::TurnOff => Self::TurnOff,
-        }
+            CommandDto::SetBrightness { percent } => Self::SetBrightness(Brightness::new(percent)?),
+        })
     }
 }
 
@@ -100,21 +108,26 @@ async fn send_command(
     Path(id): Path<String>,
     Json(command): Json<CommandDto>,
 ) -> Response {
-    match api
-        .home
-        .send_command(&DeviceId::new(id), command.into())
-        .await
-    {
+    let Ok(command) = Command::try_from(command) else {
+        let message = "Brightness must be between 1% and 100%";
+        return failure(StatusCode::UNPROCESSABLE_ENTITY, message);
+    };
+    match api.home.send_command(&DeviceId::new(id), command).await {
         Ok(device) => Json(DeviceDto::from(device)).into_response(),
         Err(error) => {
             let status = match error {
                 Error::UnknownDevice(_) => StatusCode::NOT_FOUND,
+                Error::NotSupported { .. } => StatusCode::UNPROCESSABLE_ENTITY,
                 Error::DidNotRespond { .. } => StatusCode::GATEWAY_TIMEOUT,
             };
-            let body = serde_json::json!({ "message": error.to_string() });
-            (status, Json(body)).into_response()
+            failure(status, &error.to_string())
         }
     }
+}
+
+fn failure(status: StatusCode, message: &str) -> Response {
+    let body = serde_json::json!({ "message": message });
+    (status, Json(body)).into_response()
 }
 
 async fn live(State(api): State<Api>, headers: HeaderMap, upgrade: WebSocketUpgrade) -> Response {

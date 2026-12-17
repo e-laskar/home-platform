@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import Dashboard from './Dashboard.svelte';
+import { DIM_DELAY_MS } from './Light.svelte';
 import { FakeSocket, fetchMock, installFakes, removeFakes } from './testing';
 
 beforeEach(installFakes);
@@ -10,8 +11,16 @@ afterEach(() => {
 	removeFakes();
 });
 
-async function serverSays(on: boolean) {
-	const data = JSON.stringify([{ id: 'kitchen', name: 'Kitchen', on, reportedAt: 0 }]);
+const light = (on: boolean, brightness: number | null = null) => ({
+	id: 'kitchen',
+	name: 'Kitchen',
+	on,
+	brightness,
+	reportedAt: 0
+});
+
+async function serverSays(on: boolean, brightness?: number) {
+	const data = JSON.stringify([light(on, brightness)]);
 	FakeSocket.latest.onmessage!({ data });
 	await tick();
 }
@@ -41,7 +50,7 @@ test('it says it is connecting until the first update', async () => {
 });
 
 test('turning on a light shows it as on only once the server confirms', async () => {
-	fetchMock.mockResolvedValue(new Response('{}'));
+	fetchMock.mockResolvedValue(new Response(JSON.stringify(light(true))));
 	render(Dashboard);
 	await serverSays(false);
 
@@ -55,7 +64,7 @@ test('turning on a light shows it as on only once the server confirms', async ()
 });
 
 test('a light that is on can be turned off', async () => {
-	fetchMock.mockResolvedValue(new Response('{}'));
+	fetchMock.mockResolvedValue(new Response(JSON.stringify(light(true))));
 	render(Dashboard);
 	await serverSays(true);
 
@@ -74,7 +83,7 @@ test('the switch cannot be used again until the command is answered', async () =
 	await fireEvent.click(kitchen());
 	expectBusy(true);
 
-	answer(new Response('{}'));
+	answer(new Response(JSON.stringify(light(true))));
 	await vi.waitFor(() => expectBusy(false));
 });
 
@@ -101,7 +110,7 @@ test('a light that does not respond is reported and still shown as off', async (
 	expectShownAs('Off');
 	expectBusy(false);
 
-	fetchMock.mockResolvedValueOnce(new Response('{}'));
+	fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(light(true))));
 	await fireEvent.click(kitchen());
 	expect(screen.queryByRole('alert')).toBeNull();
 });
@@ -121,4 +130,125 @@ test('a lost connection is announced and then recovered', async () => {
 	expect(screen.queryByText(/Connection lost/)).toBeNull();
 	expect(kitchen().disabled).toBe(false);
 	expectShownAs('On');
+});
+
+const slider = () => screen.getByRole<HTMLInputElement>('slider', { name: 'Kitchen brightness' });
+
+test('dimming a light shows the new brightness only once the server confirms', async () => {
+	fetchMock.mockResolvedValue(new Response(JSON.stringify(light(true, 40))));
+	render(Dashboard);
+	await serverSays(true, 100);
+	expect([slider().min, slider().max, slider().value]).toEqual(['1', '100', '100']);
+	expect(screen.getByText('On at 100%')).toBeTruthy();
+
+	await fireEvent.change(slider(), { target: { value: '40' } });
+	await vi.advanceTimersByTimeAsync(DIM_DELAY_MS);
+
+	expect(sentCommand()).toBe('{"type":"set_brightness","percent":40}');
+	expect(screen.getByText('On at 100%')).toBeTruthy();
+	await serverSays(true, 40);
+	expect(screen.getByText('On at 40%')).toBeTruthy();
+	expect(slider().value).toBe('40');
+});
+
+test('the slider goes back if the light does not respond', async () => {
+	const body = '{"message":"Kitchen did not respond"}';
+	fetchMock.mockResolvedValue(new Response(body, { status: 504 }));
+	render(Dashboard);
+	await serverSays(true, 100);
+
+	await fireEvent.change(slider(), { target: { value: '40' } });
+
+	await vi.waitFor(() => expect(slider().value).toBe('100'));
+	expect(screen.getByRole('alert').textContent).toBe('Kitchen did not respond');
+});
+
+test('the slider follows the brightness the light actually chose', async () => {
+	fetchMock.mockResolvedValue(new Response(JSON.stringify(light(true, 50))));
+	render(Dashboard);
+	await serverSays(true, 100);
+
+	await fireEvent.change(slider(), { target: { value: '40' } });
+
+	await vi.waitFor(() => expect(slider().value).toBe('50'));
+});
+
+test('quick slider moves send only the last brightness, once the slider settles', async () => {
+	fetchMock.mockResolvedValue(new Response(JSON.stringify(light(true, 70))));
+	render(Dashboard);
+	await serverSays(true, 100);
+
+	await fireEvent.change(slider(), { target: { value: '30' } });
+	await vi.advanceTimersByTimeAsync(DIM_DELAY_MS - 1);
+	await fireEvent.change(slider(), { target: { value: '70' } });
+	await vi.advanceTimersByTimeAsync(DIM_DELAY_MS - 1);
+	expect(fetchMock).not.toHaveBeenCalled();
+
+	await vi.advanceTimersByTimeAsync(1);
+
+	expect(fetchMock).toHaveBeenCalledOnce();
+	expect(sentCommand()).toBe('{"type":"set_brightness","percent":70}');
+});
+
+test('the brightness sent is where the slider was released, not where a new drag has taken it', async () => {
+	fetchMock.mockResolvedValue(new Response(JSON.stringify(light(true, 30))));
+	render(Dashboard);
+	await serverSays(true, 100);
+
+	await fireEvent.change(slider(), { target: { value: '30' } });
+	await fireEvent.input(slider(), { target: { value: '59' } });
+	await vi.advanceTimersByTimeAsync(DIM_DELAY_MS);
+
+	expect(sentCommand()).toBe('{"type":"set_brightness","percent":30}');
+});
+
+test('the slider cannot be used while disconnected', async () => {
+	render(Dashboard);
+	await serverSays(true, 100);
+	expect(slider().disabled).toBe(false);
+
+	FakeSocket.latest.onclose!();
+	await tick();
+
+	expect(slider().disabled).toBe(true);
+});
+
+test('a light that cannot be dimmed has no slider', async () => {
+	render(Dashboard);
+	await serverSays(true);
+
+	expect(screen.queryByRole('slider')).toBeNull();
+	expectShownAs('On');
+});
+
+test.each([
+	['is turned off', () => serverSays(false, 100)],
+	['loses the connection', async () => FakeSocket.latest.onclose!()],
+	['is no longer listed', async () => FakeSocket.latest.onmessage!({ data: '[]' })]
+])('a pending brightness is dropped if the light %s before the slider settles', async (_, change) => {
+	render(Dashboard);
+	await serverSays(true, 100);
+	await fireEvent.change(slider(), { target: { value: '40' } });
+
+	await change();
+	await vi.advanceTimersByTimeAsync(DIM_DELAY_MS);
+
+	expect(fetchMock).not.toHaveBeenCalled();
+});
+
+test('the slider cannot be used while the light is off, so it never turns the light on', async () => {
+	render(Dashboard);
+	await serverSays(false, 100);
+	expect(slider().disabled).toBe(true);
+
+	await serverSays(true, 100);
+
+	expect(slider().disabled).toBe(false);
+});
+
+test('a dimmable light that is off does not show a brightness', async () => {
+	render(Dashboard);
+	await serverSays(false, 100);
+
+	expectShownAs('Off');
 });

@@ -22,10 +22,40 @@ pub enum OnOff {
     Off,
 }
 
-/// Last known value of a capability, and when the device reported it.
+/// Value of the `Brightness` capability, from 1% to 100%. Off is `OnOff::Off`, not 0%.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Brightness(u8);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidBrightness;
+
+impl Brightness {
+    pub const FULL: Self = Self(100);
+
+    pub fn new(percent: i64) -> Result<Self, InvalidBrightness> {
+        match u8::try_from(percent) {
+            Ok(percent @ 1..=100) => Ok(Self(percent)),
+            _ => Err(InvalidBrightness),
+        }
+    }
+
+    pub fn percent(self) -> u8 {
+        self.0
+    }
+}
+
+/// What a light reports about itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LightValue {
+    pub on_off: OnOff,
+    /// `None` if the light cannot be dimmed.
+    pub brightness: Option<Brightness>,
+}
+
+/// Last known value of a device, and when the device reported it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct State {
-    pub value: OnOff,
+    pub value: LightValue,
     pub reported_at: SystemTime,
 }
 
@@ -34,6 +64,8 @@ pub struct State {
 pub enum Command {
     TurnOn,
     TurnOff,
+    /// Also turns the light on.
+    SetBrightness(Brightness),
 }
 
 /// A fact that already happened.
@@ -70,6 +102,14 @@ impl Device {
         self.state
     }
 
+    /// Whether the device has the capability this command needs.
+    pub fn supports(&self, command: Command) -> bool {
+        match command {
+            Command::TurnOn | Command::TurnOff => true,
+            Command::SetBrightness(_) => self.state.value.brightness.is_some(),
+        }
+    }
+
     /// Records what the device reported. Returns an event only if the value changed.
     pub fn record(&mut self, reported: State) -> Option<Event> {
         let changed = self.state.value != reported.value;
@@ -86,9 +126,12 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
-    fn at(seconds: u64, value: OnOff) -> State {
+    fn at(seconds: u64, on_off: OnOff) -> State {
         State {
-            value,
+            value: LightValue {
+                on_off,
+                brightness: None,
+            },
             reported_at: SystemTime::UNIX_EPOCH + Duration::from_secs(seconds),
         }
     }
@@ -119,5 +162,30 @@ mod tests {
 
         assert_eq!(light.record(at(5, OnOff::Off)), None);
         assert_eq!(light.state(), at(5, OnOff::Off));
+    }
+
+    #[test]
+    fn brightness_goes_from_1_to_100_percent() {
+        for percent in [1, 100] {
+            let brightness = Brightness::new(percent).unwrap();
+            assert_eq!(i64::from(brightness.percent()), percent);
+        }
+        for percent in [-1, 0, 101, 256 + 50] {
+            assert_eq!(Brightness::new(percent), Err(InvalidBrightness));
+        }
+    }
+
+    #[test]
+    fn only_a_light_with_brightness_can_be_dimmed() {
+        let dim = Command::SetBrightness(Brightness::FULL);
+        let mut light = kitchen();
+        assert!(light.supports(Command::TurnOn) && light.supports(Command::TurnOff));
+        assert!(!light.supports(dim));
+
+        let mut dimmable = at(1, OnOff::Off);
+        dimmable.value.brightness = Some(Brightness::FULL);
+        light.record(dimmable);
+
+        assert!(light.supports(dim));
     }
 }

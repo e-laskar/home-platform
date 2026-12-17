@@ -2,7 +2,7 @@
 
 pub mod ports;
 
-use domain::{Command, Device, DeviceId, OnOff, State};
+use domain::{Command, Device, DeviceId, LightValue, State};
 use ports::{Clock, DeviceGateway, DeviceRepository, EventPublisher, NoResponse};
 use std::{
     fmt,
@@ -12,6 +12,7 @@ use std::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
     UnknownDevice(DeviceId),
+    NotSupported { name: String },
     DidNotRespond { name: String },
 }
 
@@ -19,6 +20,7 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::UnknownDevice(id) => write!(f, "Unknown device {}", id.as_str()),
+            Self::NotSupported { name } => write!(f, "{name} does not support this command"),
             Self::DidNotRespond { name } => write!(f, "{name} did not respond"),
         }
     }
@@ -59,6 +61,11 @@ impl Home {
     /// Sends a command, and records the new state only once the device confirms it.
     pub async fn send_command(&self, id: &DeviceId, command: Command) -> Result<Device, Error> {
         let device = self.find(id)?;
+        if !device.supports(command) {
+            return Err(Error::NotSupported {
+                name: device.name().to_owned(),
+            });
+        }
         let confirmed =
             self.gateway
                 .send(id, command)
@@ -70,7 +77,7 @@ impl Home {
     }
 
     /// Records a value reported by a device, whatever caused the change.
-    pub fn record_state(&self, id: &DeviceId, value: OnOff) -> Result<Device, Error> {
+    pub fn record_state(&self, id: &DeviceId, value: LightValue) -> Result<Device, Error> {
         let _guard = self
             .recording
             .lock()
