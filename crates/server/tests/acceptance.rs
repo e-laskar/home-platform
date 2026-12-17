@@ -22,12 +22,14 @@ struct World {
 }
 
 impl World {
-    async fn open_dashboard(&mut self) {
+    async fn start_server(&mut self) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         self.address = listener.local_addr().unwrap().to_string();
         let app = server::app(Path::new("no-dashboard-files"));
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    }
 
+    async fn open_dashboard(&mut self) {
         let (feed, _) = connect_async(format!("ws://{}/api/live", self.address))
             .await
             .unwrap();
@@ -45,10 +47,29 @@ impl World {
         self.shown = serde_json::from_str(message.to_text().unwrap()).unwrap();
     }
 
-    fn shows(&self, name: &str, value: &str) -> bool {
+    fn device(&self, name: &str) -> &Value {
         let devices = self.shown.as_array().unwrap();
         let device = devices.iter().find(|device| device["name"] == name);
-        device.expect("the device is listed")["on"] == json!(value == "on")
+        device.expect("the device is listed")
+    }
+
+    fn shows(&self, name: &str, value: &str) -> bool {
+        self.device(name)["on"] == json!(value == "on")
+    }
+
+    fn shows_on_at(&self, name: &str, percent: i64) -> bool {
+        self.shows(name, "on") && self.device(name)["brightness"] == json!(percent)
+    }
+
+    async fn expect_no_update(&mut self) {
+        let feed = self.feed.as_mut().expect("the dashboard is open");
+        let update = timeout(Duration::from_millis(200), feed.next()).await;
+        assert!(update.is_err(), "unexpected update: {update:?}");
+    }
+
+    async fn command(&mut self, name: &str, command: Value) {
+        let path = format!("/api/devices/{}/commands", id(name));
+        self.reply = Some(self.post(&path, command).await);
     }
 
     async fn post(&self, path: &str, body: Value) -> (u16, Value) {
@@ -63,14 +84,19 @@ impl World {
     }
 
     async fn simulate(&self, name: &str, action: Value) {
-        let path = format!("/api/simulator/{}", name.to_lowercase());
+        let path = format!("/api/simulator/{}", id(name));
         assert_eq!(self.post(&path, action).await.0, 204);
     }
+}
+
+fn id(name: &str) -> String {
+    name.to_lowercase().replace(' ', "-")
 }
 
 #[given(expr = "a simulated light {string} that is off")]
 #[given(expr = "the dashboard shows {string} as off")]
 async fn light_is_off(world: &mut World, name: String) {
+    world.start_server().await;
     world.open_dashboard().await;
     assert!(world.shows(&name, "off"));
 }
@@ -84,8 +110,7 @@ async fn light_is_unreachable(world: &mut World, name: String) {
 
 #[when(expr = "I turn on {string}")]
 async fn turn_on(world: &mut World, name: String) {
-    let path = format!("/api/devices/{}/commands", name.to_lowercase());
-    world.reply = Some(world.post(&path, json!({ "type": "turn_on" })).await);
+    world.command(&name, json!({ "type": "turn_on" })).await;
 }
 
 #[when(expr = "{string} is switched on at the wall")]
@@ -110,10 +135,55 @@ async fn told_no_response(world: &mut World, name: String) {
 
 #[then(expr = "the dashboard still shows {string} as off")]
 async fn still_shown_as_off(world: &mut World, name: String) {
-    let feed = world.feed.as_mut().expect("the dashboard is open");
-    let update = timeout(Duration::from_millis(200), feed.next()).await;
-    assert!(update.is_err(), "unexpected update: {update:?}");
+    world.expect_no_update().await;
     assert!(world.shows(&name, "off"));
+}
+
+#[given(expr = "a simulated dimmable light {string} that is on at {int}%")]
+async fn dimmable_light_is_on(world: &mut World, name: String, percent: i64) {
+    light_is_off(world, name.clone()).await;
+    switched_on_at_the_wall(world, name.clone()).await;
+    shown_as_on_at(world, name, percent).await;
+}
+
+#[given(expr = "a simulated light {string} that only turns on and off")]
+async fn light_only_turns_on_and_off(world: &mut World, _name: String) {
+    world.start_server().await;
+}
+
+#[when("I open the dashboard")]
+async fn open_the_dashboard(world: &mut World) {
+    world.open_dashboard().await;
+}
+
+#[when(expr = "I set the brightness of {string} to {int}%")]
+async fn set_brightness(world: &mut World, name: String, percent: i64) {
+    let command = json!({ "type": "set_brightness", "percent": percent });
+    world.command(&name, command).await;
+}
+
+#[then(expr = "the dashboard shows {string} as on at {int}%")]
+async fn shown_as_on_at(world: &mut World, name: String, percent: i64) {
+    while !world.shows_on_at(&name, percent) {
+        world.next_update().await;
+    }
+}
+
+#[then(expr = "the dashboard still shows {string} as on at {int}%")]
+async fn still_shown_as_on_at(world: &mut World, name: String, percent: i64) {
+    world.expect_no_update().await;
+    assert!(world.shows_on_at(&name, percent));
+}
+
+#[then("I am told brightness must be between 1% and 100%")]
+async fn told_the_brightness_range(world: &mut World) {
+    let expected = json!({ "message": "Brightness must be between 1% and 100%" });
+    assert_eq!(world.reply, Some((422, expected)));
+}
+
+#[then(expr = "the dashboard offers no brightness control for {string}")]
+async fn no_brightness_control(world: &mut World, name: String) {
+    assert_eq!(world.device(&name).get("brightness"), Some(&Value::Null));
 }
 
 #[tokio::main]
