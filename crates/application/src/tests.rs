@@ -1,6 +1,6 @@
 use super::*;
 use domain::{Brightness, Command, CommandRequest, Event, OnOff};
-use ports::BoxFuture;
+use ports::{BoxFuture, StorageFailed};
 use std::{
     future::Future,
     pin::pin,
@@ -32,14 +32,33 @@ impl DeviceGateway for FakeGateway {
 struct OneDevice(Mutex<Device>);
 
 impl DeviceRepository for OneDevice {
-    fn all(&self) -> Vec<Device> {
-        vec![self.0.lock().unwrap().clone()]
+    fn all(&self) -> Result<Vec<Device>, StorageFailed> {
+        Ok(vec![self.0.lock().unwrap().clone()])
     }
-    fn find(&self, id: &DeviceId) -> Option<Device> {
-        self.all().into_iter().find(|device| device.id() == id)
+    fn find(&self, id: &DeviceId) -> Result<Option<Device>, StorageFailed> {
+        Ok(self.all()?.into_iter().find(|device| device.id() == id))
     }
-    fn save(&self, device: Device) {
+    fn save(&self, device: Device) -> Result<(), StorageFailed> {
         *self.0.lock().unwrap() = device;
+        Ok(())
+    }
+}
+
+struct FailingStorage;
+
+impl DeviceRepository for FailingStorage {
+    fn all(&self) -> Result<Vec<Device>, StorageFailed> {
+        Err(StorageFailed("disk is full".into()))
+    }
+    fn find(&self, id: &DeviceId) -> Result<Option<Device>, StorageFailed> {
+        let off = State {
+            value: OFF,
+            reported_at: SystemTime::UNIX_EPOCH,
+        };
+        Ok(Some(Device::new(id.clone(), "Kitchen", off)))
+    }
+    fn save(&self, _: Device) -> Result<(), StorageFailed> {
+        Err(StorageFailed("disk is full".into()))
     }
 }
 
@@ -102,7 +121,7 @@ fn a_confirmed_command_updates_state_and_publishes_an_event() {
 
     assert_eq!(device.state().value, ON);
     assert_eq!(device.state().reported_at, FixedClock.now());
-    assert_eq!(home.devices(), vec![device]);
+    assert_eq!(home.devices().unwrap(), vec![device]);
     assert_eq!(events.0.lock().unwrap().len(), 1);
 }
 
@@ -113,7 +132,7 @@ fn an_unconfirmed_command_fails_and_leaves_state_untouched() {
     let error = run(home.send_command(&kitchen(), CommandRequest::TurnOn)).unwrap_err();
 
     assert_eq!(error.to_string(), "Kitchen did not respond");
-    assert_eq!(home.devices()[0].state().value, OFF);
+    assert_eq!(home.devices().unwrap()[0].state().value, OFF);
     assert!(events.0.lock().unwrap().is_empty());
 }
 
@@ -123,7 +142,7 @@ fn a_change_made_at_the_device_is_recorded() {
 
     home.record_state(&kitchen(), ON).unwrap();
 
-    assert_eq!(home.devices()[0].state().value, ON);
+    assert_eq!(home.devices().unwrap()[0].state().value, ON);
     assert_eq!(events.0.lock().unwrap().len(), 1);
 }
 
@@ -145,7 +164,7 @@ fn a_command_the_device_does_not_support_is_not_sent() {
     let error = run(home.send_command(&kitchen(), DIM_TO_150)).unwrap_err();
 
     assert_eq!(error.to_string(), "Kitchen does not support this command");
-    assert_eq!(home.devices()[0].state().value, OFF);
+    assert_eq!(home.devices().unwrap()[0].state().value, OFF);
     assert!(events.0.lock().unwrap().is_empty());
 }
 
@@ -160,6 +179,25 @@ fn a_brightness_out_of_range_is_not_sent() {
     let error = run(home.send_command(&kitchen(), DIM_TO_150)).unwrap_err();
 
     assert_eq!(error.to_string(), "Brightness must be between 1% and 100%");
-    assert_eq!(home.devices()[0].state().value, dimmable_off);
+    assert_eq!(home.devices().unwrap()[0].state().value, dimmable_off);
+    assert!(events.0.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_storage_failure_is_reported_instead_of_stopping_the_home() {
+    let events = Arc::new(Recorded::default());
+    let home = Home::new(
+        Arc::new(FakeGateway(Ok(ON))),
+        Arc::new(FailingStorage),
+        events.clone(),
+        Arc::new(FixedClock),
+    );
+    let failed = "Storage failed: disk is full";
+
+    assert_eq!(home.devices().unwrap_err().to_string(), failed);
+    let sent = run(home.send_command(&kitchen(), CommandRequest::TurnOn));
+    assert_eq!(sent.unwrap_err().to_string(), failed);
+    let reported = home.record_state(&kitchen(), ON);
+    assert_eq!(reported.unwrap_err().to_string(), failed);
     assert!(events.0.lock().unwrap().is_empty());
 }

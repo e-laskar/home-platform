@@ -35,7 +35,8 @@ pub fn app(dashboard: &Path) -> Router {
             brightness,
         };
         let reported_at = SystemClock.now();
-        devices.save(Device::new(id.clone(), name, State { value, reported_at }));
+        let device = Device::new(id.clone(), name, State { value, reported_at });
+        devices.save(device).expect("memory storage never fails");
         (id, value)
     });
 

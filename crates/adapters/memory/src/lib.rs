@@ -1,6 +1,6 @@
 //! Keeps devices in memory. SQLite replaces this in step 2.
 
-use application::ports::DeviceRepository;
+use application::ports::{DeviceRepository, StorageFailed};
 use domain::{Device, DeviceId};
 use std::{
     collections::BTreeMap,
@@ -17,16 +17,17 @@ impl InMemoryDevices {
 }
 
 impl DeviceRepository for InMemoryDevices {
-    fn all(&self) -> Vec<Device> {
-        self.lock().values().cloned().collect()
+    fn all(&self) -> Result<Vec<Device>, StorageFailed> {
+        Ok(self.lock().values().cloned().collect())
     }
 
-    fn find(&self, id: &DeviceId) -> Option<Device> {
-        self.lock().get(id).cloned()
+    fn find(&self, id: &DeviceId) -> Result<Option<Device>, StorageFailed> {
+        Ok(self.lock().get(id).cloned())
     }
 
-    fn save(&self, device: Device) {
+    fn save(&self, device: Device) -> Result<(), StorageFailed> {
         self.lock().insert(device.id().clone(), device);
+        Ok(())
     }
 }
 
@@ -48,14 +49,17 @@ mod tests {
     #[test]
     fn saving_replaces_the_device_and_listing_is_ordered() {
         let devices = InMemoryDevices::default();
-        devices.save(light("kitchen", OnOff::Off));
-        devices.save(light("attic", OnOff::Off));
-        devices.save(light("kitchen", OnOff::On));
+        devices.save(light("kitchen", OnOff::Off)).unwrap();
+        devices.save(light("attic", OnOff::Off)).unwrap();
+        devices.save(light("kitchen", OnOff::On)).unwrap();
 
         assert_eq!(
             devices.all(),
-            vec![light("attic", OnOff::Off), light("kitchen", OnOff::On)]
+            Ok(vec![
+                light("attic", OnOff::Off),
+                light("kitchen", OnOff::On)
+            ])
         );
-        assert_eq!(devices.find(&DeviceId::new("cellar")), None);
+        assert_eq!(devices.find(&DeviceId::new("cellar")), Ok(None));
     }
 }

@@ -56,7 +56,10 @@ async fn stream_devices(mut socket: WebSocket, api: Api) {
     // Subscribe before the first snapshot, so no change falls in between.
     let mut changes = api.feed.0.subscribe();
     loop {
-        let Ok(json) = serde_json::to_string(&snapshot(&api.home)) else {
+        let Ok(devices) = snapshot(&api.home) else {
+            return;
+        };
+        let Ok(json) = serde_json::to_string(&devices) else {
             return;
         };
         if socket.send(Message::Text(json.into())).await.is_err() {

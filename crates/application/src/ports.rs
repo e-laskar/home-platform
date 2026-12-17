@@ -20,11 +20,14 @@ pub trait DeviceGateway: Send + Sync {
     ) -> BoxFuture<'a, Result<LightValue, NoResponse>>;
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StorageFailed(pub String);
+
 pub trait DeviceRepository: Send + Sync {
     /// All devices, in a stable order.
-    fn all(&self) -> Vec<Device>;
-    fn find(&self, id: &DeviceId) -> Option<Device>;
-    fn save(&self, device: Device);
+    fn all(&self) -> Result<Vec<Device>, StorageFailed>;
+    fn find(&self, id: &DeviceId) -> Result<Option<Device>, StorageFailed>;
+    fn save(&self, device: Device) -> Result<(), StorageFailed>;
 }
 
 pub trait EventPublisher: Send + Sync {

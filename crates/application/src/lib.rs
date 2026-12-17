@@ -3,7 +3,7 @@
 pub mod ports;
 
 use domain::{CommandRequest, Device, DeviceId, InvalidBrightness, LightValue, Refusal, State};
-use ports::{Clock, DeviceGateway, DeviceRepository, EventPublisher, NoResponse};
+use ports::{Clock, DeviceGateway, DeviceRepository, EventPublisher, NoResponse, StorageFailed};
 use std::{
     fmt,
     sync::{Arc, Mutex, PoisonError},
@@ -15,6 +15,13 @@ pub enum Error {
     NotSupported { name: String },
     InvalidBrightness(InvalidBrightness),
     DidNotRespond { name: String },
+    StorageFailed(StorageFailed),
+}
+
+impl From<StorageFailed> for Error {
+    fn from(failure: StorageFailed) -> Self {
+        Self::StorageFailed(failure)
+    }
 }
 
 impl fmt::Display for Error {
@@ -24,6 +31,7 @@ impl fmt::Display for Error {
             Self::NotSupported { name } => write!(f, "{name} does not support this command"),
             Self::InvalidBrightness(invalid) => invalid.fmt(f),
             Self::DidNotRespond { name } => write!(f, "{name} did not respond"),
+            Self::StorageFailed(StorageFailed(reason)) => write!(f, "Storage failed: {reason}"),
         }
     }
 }
@@ -56,8 +64,8 @@ impl Home {
         }
     }
 
-    pub fn devices(&self) -> Vec<Device> {
-        self.devices.all()
+    pub fn devices(&self) -> Result<Vec<Device>, Error> {
+        Ok(self.devices.all()?)
     }
 
     /// Sends a command, and records the new state only once the device confirms it.
@@ -96,7 +104,7 @@ impl Home {
             value,
             reported_at: self.clock.now(),
         });
-        self.devices.save(device.clone());
+        self.devices.save(device.clone())?;
         if let Some(event) = event {
             self.events.publish(event);
         }
@@ -105,7 +113,7 @@ impl Home {
 
     fn find(&self, id: &DeviceId) -> Result<Device, Error> {
         self.devices
-            .find(id)
+            .find(id)?
             .ok_or_else(|| Error::UnknownDevice(id.clone()))
     }
 }
