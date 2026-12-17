@@ -130,3 +130,26 @@ async fn it_checks_the_device_before_the_brightness() {
     let out_of_range = json!({ "message": "Brightness must be between 1% and 100%" });
     assert_eq!(dim_to_150("living-room").await, (422, out_of_range));
 }
+
+#[tokio::test]
+async fn it_explains_a_command_it_does_not_understand() {
+    let server = Server::start();
+    let url = format!("{}/api/devices/living-room/commands", server.url);
+    let send = |body: &'static str| {
+        let request = reqwest::Client::new().post(&url);
+        let request = request
+            .header("content-type", "application/json")
+            .body(body);
+        async move {
+            let response = request.send().await.unwrap();
+            let status = response.status().as_u16();
+            (status, response.json::<Value>().await.ok())
+        }
+    };
+
+    let message = Some(json!({ "message": "This command is not understood" }));
+    let fractional = r#"{"type":"set_brightness","percent":40.5}"#;
+    assert_eq!(send(fractional).await, (422, message.clone()));
+    assert_eq!(send(r#"{"type":"explode"}"#).await, (422, message.clone()));
+    assert_eq!(send("not json").await, (400, message));
+}
