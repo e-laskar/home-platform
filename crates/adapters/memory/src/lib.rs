@@ -33,10 +33,14 @@ impl DeviceRepository for InMemoryDevices {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use domain::{OnOff, State};
+    use domain::{LightValue, OnOff, State};
     use std::time::SystemTime;
 
-    fn light(id: &str, value: OnOff) -> Device {
+    fn light(id: &str, on_off: OnOff) -> Device {
+        let value = LightValue {
+            on_off,
+            brightness: None,
+        };
         let reported_at = SystemTime::UNIX_EPOCH;
         Device::new(DeviceId::new(id), id, State { value, reported_at })
     }

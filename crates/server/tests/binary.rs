@@ -43,11 +43,15 @@ async fn it_lists_devices_and_serves_the_dashboard() {
 
     let response = reqwest::get(format!("{}/api/devices", server.url)).await;
     let mut devices: Value = response.unwrap().json().await.unwrap();
-    let reported_at = devices[0]["reportedAt"].take();
-    assert!(reported_at.as_u64().unwrap() > 0);
+    for device in devices.as_array_mut().unwrap() {
+        assert!(device["reportedAt"].take().as_u64().unwrap() > 0);
+    }
     assert_eq!(
         devices,
-        json!([{ "id": "kitchen", "name": "Kitchen", "on": false, "reportedAt": null }])
+        json!([
+            { "id": "kitchen", "name": "Kitchen", "on": false, "brightness": null, "reportedAt": null },
+            { "id": "living-room", "name": "Living room", "on": false, "brightness": 100, "reportedAt": null }
+        ])
     );
 
     let page = reqwest::get(&server.url).await.unwrap();
@@ -68,4 +72,21 @@ async fn it_rejects_a_command_for_an_unknown_device() {
     assert_eq!(response.status(), 404);
     let body: Value = response.json().await.unwrap();
     assert_eq!(body, json!({ "message": "Unknown device attic" }));
+}
+
+#[tokio::test]
+async fn it_rejects_dimming_a_light_that_cannot_be_dimmed() {
+    let server = Server::start();
+
+    let response = reqwest::Client::new()
+        .post(format!("{}/api/devices/kitchen/commands", server.url))
+        .json(&json!({ "type": "set_brightness", "percent": 40 }))
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), 422);
+    let body: Value = response.json().await.unwrap();
+    let message = "Kitchen does not support this command";
+    assert_eq!(body, json!({ "message": message }));
 }
