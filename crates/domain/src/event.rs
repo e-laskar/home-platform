@@ -1,0 +1,7 @@
+use crate::{DeviceId, State};
+
+/// A fact that already happened.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Event {
+    StateChanged { device: DeviceId, state: State },
+}
