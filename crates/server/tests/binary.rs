@@ -1,0 +1,71 @@
+//! Starts the real executable, as a user would, and calls its REST API.
+
+use serde_json::{Value, json};
+use std::{
+    io::{BufRead, BufReader},
+    process::{Child, Command, Stdio},
+};
+
+struct Server {
+    process: Child,
+    url: String,
+}
+
+impl Server {
+    fn start() -> Self {
+        let web = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/web");
+        let mut process = Command::new(env!("CARGO_BIN_EXE_server"))
+            .env("HOME_PLATFORM_ADDR", "127.0.0.1:0")
+            .env("HOME_PLATFORM_WEB", web)
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut line = String::new();
+        BufReader::new(process.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        let url = line.trim().strip_prefix("Listening on ");
+        let url = url.expect("the server announces its address").to_owned();
+        Self { process, url }
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
+}
+
+#[tokio::test]
+async fn it_lists_devices_and_serves_the_dashboard() {
+    let server = Server::start();
+
+    let response = reqwest::get(format!("{}/api/devices", server.url)).await;
+    let mut devices: Value = response.unwrap().json().await.unwrap();
+    let reported_at = devices[0]["reportedAt"].take();
+    assert!(reported_at.as_u64().unwrap() > 0);
+    assert_eq!(
+        devices,
+        json!([{ "id": "kitchen", "name": "Kitchen", "on": false, "reportedAt": null }])
+    );
+
+    let page = reqwest::get(&server.url).await.unwrap();
+    assert_eq!(page.text().await.unwrap().trim(), "dashboard");
+}
+
+#[tokio::test]
+async fn it_rejects_a_command_for_an_unknown_device() {
+    let server = Server::start();
+
+    let response = reqwest::Client::new()
+        .post(format!("{}/api/devices/attic/commands", server.url))
+        .json(&json!({ "type": "turn_on" }))
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), 404);
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(body, json!({ "message": "Unknown device attic" }));
+}

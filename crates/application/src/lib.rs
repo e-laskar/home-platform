@@ -1,0 +1,98 @@
+//! Use cases. Depends only on `domain` and on the ports it defines.
+
+pub mod ports;
+
+use domain::{Command, Device, DeviceId, OnOff, State};
+use ports::{Clock, DeviceGateway, DeviceRepository, EventPublisher, NoResponse};
+use std::{
+    fmt,
+    sync::{Arc, Mutex, PoisonError},
+};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Error {
+    UnknownDevice(DeviceId),
+    DidNotRespond { name: String },
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnknownDevice(id) => write!(f, "Unknown device {}", id.as_str()),
+            Self::DidNotRespond { name } => write!(f, "{name} did not respond"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// The application's use cases, called by driving adapters.
+pub struct Home {
+    gateway: Arc<dyn DeviceGateway>,
+    devices: Arc<dyn DeviceRepository>,
+    events: Arc<dyn EventPublisher>,
+    clock: Arc<dyn Clock>,
+    /// Keeps find + save + publish atomic, so events follow state order.
+    recording: Mutex<()>,
+}
+
+impl Home {
+    pub fn new(
+        gateway: Arc<dyn DeviceGateway>,
+        devices: Arc<dyn DeviceRepository>,
+        events: Arc<dyn EventPublisher>,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
+        Self {
+            gateway,
+            devices,
+            events,
+            clock,
+            recording: Mutex::new(()),
+        }
+    }
+
+    pub fn devices(&self) -> Vec<Device> {
+        self.devices.all()
+    }
+
+    /// Sends a command, and records the new state only once the device confirms it.
+    pub async fn send_command(&self, id: &DeviceId, command: Command) -> Result<Device, Error> {
+        let device = self.find(id)?;
+        let confirmed =
+            self.gateway
+                .send(id, command)
+                .await
+                .map_err(|NoResponse| Error::DidNotRespond {
+                    name: device.name().to_owned(),
+                })?;
+        self.record_state(id, confirmed)
+    }
+
+    /// Records a value reported by a device, whatever caused the change.
+    pub fn record_state(&self, id: &DeviceId, value: OnOff) -> Result<Device, Error> {
+        let _guard = self
+            .recording
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut device = self.find(id)?;
+        let event = device.record(State {
+            value,
+            reported_at: self.clock.now(),
+        });
+        self.devices.save(device.clone());
+        if let Some(event) = event {
+            self.events.publish(event);
+        }
+        Ok(device)
+    }
+
+    fn find(&self, id: &DeviceId) -> Result<Device, Error> {
+        self.devices
+            .find(id)
+            .ok_or_else(|| Error::UnknownDevice(id.clone()))
+    }
+}
+
+#[cfg(test)]
+mod tests;

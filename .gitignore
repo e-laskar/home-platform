@@ -1,0 +1,10 @@
+/target
+node_modules/
+/web/build/
+/web/.stryker-tmp/
+/web/reports/
+/web/.svelte-kit/
+/web/test-results/
+/web/playwright-report/
+/mutants.out*/
+/.idea/

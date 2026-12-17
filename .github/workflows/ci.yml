@@ -1,0 +1,67 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  rust:
+    strategy:
+      matrix:
+        # The second runner has the same architecture as a Raspberry Pi 4.
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal -c clippy -c rustfmt && rustup default stable
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
+      - run: cargo build --locked --release -p server
+      - name: The inner crates stay free of adapters and frameworks
+        run: |
+          test "$(cargo tree --locked -p domain -e normal --prefix none | cut -d' ' -f1 | sort -u | xargs)" = "domain"
+          test "$(cargo tree --locked -p application -e normal --prefix none | cut -d' ' -f1 | sort -u | xargs)" = "application domain"
+  mutants:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo install --locked cargo-mutants@27.1.0
+      - name: Mutate the changed lines of a pull request, or everything on main
+        run: |
+          if [ -n "$GITHUB_BASE_REF" ]; then
+            git diff "origin/$GITHUB_BASE_REF..." > "$RUNNER_TEMP/changes.diff"
+            cargo mutants --workspace --in-diff "$RUNNER_TEMP/changes.diff"
+          else
+            cargo mutants --workspace
+          fi
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: mutants
+          path: mutants.out
+  web:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npm run mutants
+      - run: npm run build
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: web-mutants
+          path: web/reports
+          if-no-files-found: ignore

@@ -1,0 +1,3 @@
+# A mutant counts as caught if any test in the workspace fails, because the
+# Gherkin scenarios in `server` also cover the inner crates.
+test_workspace = true

@@ -1,0 +1,61 @@
+# home-platform
+
+Local-first home automation. It runs on your own server or Raspberry Pi and sends nothing to the cloud.
+
+Status: step 1, one simulated light controlled from the dashboard.
+
+## Run
+
+You need Rust, a C toolchain (`sudo apt install build-essential` on Debian or Ubuntu) and Node 26.
+
+```bash
+(cd web && npm ci && npm run build)
+cargo run -p server
+```
+
+Open <http://127.0.0.1:8080>. There is no login yet, so the server only listens on this machine.
+Change that with `HOME_PLATFORM_ADDR`, at your own risk. `HOME_PLATFORM_WEB` sets the dashboard folder.
+
+Act on the simulated light from outside the dashboard:
+
+```bash
+curl -H 'content-type: application/json' -d '{"type":"switch_at_wall","on":true}' http://127.0.0.1:8080/api/simulator/kitchen
+curl -H 'content-type: application/json' -d '{"type":"set_reachable","reachable":false}' http://127.0.0.1:8080/api/simulator/kitchen
+```
+
+## Test
+
+```bash
+cargo test --workspace
+(cd web && npm run check && npm test)
+```
+
+The scenarios in [features](features) run against the real server through its public API.
+
+### Mutation testing
+
+Mutation testing makes small deliberate bugs in the code and checks that a test fails for each one.
+We use [cargo-mutants](https://mutants.rs) for Rust and [Stryker](https://stryker-mutator.io) for the dashboard.
+
+```bash
+cargo install --locked cargo-mutants
+cargo mutants --workspace
+(cd web && npm run mutants)
+```
+
+A `MISSED` (Rust) or `Survived` (Stryker) mutant is a bug no test would notice: improve a test, or remove the code if nothing needs it.
+If the change truly makes no difference, ignore it with a comment that says why.
+
+Rust builds go to the temporary folder. If `/tmp` is small, set `TMPDIR` to a folder on disk.
+CI mutates the changed Rust lines of each pull request, all Rust code on `main`, and the whole dashboard every time.
+
+## Structure
+
+- `crates/domain`: business rules, no I/O
+- `crates/application`: use cases and ports
+- `crates/adapters`: HTTP, in-memory storage, simulated lights
+- `crates/server`: wires everything into one binary
+- `web`: Svelte dashboard
+- `docs`: [glossary](docs/glossary.md) and decision records
+
+Licensed under AGPL-3.0-only.
