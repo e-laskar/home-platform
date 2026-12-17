@@ -221,6 +221,21 @@ test('a light that cannot be dimmed has no slider', async () => {
 	expectShownAs('On');
 });
 
+test.each([
+	['is turned off', () => serverSays(false, 100)],
+	['loses the connection', async () => FakeSocket.latest.onclose!()],
+	['is no longer listed', async () => FakeSocket.latest.onmessage!({ data: '[]' })]
+])('a pending brightness is dropped if the light %s before the slider settles', async (_, change) => {
+	render(Dashboard);
+	await serverSays(true, 100);
+	await fireEvent.change(slider(), { target: { value: '40' } });
+
+	await change();
+	await vi.advanceTimersByTimeAsync(DIM_DELAY_MS);
+
+	expect(fetchMock).not.toHaveBeenCalled();
+});
+
 test('the slider cannot be used while the light is off, so it never turns the light on', async () => {
 	render(Dashboard);
 	await serverSays(false, 100);

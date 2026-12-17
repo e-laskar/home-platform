@@ -3,6 +3,7 @@
 </script>
 
 <script lang="ts">
+	import { onDestroy } from 'svelte';
 	import { sendCommand, type Command, type Device } from './api';
 
 	type Props = {
@@ -14,6 +15,7 @@
 	let { light, connected, onerror }: Props = $props();
 
 	let switching = $state(false);
+	let dimmable = $derived(connected && light.on);
 
 	/** The light shown here is left alone: only the live feed says what is true. */
 	async function send(command: Command): Promise<Device | undefined> {
@@ -42,8 +44,10 @@
 	function dimOnceSettled(slider: HTMLInputElement) {
 		const percent = slider.valueAsNumber;
 		clearTimeout(settling);
-		settling = setTimeout(() => dim(slider, percent), DIM_DELAY_MS);
+		settling = setTimeout(() => dimmable && dim(slider, percent), DIM_DELAY_MS);
 	}
+
+	onDestroy(() => clearTimeout(settling));
 </script>
 
 <li>
@@ -68,7 +72,7 @@
 			max="100"
 			value={light.brightness}
 			aria-label="{light.name} brightness"
-			disabled={!connected || !light.on}
+			disabled={!dimmable}
 			onchange={(event) => dimOnceSettled(event.currentTarget)}
 		/>
 	{/if}
