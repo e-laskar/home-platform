@@ -108,3 +108,48 @@ async fn it_answers_only_to_its_own_addresses() {
         assert_eq!(status(format!("localhost:{port}"), path).await, 200);
     }
 }
+
+#[tokio::test]
+async fn it_checks_the_device_before_the_brightness() {
+    let server = Server::start();
+    let dim_to_150 = |id: &'static str| {
+        let url = format!("{}/api/devices/{id}/commands", server.url);
+        async move {
+            let request = reqwest::Client::new().post(url);
+            let body = json!({ "type": "set_brightness", "percent": 150 });
+            let response = request.json(&body).send().await.unwrap();
+            let status = response.status().as_u16();
+            (status, response.json::<Value>().await.unwrap())
+        }
+    };
+
+    let unknown = json!({ "message": "Unknown device attic" });
+    assert_eq!(dim_to_150("attic").await, (404, unknown));
+    let not_dimmable = json!({ "message": "Kitchen does not support this command" });
+    assert_eq!(dim_to_150("kitchen").await, (422, not_dimmable));
+    let out_of_range = json!({ "message": "Brightness must be between 1% and 100%" });
+    assert_eq!(dim_to_150("living-room").await, (422, out_of_range));
+}
+
+#[tokio::test]
+async fn it_explains_a_command_it_does_not_understand() {
+    let server = Server::start();
+    let url = format!("{}/api/devices/living-room/commands", server.url);
+    let send = |body: &'static str| {
+        let request = reqwest::Client::new().post(&url);
+        let request = request
+            .header("content-type", "application/json")
+            .body(body);
+        async move {
+            let response = request.send().await.unwrap();
+            let status = response.status().as_u16();
+            (status, response.json::<Value>().await.ok())
+        }
+    };
+
+    let message = Some(json!({ "message": "This command is not understood" }));
+    let fractional = r#"{"type":"set_brightness","percent":40.5}"#;
+    assert_eq!(send(fractional).await, (422, message.clone()));
+    assert_eq!(send(r#"{"type":"explode"}"#).await, (422, message.clone()));
+    assert_eq!(send("not json").await, (400, message));
+}

@@ -1,3 +1,5 @@
+use std::fmt;
+
 /// Value of the `OnOff` capability.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OnOff {
@@ -11,6 +13,14 @@ pub struct Brightness(u8);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InvalidBrightness;
+
+impl fmt::Display for InvalidBrightness {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Brightness must be between 1% and 100%")
+    }
+}
+
+impl std::error::Error for InvalidBrightness {}
 
 impl Brightness {
     pub const FULL: Self = Self(100);
@@ -48,5 +58,11 @@ mod tests {
         for percent in [-1, 0, 101, 256 + 50] {
             assert_eq!(Brightness::new(percent), Err(InvalidBrightness));
         }
+    }
+
+    #[test]
+    fn an_invalid_brightness_says_what_the_range_is() {
+        let message = "Brightness must be between 1% and 100%";
+        assert_eq!(InvalidBrightness.to_string(), message);
     }
 }

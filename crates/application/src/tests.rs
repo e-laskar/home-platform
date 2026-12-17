@@ -1,5 +1,5 @@
 use super::*;
-use domain::{Brightness, Event, OnOff};
+use domain::{Brightness, Command, CommandRequest, Event, OnOff};
 use ports::BoxFuture;
 use std::{
     future::Future,
@@ -64,9 +64,15 @@ fn kitchen() -> DeviceId {
     DeviceId::new("kitchen")
 }
 
+const DIM_TO_150: CommandRequest = CommandRequest::SetBrightness { percent: 150 };
+
 fn home(answer: Result<LightValue, NoResponse>) -> (Home, Arc<Recorded>) {
+    home_with(OFF, answer)
+}
+
+fn home_with(value: LightValue, answer: Result<LightValue, NoResponse>) -> (Home, Arc<Recorded>) {
     let off = State {
-        value: OFF,
+        value,
         reported_at: SystemTime::UNIX_EPOCH,
     };
     let events = Arc::new(Recorded::default());
@@ -92,7 +98,7 @@ fn run<T>(future: impl Future<Output = T>) -> T {
 fn a_confirmed_command_updates_state_and_publishes_an_event() {
     let (home, events) = home(Ok(ON));
 
-    let device = run(home.send_command(&kitchen(), Command::TurnOn)).unwrap();
+    let device = run(home.send_command(&kitchen(), CommandRequest::TurnOn)).unwrap();
 
     assert_eq!(device.state().value, ON);
     assert_eq!(device.state().reported_at, FixedClock.now());
@@ -104,7 +110,7 @@ fn a_confirmed_command_updates_state_and_publishes_an_event() {
 fn an_unconfirmed_command_fails_and_leaves_state_untouched() {
     let (home, events) = home(Err(NoResponse));
 
-    let error = run(home.send_command(&kitchen(), Command::TurnOn)).unwrap_err();
+    let error = run(home.send_command(&kitchen(), CommandRequest::TurnOn)).unwrap_err();
 
     assert_eq!(error.to_string(), "Kitchen did not respond");
     assert_eq!(home.devices()[0].state().value, OFF);
@@ -127,7 +133,7 @@ fn an_unknown_device_is_rejected() {
     let attic = DeviceId::new("attic");
 
     assert_eq!(
-        run(home.send_command(&attic, Command::TurnOn)),
+        run(home.send_command(&attic, DIM_TO_150)),
         Err(Error::UnknownDevice(attic))
     );
 }
@@ -135,11 +141,25 @@ fn an_unknown_device_is_rejected() {
 #[test]
 fn a_command_the_device_does_not_support_is_not_sent() {
     let (home, events) = home(Ok(ON));
-    let dim = Command::SetBrightness(Brightness::FULL);
 
-    let error = run(home.send_command(&kitchen(), dim)).unwrap_err();
+    let error = run(home.send_command(&kitchen(), DIM_TO_150)).unwrap_err();
 
     assert_eq!(error.to_string(), "Kitchen does not support this command");
     assert_eq!(home.devices()[0].state().value, OFF);
+    assert!(events.0.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_brightness_out_of_range_is_not_sent() {
+    let dimmable_off = LightValue {
+        on_off: OnOff::Off,
+        brightness: Some(Brightness::FULL),
+    };
+    let (home, events) = home_with(dimmable_off, Ok(ON));
+
+    let error = run(home.send_command(&kitchen(), DIM_TO_150)).unwrap_err();
+
+    assert_eq!(error.to_string(), "Brightness must be between 1% and 100%");
+    assert_eq!(home.devices()[0].state().value, dimmable_off);
     assert!(events.0.lock().unwrap().is_empty());
 }

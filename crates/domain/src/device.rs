@@ -1,4 +1,4 @@
-use crate::{Command, Event, LightValue};
+use crate::{Brightness, Command, CommandRequest, Event, LightValue, Refusal};
 use std::time::SystemTime;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -26,6 +26,7 @@ pub struct Device {
     id: DeviceId,
     name: String,
     state: State,
+    dimmable: bool,
 }
 
 impl Device {
@@ -33,6 +34,7 @@ impl Device {
         Self {
             id,
             name: name.into(),
+            dimmable: state.value.brightness.is_some(),
             state,
         }
     }
@@ -49,16 +51,24 @@ impl Device {
         self.state
     }
 
-    /// Whether the device has the capability this command needs.
-    pub fn supports(&self, command: Command) -> bool {
-        match command {
-            Command::TurnOn | Command::TurnOff => true,
-            Command::SetBrightness(_) => self.state.value.brightness.is_some(),
+    pub fn command_for(&self, request: CommandRequest) -> Result<Command, Refusal> {
+        match request {
+            CommandRequest::TurnOn => Ok(Command::TurnOn),
+            CommandRequest::TurnOff => Ok(Command::TurnOff),
+            CommandRequest::SetBrightness { .. } if !self.dimmable => Err(Refusal::NotSupported),
+            CommandRequest::SetBrightness { percent } => Brightness::new(percent)
+                .map(Command::SetBrightness)
+                .map_err(Refusal::InvalidBrightness),
         }
     }
 
     /// Records what the device reported. Returns an event only if the value changed.
-    pub fn record(&mut self, reported: State) -> Option<Event> {
+    pub fn record(&mut self, mut reported: State) -> Option<Event> {
+        reported.value.brightness = if self.dimmable {
+            reported.value.brightness.or(self.state.value.brightness)
+        } else {
+            None
+        };
         let changed = self.state.value != reported.value;
         self.state = reported;
         changed.then(|| Event::StateChanged {
@@ -71,7 +81,7 @@ impl Device {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Brightness, OnOff};
+    use crate::{InvalidBrightness, OnOff};
     use std::time::Duration;
 
     fn at(seconds: u64, on_off: OnOff) -> State {
@@ -112,17 +122,66 @@ mod tests {
         assert_eq!(light.state(), at(5, OnOff::Off));
     }
 
+    fn dimmed(mut state: State, percent: i64) -> State {
+        state.value.brightness = Some(Brightness::new(percent).unwrap());
+        state
+    }
+
+    fn living_room() -> Device {
+        let state = dimmed(at(0, OnOff::Off), 100);
+        Device::new(DeviceId::new("living-room"), "Living room", state)
+    }
+
+    fn dim_to(percent: i64) -> CommandRequest {
+        CommandRequest::SetBrightness { percent }
+    }
+
     #[test]
-    fn only_a_light_with_brightness_can_be_dimmed() {
-        let dim = Command::SetBrightness(Brightness::FULL);
+    fn only_a_light_created_with_a_brightness_can_be_dimmed() {
+        let light = kitchen();
+        assert_eq!(
+            light.command_for(CommandRequest::TurnOn),
+            Ok(Command::TurnOn)
+        );
+        assert_eq!(
+            light.command_for(CommandRequest::TurnOff),
+            Ok(Command::TurnOff)
+        );
+        assert_eq!(light.command_for(dim_to(40)), Err(Refusal::NotSupported));
+
+        let forty = Command::SetBrightness(Brightness::new(40).unwrap());
+        assert_eq!(living_room().command_for(dim_to(40)), Ok(forty));
+    }
+
+    #[test]
+    fn a_light_says_it_cannot_be_dimmed_before_checking_the_brightness() {
+        let out_of_range = Err(Refusal::InvalidBrightness(InvalidBrightness));
+        assert_eq!(
+            kitchen().command_for(dim_to(150)),
+            Err(Refusal::NotSupported)
+        );
+        assert_eq!(living_room().command_for(dim_to(150)), out_of_range);
+    }
+
+    #[test]
+    fn a_dimmable_light_keeps_its_brightness_when_a_report_leaves_it_out() {
+        let mut light = living_room();
+
+        light.record(dimmed(at(1, OnOff::On), 40));
+        light.record(at(2, OnOff::Off));
+
+        assert_eq!(light.state(), dimmed(at(2, OnOff::Off), 40));
+        assert!(light.command_for(dim_to(100)).is_ok());
+    }
+
+    #[test]
+    fn a_light_that_cannot_be_dimmed_ignores_a_reported_brightness() {
         let mut light = kitchen();
-        assert!(light.supports(Command::TurnOn) && light.supports(Command::TurnOff));
-        assert!(!light.supports(dim));
 
-        let mut dimmable = at(1, OnOff::Off);
-        dimmable.value.brightness = Some(Brightness::FULL);
-        light.record(dimmable);
+        let event = light.record(dimmed(at(1, OnOff::Off), 40));
 
-        assert!(light.supports(dim));
+        assert_eq!(light.state(), at(1, OnOff::Off));
+        assert_eq!(event, None);
+        assert_eq!(light.command_for(dim_to(100)), Err(Refusal::NotSupported));
     }
 }

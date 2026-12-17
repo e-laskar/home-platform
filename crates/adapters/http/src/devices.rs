@@ -5,11 +5,11 @@ use crate::{
 use application::Error;
 use axum::{
     Json,
-    extract::{Path, State},
+    extract::{Path, State, rejection::JsonRejection},
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use domain::{Command, DeviceId};
+use domain::DeviceId;
 
 pub(crate) async fn list_devices(State(api): State<Api>) -> Json<Vec<DeviceDto>> {
     Json(snapshot(&api.home))
@@ -18,18 +18,20 @@ pub(crate) async fn list_devices(State(api): State<Api>) -> Json<Vec<DeviceDto>>
 pub(crate) async fn send_command(
     State(api): State<Api>,
     Path(id): Path<String>,
-    Json(command): Json<CommandDto>,
+    command: Result<Json<CommandDto>, JsonRejection>,
 ) -> Response {
-    let Ok(command) = Command::try_from(command) else {
-        let message = "Brightness must be between 1% and 100%";
-        return failure(StatusCode::UNPROCESSABLE_ENTITY, message);
+    let request = match command {
+        Ok(Json(command)) => command.into(),
+        Err(rejection) => return failure(rejection.status(), "This command is not understood"),
     };
-    match api.home.send_command(&DeviceId::new(id), command).await {
+    match api.home.send_command(&DeviceId::new(id), request).await {
         Ok(device) => Json(DeviceDto::from(device)).into_response(),
         Err(error) => {
             let status = match error {
                 Error::UnknownDevice(_) => StatusCode::NOT_FOUND,
-                Error::NotSupported { .. } => StatusCode::UNPROCESSABLE_ENTITY,
+                Error::NotSupported { .. } | Error::InvalidBrightness(_) => {
+                    StatusCode::UNPROCESSABLE_ENTITY
+                }
                 Error::DidNotRespond { .. } => StatusCode::GATEWAY_TIMEOUT,
             };
             failure(status, &error.to_string())
