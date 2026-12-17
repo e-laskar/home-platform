@@ -2,19 +2,29 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { followDevices, sendCommand, type Device } from './api';
 import { FakeSocket, fetchMock, installFakes, removeFakes } from './testing';
 
+const kitchen: Device = {
+	id: 'kitchen',
+	name: 'Kitchen',
+	on: true,
+	brightness: null,
+	reportedAt: 1
+};
+
 beforeEach(installFakes);
 afterEach(removeFakes);
 
 describe('sending a command', () => {
-	test('posts it as JSON to the device', async () => {
-		fetchMock.mockResolvedValue(new Response('{}'));
+	test('posts it as JSON to the device and returns the confirmed state', async () => {
+		fetchMock.mockResolvedValue(new Response(JSON.stringify(kitchen)));
 
-		await sendCommand('living room/1', 'turn_off');
+		const confirmed = await sendCommand('living room/1', { type: 'set_brightness', percent: 40 });
+
+		expect(confirmed).toEqual(kitchen);
 
 		expect(fetchMock).toHaveBeenCalledExactlyOnceWith('/api/devices/living%20room%2F1/commands', {
 			method: 'POST',
 			headers: { 'content-type': 'application/json' },
-			body: '{"type":"turn_off"}'
+			body: '{"type":"set_brightness","percent":40}'
 		});
 	});
 
@@ -25,21 +35,19 @@ describe('sending a command', () => {
 	])('fails with %s', async (_, body, message) => {
 		fetchMock.mockResolvedValue(new Response(body, { status: 500 }));
 
-		await expect(sendCommand('kitchen', 'turn_on')).rejects.toThrow(new Error(message));
+		await expect(sendCommand('kitchen', { type: 'turn_on' })).rejects.toThrow(new Error(message));
 	});
 
 	test('says so when the server cannot be reached', async () => {
 		fetchMock.mockRejectedValue(new TypeError('network'));
 
-		await expect(sendCommand('kitchen', 'turn_on')).rejects.toThrow(
+		await expect(sendCommand('kitchen', { type: 'turn_on' })).rejects.toThrow(
 			new Error('The server cannot be reached')
 		);
 	});
 });
 
 describe('following devices', () => {
-	const kitchen: Device = { id: 'kitchen', name: 'Kitchen', on: true, reportedAt: 1 };
-
 	function follow() {
 		const onDevices = vi.fn();
 		const onConnected = vi.fn();
