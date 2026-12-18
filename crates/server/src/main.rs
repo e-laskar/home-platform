@@ -18,7 +18,9 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let dashboard = env::var("HOME_PLATFORM_WEB").unwrap_or_else(|_| "web/build".into());
     let database = env::var("HOME_PLATFORM_DB").unwrap_or_else(|_| "home-platform.db".into());
 
-    let app = server::app(&PathBuf::from(dashboard), &PathBuf::from(database))?;
+    let database = std::path::absolute(database)?;
+    let app = server::app(&PathBuf::from(dashboard), &database)?;
+    println!("Keeping the home in {}", database.display());
     let listener = TcpListener::bind(&address).await?;
     println!("Listening on http://{}", listener.local_addr()?);
     axum::serve(listener, app).await?;

@@ -10,7 +10,8 @@ use tempfile::TempDir;
 struct Server {
     process: Child,
     url: String,
-    _storage: TempDir,
+    announced_storage: String,
+    storage: TempDir,
 }
 
 impl Server {
@@ -20,20 +21,22 @@ impl Server {
         let mut process = Command::new(env!("CARGO_BIN_EXE_server"))
             .env("HOME_PLATFORM_ADDR", "127.0.0.1:0")
             .env("HOME_PLATFORM_WEB", web)
-            .env("HOME_PLATFORM_DB", storage.path().join("home.db"))
+            .env("HOME_PLATFORM_DB", "home.db")
+            .current_dir(storage.path())
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
-        let mut line = String::new();
-        BufReader::new(process.stdout.take().unwrap())
-            .read_line(&mut line)
-            .unwrap();
-        let url = line.trim().strip_prefix("Listening on ");
+        let mut output = BufReader::new(process.stdout.take().unwrap()).lines();
+        let mut next_line = || output.next().unwrap().unwrap();
+        let announced_storage = next_line();
+        let line = next_line();
+        let url = line.strip_prefix("Listening on ");
         let url = url.expect("the server announces its address").to_owned();
         Self {
             process,
             url,
-            _storage: storage,
+            announced_storage,
+            storage,
         }
     }
 }
@@ -43,6 +46,15 @@ impl Drop for Server {
         let _ = self.process.kill();
         let _ = self.process.wait();
     }
+}
+
+#[test]
+fn it_says_where_it_keeps_the_home() {
+    let server = Server::start();
+
+    let database = server.storage.path().join("home.db");
+    let expected = format!("Keeping the home in {}", database.display());
+    assert_eq!(server.announced_storage, expected);
 }
 
 #[tokio::test]
