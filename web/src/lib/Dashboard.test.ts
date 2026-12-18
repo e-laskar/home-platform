@@ -127,6 +127,16 @@ test('the reason the server gave for closing is shown', async () => {
 	);
 });
 
+test('the reason the server gave is shown when the home could not be loaded', async () => {
+	render(Dashboard);
+
+	FakeSocket.latest.onclose!({ reason: 'Storage failed: disk is full' });
+	await tick();
+
+	expect(screen.getByText('Cannot load the home: Storage failed: disk is full')).toBeTruthy();
+	expect(screen.queryByText('Connecting…')).toBeNull();
+});
+
 test('a lost connection is announced and then recovered', async () => {
 	render(Dashboard);
 	await serverSays(false);
