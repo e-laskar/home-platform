@@ -1,5 +1,5 @@
 use crate::{Api, dto::snapshot};
-use application::{Home, ports::EventPublisher};
+use application::ports::EventPublisher;
 use axum::{
     extract::{
         State,
@@ -9,22 +9,48 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use domain::Event;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tokio::sync::broadcast::{self, error::RecvError};
 
 /// Tells open dashboards that something changed.
 #[derive(Clone)]
-pub struct LiveFeed(broadcast::Sender<()>);
+pub struct LiveFeed {
+    changes: broadcast::Sender<()>,
+    last_failure: Arc<Mutex<Option<String>>>,
+}
 
 impl Default for LiveFeed {
     fn default() -> Self {
-        Self(broadcast::channel(16).0)
+        Self {
+            changes: broadcast::channel(16).0,
+            last_failure: Arc::default(),
+        }
+    }
+}
+
+impl LiveFeed {
+    fn failure_is_new(&self, reason: &str) -> bool {
+        let mut last = self.last_failure();
+        let is_new = last.as_deref() != Some(reason);
+        *last = Some(reason.to_owned());
+        is_new
+    }
+
+    fn works_again(&self) {
+        *self.last_failure() = None;
+    }
+
+    fn last_failure(&self) -> MutexGuard<'_, Option<String>> {
+        self.last_failure
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 impl EventPublisher for LiveFeed {
     fn publish(&self, _: Event) {
         // Fails only when no dashboard is open.
-        let _ = self.0.send(());
+        let _ = self.changes.send(());
     }
 }
 
@@ -54,9 +80,9 @@ fn same_origin(headers: &HeaderMap) -> bool {
 /// missed an update is always corrected by the next message.
 async fn stream_devices(mut socket: WebSocket, api: Api) {
     // Subscribe before the first snapshot, so no change falls in between.
-    let mut changes = api.feed.0.subscribe();
+    let mut changes = api.feed.changes.subscribe();
     loop {
-        let update = update_for(&api.home);
+        let update = update_for(&api);
         let closing = matches!(update, Message::Close(_));
         if socket.send(update).await.is_err() || closing {
             return;
@@ -76,12 +102,17 @@ async fn stream_devices(mut socket: WebSocket, api: Api) {
     }
 }
 
-fn update_for(home: &Home) -> Message {
-    let devices = snapshot(home).map_err(|error| error.to_string());
+fn update_for(api: &Api) -> Message {
+    let devices = snapshot(&api.home).map_err(|error| error.to_string());
     match devices.and_then(|devices| serde_json::to_string(&devices).map_err(|e| e.to_string())) {
-        Ok(json) => Message::Text(json.into()),
+        Ok(json) => {
+            api.feed.works_again();
+            Message::Text(json.into())
+        }
         Err(reason) => {
-            eprintln!("closed a live feed: {reason}");
+            if api.feed.failure_is_new(&reason) {
+                eprintln!("closing live feeds until this is fixed: {reason}");
+            }
             Message::Close(Some(CloseFrame {
                 code: close_code::ERROR,
                 reason: cut_to_fit(reason).into(),
@@ -108,7 +139,7 @@ mod tests {
 
     fn closing_reason(reason: &str) -> (u16, String) {
         let api = api_whose_storage_fails_with(reason);
-        let Message::Close(Some(frame)) = update_for(&api.home) else {
+        let Message::Close(Some(frame)) = update_for(&api) else {
             panic!("a feed that cannot read the home closes");
         };
         (frame.code, frame.reason.to_string())
@@ -118,6 +149,17 @@ mod tests {
     fn a_storage_failure_closes_the_feed_with_its_reason() {
         let expected = (1011, "Storage failed: disk is full".to_owned());
         assert_eq!(closing_reason("disk is full"), expected);
+    }
+
+    #[test]
+    fn a_failure_is_worth_logging_once_until_it_changes_or_the_feed_works_again() {
+        let feed = LiveFeed::default();
+
+        assert!(feed.failure_is_new("disk is full"));
+        assert!(!feed.failure_is_new("disk is full"));
+        assert!(feed.failure_is_new("database is locked"));
+        feed.works_again();
+        assert!(feed.failure_is_new("database is locked"));
     }
 
     #[test]
