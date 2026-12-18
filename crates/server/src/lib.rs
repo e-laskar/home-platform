@@ -3,11 +3,11 @@
 mod simulator;
 
 use adapter_http::LiveFeed;
-use adapter_memory::InMemoryDevices;
 use adapter_simulated::SimulatedLights;
+use adapter_sqlite::SqliteDevices;
 use application::{
     Home,
-    ports::{Clock, DeviceRepository},
+    ports::{Clock, DeviceRepository, StorageFailed},
 };
 use axum::Router;
 use domain::{Brightness, Device, DeviceId, LightValue, OnOff, State};
@@ -21,26 +21,20 @@ impl Clock for SystemClock {
     }
 }
 
-/// Builds the whole platform with simulated lights: "Kitchen", and "Living room" which can be dimmed.
-pub fn app(dashboard: &Path) -> Router {
-    let devices = InMemoryDevices::default();
-    let simulated = [
-        ("kitchen", "Kitchen", None),
-        ("living-room", "Living room", Some(Brightness::FULL)),
-    ]
-    .map(|(id, name, brightness)| {
-        let id = DeviceId::new(id);
-        let value = LightValue {
-            on_off: OnOff::Off,
-            brightness,
-        };
-        let reported_at = SystemClock.now();
-        let device = Device::new(id.clone(), name, State { value, reported_at });
-        devices.save(device).expect("memory storage never fails");
-        (id, value)
-    });
+pub fn app(dashboard: &Path, database: &Path) -> Result<Router, StorageFailed> {
+    let devices = SqliteDevices::open(database)?;
+    if devices.all()?.is_empty() {
+        for light in first_simulated_lights() {
+            devices.save(light)?;
+        }
+    }
+    let stored = devices.all()?;
+    let (lights, reports) = SimulatedLights::new(
+        stored
+            .iter()
+            .map(|device| (device.id().clone(), device.state().value)),
+    );
 
-    let (lights, reports) = SimulatedLights::new(simulated);
     let lights = Arc::new(lights);
     let feed = LiveFeed::default();
     let home = Arc::new(Home::new(
@@ -59,9 +53,24 @@ pub fn app(dashboard: &Path) -> Router {
         }
     });
 
-    adapter_http::router(home, feed, dashboard)
+    Ok(adapter_http::router(home, feed, dashboard)
         .merge(simulator::router(lights))
         .layer(axum::middleware::from_fn(
             adapter_http::refuse_other_websites,
-        ))
+        )))
+}
+
+fn first_simulated_lights() -> [Device; 2] {
+    let light = |id, name, brightness| {
+        let value = LightValue {
+            on_off: OnOff::Off,
+            brightness,
+        };
+        let reported_at = SystemClock.now();
+        Device::new(DeviceId::new(id), name, State { value, reported_at })
+    };
+    [
+        light("kitchen", "Kitchen", None),
+        light("living-room", "Living room", Some(Brightness::FULL)),
+    ]
 }

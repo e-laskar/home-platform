@@ -8,3 +8,4 @@ node_modules/
 /web/playwright-report/
 /mutants.out*/
 /.idea/
+/home-platform.db*

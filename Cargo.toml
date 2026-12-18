@@ -12,8 +12,8 @@ publish = false
 domain = { path = "crates/domain" }
 application = { path = "crates/application" }
 adapter-http = { path = "crates/adapters/http" }
-adapter-memory = { path = "crates/adapters/memory" }
 adapter-simulated = { path = "crates/adapters/simulated" }
+adapter-sqlite = { path = "crates/adapters/sqlite" }
 axum = { version = "0.8", features = ["ws"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

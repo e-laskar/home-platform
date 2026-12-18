@@ -16,14 +16,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "adapter-memory"
-version = "0.1.0"
-dependencies = [
- "application",
- "domain",
-]
-
-[[package]]
 name = "adapter-simulated"
 version = "0.1.0"
 dependencies = [
@@ -1609,8 +1601,8 @@ name = "server"
 version = "0.1.0"
 dependencies = [
  "adapter-http",
- "adapter-memory",
  "adapter-simulated",
+ "adapter-sqlite",
  "application",
  "axum",
  "cucumber",
@@ -1619,6 +1611,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "tokio-tungstenite 0.30.0",
 ]

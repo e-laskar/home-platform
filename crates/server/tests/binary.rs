@@ -5,18 +5,22 @@ use std::{
     io::{BufRead, BufReader},
     process::{Child, Command, Stdio},
 };
+use tempfile::TempDir;
 
 struct Server {
     process: Child,
     url: String,
+    _storage: TempDir,
 }
 
 impl Server {
     fn start() -> Self {
         let web = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/web");
+        let storage = TempDir::new().unwrap();
         let mut process = Command::new(env!("CARGO_BIN_EXE_server"))
             .env("HOME_PLATFORM_ADDR", "127.0.0.1:0")
             .env("HOME_PLATFORM_WEB", web)
+            .env("HOME_PLATFORM_DB", storage.path().join("home.db"))
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
@@ -26,7 +30,11 @@ impl Server {
             .unwrap();
         let url = line.trim().strip_prefix("Listening on ");
         let url = url.expect("the server announces its address").to_owned();
-        Self { process, url }
+        Self {
+            process,
+            url,
+            _storage: storage,
+        }
     }
 }
 
@@ -152,4 +160,23 @@ async fn it_explains_a_command_it_does_not_understand() {
     assert_eq!(send(fractional).await, (422, message.clone()));
     assert_eq!(send(r#"{"type":"explode"}"#).await, (422, message.clone()));
     assert_eq!(send("not json").await, (400, message));
+}
+
+#[test]
+fn it_stops_with_the_reason_when_the_database_cannot_be_opened() {
+    let storage = TempDir::new().unwrap();
+    let unreachable = storage.path().join("missing-folder").join("home.db");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_server"))
+        .env("HOME_PLATFORM_ADDR", "127.0.0.1:0")
+        .env("HOME_PLATFORM_DB", &unreachable)
+        .output()
+        .unwrap();
+
+    assert!(!output.status.success());
+    let expected = format!(
+        "Storage failed: unable to open database file: {}\n",
+        unreachable.display()
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stderr), expected);
 }

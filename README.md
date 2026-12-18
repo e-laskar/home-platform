@@ -2,7 +2,7 @@
 
 Local-first home automation. It runs on your own server or Raspberry Pi and sends nothing to the cloud.
 
-Status: step 2 in progress. Two simulated lights are controlled from the dashboard, and one can be dimmed.
+Status: step 2 in progress. Two simulated lights are controlled from the dashboard, one can be dimmed, and they are remembered across restarts.
 
 ## Run
 
@@ -16,6 +16,7 @@ cargo run -p server
 Open <http://127.0.0.1:8080>. There is no login yet, so the server only listens on this machine.
 Change that with `HOME_PLATFORM_ADDR`, at your own risk. `HOME_PLATFORM_WEB` sets the dashboard folder.
 It answers only when reached by IP address or `localhost`, so a website cannot reach it under its own name (DNS rebinding).
+Devices are kept in `home-platform.db`, in the folder the server starts from. `HOME_PLATFORM_DB` sets another file.
 
 Act on the simulated light from outside the dashboard:
 
@@ -55,7 +56,7 @@ CI mutates the changed Rust lines of each pull request, all Rust code on `main`,
 
 - `crates/domain`: business rules, no I/O
 - `crates/application`: use cases and ports
-- `crates/adapters`: HTTP, in-memory storage, simulated lights
+- `crates/adapters`: HTTP, SQLite storage, simulated lights
 - `crates/server`: wires everything into one binary
 - `web`: Svelte dashboard
 - `docs`: [glossary](docs/glossary.md) and decision records

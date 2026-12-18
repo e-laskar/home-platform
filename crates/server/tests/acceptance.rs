@@ -5,6 +5,7 @@ use cucumber::{World as _, given, then, when};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
+use tempfile::TempDir;
 use tokio::{
     net::{TcpListener, TcpStream},
     task::JoinHandle,
@@ -25,13 +26,16 @@ struct World {
     reply: Option<(u16, Value)>,
     website_status: Option<u16>,
     server: Option<JoinHandle<()>>,
+    storage: Option<TempDir>,
 }
 
 impl World {
     async fn start_server(&mut self) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         self.address = listener.local_addr().unwrap().to_string();
-        let app = server::app(Path::new("no-dashboard-files"));
+        let storage = self.storage.get_or_insert_with(|| TempDir::new().unwrap());
+        let database = storage.path().join("home.db");
+        let app = server::app(Path::new("no-dashboard-files"), &database).unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         self.server = Some(server);
     }

@@ -31,7 +31,7 @@ impl fmt::Display for Error {
             Self::NotSupported { name } => write!(f, "{name} does not support this command"),
             Self::InvalidBrightness(invalid) => invalid.fmt(f),
             Self::DidNotRespond { name } => write!(f, "{name} did not respond"),
-            Self::StorageFailed(StorageFailed(reason)) => write!(f, "Storage failed: {reason}"),
+            Self::StorageFailed(failure) => failure.fmt(f),
         }
     }
 }
