@@ -48,7 +48,7 @@ pub fn app(dashboard: &Path, database: &Path) -> Result<Router, StorageFailed> {
     thread::spawn(move || {
         for (id, value) in reports {
             if let Err(error) = recorder.record_state(&id, value) {
-                eprintln!("ignored a device report: {error}");
+                eprintln!("could not record a device report: {error}");
             }
         }
     });
