@@ -2,7 +2,7 @@
 
 use application::ports::{DeviceRepository, StorageFailed};
 use domain::{Brightness, Device, DeviceId, LightValue, OnOff, State};
-use rusqlite::{Connection, OptionalExtension, Row, params, types::Type};
+use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params, types::Type};
 use std::{
     path::Path,
     sync::{Mutex, MutexGuard, PoisonError},
@@ -27,7 +27,7 @@ impl SqliteDevices {
         connection
             .execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")
             .map_err(failed)?;
-        apply_schema_changes(&mut connection).map_err(failed)?;
+        apply_schema_changes(&mut connection)?;
         Ok(Self(Mutex::new(connection)))
     }
 
@@ -79,14 +79,26 @@ impl DeviceRepository for SqliteDevices {
     }
 }
 
-fn apply_schema_changes(connection: &mut Connection) -> rusqlite::Result<()> {
-    let applied: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    let transaction = connection.transaction()?;
-    for (version, change) in (1..).zip(SCHEMA_CHANGES).skip(applied as usize) {
-        transaction.execute_batch(change)?;
-        transaction.pragma_update(None, "user_version", version)?;
+fn apply_schema_changes(connection: &mut Connection) -> Result<(), StorageFailed> {
+    let transaction = connection
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(failed)?;
+    let applied: usize = transaction
+        .pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))
+        .map_err(failed)? as usize;
+    if applied > SCHEMA_CHANGES.len() {
+        return Err(StorageFailed(format!(
+            "the database comes from a newer version (schema {applied}, this version knows up to {})",
+            SCHEMA_CHANGES.len()
+        )));
     }
-    transaction.commit()
+    for (version, change) in (1u32..).zip(SCHEMA_CHANGES).skip(applied) {
+        transaction.execute_batch(change).map_err(failed)?;
+        transaction
+            .pragma_update(None, "user_version", version)
+            .map_err(failed)?;
+    }
+    transaction.commit().map_err(failed)
 }
 
 fn device_from(row: &Row) -> rusqlite::Result<Device> {
@@ -203,5 +215,23 @@ mod tests {
             panic!("a time before 1970 cannot be read");
         };
         assert!(reason.starts_with("Conversion error from type Integer at index: 4"));
+    }
+
+    #[test]
+    fn a_database_from_a_newer_version_is_refused() {
+        let folder = TempDir::new().unwrap();
+        let path = folder.path().join("home.db");
+        drop(database(&folder));
+        let newer = Connection::open(&path).unwrap();
+        newer.pragma_update(None, "user_version", 2).unwrap();
+        drop(newer);
+
+        let Err(StorageFailed(reason)) = SqliteDevices::open(&path) else {
+            panic!("a schema this version does not know cannot be used");
+        };
+
+        let expected =
+            "the database comes from a newer version (schema 2, this version knows up to 1)";
+        assert_eq!(reason, expected);
     }
 }
