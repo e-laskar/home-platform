@@ -8,14 +8,14 @@ export class FakeSocket {
 	}
 
 	onmessage?: (message: { data: string }) => void;
-	onclose?: () => void;
+	onclose?: (event: { reason: string }) => void;
 
 	constructor(public url: string) {
 		FakeSocket.all.push(this);
 	}
 
 	close() {
-		this.onclose?.();
+		this.onclose?.({ reason: '' });
 	}
 }
 

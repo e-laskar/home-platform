@@ -10,8 +10,8 @@ workspace = true
 
 [dependencies]
 adapter-http.workspace = true
-adapter-memory.workspace = true
 adapter-simulated.workspace = true
+adapter-sqlite.workspace = true
 application.workspace = true
 axum.workspace = true
 domain.workspace = true
@@ -23,6 +23,8 @@ cucumber = "0.23"
 futures-util = "0.3"
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
 serde_json.workspace = true
+tempfile = "3.27.0"
+testcontainers = "0.29.2"
 tokio-tungstenite = "0.30"
 
 [[test]]

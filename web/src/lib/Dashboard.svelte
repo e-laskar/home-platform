@@ -6,12 +6,16 @@
 	let devices = $state<Device[]>();
 	// Stryker disable next-line BooleanLiteral: not shown before the first update, which sets it.
 	let connected = $state(false);
+	let lostBecause = $state<string>();
 	let error = $state('');
 
 	onMount(() =>
 		followDevices(
 			(latest) => (devices = latest),
-			(isConnected) => (connected = isConnected)
+			(isConnected, reason) => {
+				connected = isConnected;
+				lostBecause = reason;
+			}
 		)
 	);
 </script>
@@ -24,10 +28,12 @@
 	{/if}
 
 	{#if !devices}
-		<p>Connecting…</p>
+		<p>{lostBecause ? `Cannot load the home: ${lostBecause}` : 'Connecting…'}</p>
 	{:else}
 		{#if !connected}
-			<p class="notice" role="status">Connection lost. Showing the last known state.</p>
+			<p class="notice" role="status">
+				Connection lost{lostBecause ? `: ${lostBecause}` : ''}. Showing the last known state.
+			</p>
 		{/if}
 		<ul>
 			{#each devices as device (device.id)}

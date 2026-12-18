@@ -5,8 +5,10 @@ use cucumber::{World as _, given, then, when};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
 use std::{path::Path, time::Duration};
+use tempfile::TempDir;
 use tokio::{
     net::{TcpListener, TcpStream},
+    task::JoinHandle,
     time::timeout,
 };
 use tokio_tungstenite::{
@@ -23,14 +25,28 @@ struct World {
     shown: Value,
     reply: Option<(u16, Value)>,
     website_status: Option<u16>,
+    server: Option<JoinHandle<()>>,
+    storage: Option<TempDir>,
 }
 
 impl World {
     async fn start_server(&mut self) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         self.address = listener.local_addr().unwrap().to_string();
-        let app = server::app(Path::new("no-dashboard-files"));
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let storage = self.storage.get_or_insert_with(|| TempDir::new().unwrap());
+        let database = storage.path().join("home.db");
+        let app = server::app(Path::new("no-dashboard-files"), &database).unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        self.server = Some(server);
+    }
+
+    async fn restart_server(&mut self) {
+        self.feed = None;
+        if let Some(server) = self.server.take() {
+            server.abort();
+            let _ = server.await;
+        }
+        self.start_server().await;
     }
 
     async fn open_dashboard(&mut self) {
@@ -231,6 +247,20 @@ async fn website_opens_the_live_feed(world: &mut World, website: String) {
 #[then("the website is refused")]
 async fn website_is_refused(world: &mut World) {
     assert_eq!(world.website_status, Some(403));
+}
+
+#[given(expr = "{string} was dimmed to {int}%")]
+async fn was_dimmed(world: &mut World, name: String, percent: i64) {
+    world.start_server().await;
+    world.open_dashboard().await;
+    set_brightness(world, name.clone(), percent).await;
+    shown_as_on_at(world, name, percent).await;
+}
+
+#[when("the server restarts")]
+async fn server_restarts(world: &mut World) {
+    world.restart_server().await;
+    world.open_dashboard().await;
 }
 
 #[tokio::main]

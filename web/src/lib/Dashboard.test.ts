@@ -115,14 +115,38 @@ test('a light that does not respond is reported and still shown as off', async (
 	expect(screen.queryByRole('alert')).toBeNull();
 });
 
+test('the reason the server gave for closing is shown', async () => {
+	render(Dashboard);
+	await serverSays(true);
+
+	FakeSocket.latest.onclose!({ reason: 'Storage failed: disk is full' });
+	await tick();
+
+	expect(screen.getByRole('status').textContent?.trim()).toBe(
+		'Connection lost: Storage failed: disk is full. Showing the last known state.'
+	);
+});
+
+test('the reason the server gave is shown when the home could not be loaded', async () => {
+	render(Dashboard);
+
+	FakeSocket.latest.onclose!({ reason: 'Storage failed: disk is full' });
+	await tick();
+
+	expect(screen.getByText('Cannot load the home: Storage failed: disk is full')).toBeTruthy();
+	expect(screen.queryByText('Connecting…')).toBeNull();
+});
+
 test('a lost connection is announced and then recovered', async () => {
 	render(Dashboard);
 	await serverSays(false);
 	expect(screen.queryByText(/Connection lost/)).toBeNull();
 
-	FakeSocket.latest.onclose!();
+	FakeSocket.latest.onclose!({ reason: '' });
 	await tick();
-	expect(screen.getByText(/Connection lost/)).toBeTruthy();
+	expect(screen.getByRole('status').textContent?.trim()).toBe(
+		'Connection lost. Showing the last known state.'
+	);
 	expect(kitchen().disabled).toBe(true);
 
 	vi.advanceTimersByTime(1000);
@@ -207,7 +231,7 @@ test('the slider cannot be used while disconnected', async () => {
 	await serverSays(true, 100);
 	expect(slider().disabled).toBe(false);
 
-	FakeSocket.latest.onclose!();
+	FakeSocket.latest.onclose!({ reason: '' });
 	await tick();
 
 	expect(slider().disabled).toBe(true);
@@ -223,7 +247,7 @@ test('a light that cannot be dimmed has no slider', async () => {
 
 test.each([
 	['is turned off', () => serverSays(false, 100)],
-	['loses the connection', async () => FakeSocket.latest.onclose!()],
+	['loses the connection', async () => FakeSocket.latest.onclose!({ reason: '' })],
 	['is no longer listed', async () => FakeSocket.latest.onmessage!({ data: '[]' })]
 ])('a pending brightness is dropped if the light %s before the slider settles', async (_, change) => {
 	render(Dashboard);

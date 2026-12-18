@@ -1,4 +1,4 @@
-use application::Home;
+use application::{Error, Home};
 use domain::{Brightness, CommandRequest, Device, OnOff};
 use serde::{Deserialize, Serialize};
 use std::time::UNIX_EPOCH;
@@ -29,8 +29,8 @@ impl From<Device> for DeviceDto {
     }
 }
 
-pub(crate) fn snapshot(home: &Home) -> Vec<DeviceDto> {
-    home.devices().into_iter().map(DeviceDto::from).collect()
+pub(crate) fn snapshot(home: &Home) -> Result<Vec<DeviceDto>, Error> {
+    Ok(home.devices()?.into_iter().map(DeviceDto::from).collect())
 }
 
 #[derive(Deserialize)]
