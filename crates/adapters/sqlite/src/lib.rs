@@ -54,8 +54,10 @@ impl DeviceRepository for SqliteDevices {
 
     fn save(&self, device: Device) -> Result<(), StorageFailed> {
         let State { value, reported_at } = device.state();
-        let since_epoch = reported_at.duration_since(UNIX_EPOCH);
-        let reported_at_ms = since_epoch.map_or(0, |elapsed| elapsed.as_millis() as i64);
+        let since_epoch = reported_at.duration_since(UNIX_EPOCH).map_err(|_| {
+            StorageFailed("the report time is before 1970: is the clock right?".into())
+        })?;
+        let reported_at_ms = since_epoch.as_millis() as i64;
         let brightness = value.brightness.map(Brightness::percent);
         self.lock()
             .execute(
@@ -215,6 +217,26 @@ mod tests {
             panic!("a time before 1970 cannot be read");
         };
         assert!(reason.starts_with("Conversion error from type Integer at index: 4"));
+    }
+
+    #[test]
+    fn a_report_time_before_1970_is_refused_instead_of_stored_as_1970() {
+        let folder = TempDir::new().unwrap();
+        let devices = database(&folder);
+        let value = LightValue {
+            on_off: OnOff::On,
+            brightness: None,
+        };
+        let reported_at = SystemTime::UNIX_EPOCH - Duration::from_secs(1);
+        let kitchen = Device::new(
+            DeviceId::new("kitchen"),
+            "Kitchen",
+            State { value, reported_at },
+        );
+
+        let refused = StorageFailed("the report time is before 1970: is the clock right?".into());
+        assert_eq!(devices.save(kitchen), Err(refused));
+        assert_eq!(devices.all(), Ok(vec![]));
     }
 
     #[test]
