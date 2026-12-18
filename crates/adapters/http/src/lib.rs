@@ -4,6 +4,8 @@ mod devices;
 mod dto;
 mod host;
 mod live;
+#[cfg(test)]
+mod testing;
 
 pub use host::refuse_other_websites;
 pub use live::LiveFeed;

@@ -52,61 +52,9 @@ fn failure(status: StatusCode, message: &str) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::LiveFeed;
-    use application::{
-        Home,
-        ports::{BoxFuture, Clock, DeviceGateway, DeviceRepository, NoResponse, StorageFailed},
-    };
+    use crate::testing::api_whose_storage_fails_with;
     use axum::body::to_bytes;
-    use domain::{Command, Device, LightValue};
     use serde_json::{Value, json};
-    use std::{sync::Arc, time::SystemTime};
-
-    struct Unused;
-
-    impl DeviceGateway for Unused {
-        fn send<'a>(
-            &'a self,
-            _: &'a DeviceId,
-            _: Command,
-        ) -> BoxFuture<'a, Result<LightValue, NoResponse>> {
-            unreachable!("no command reaches a device when storage fails")
-        }
-    }
-
-    impl Clock for Unused {
-        fn now(&self) -> SystemTime {
-            SystemTime::UNIX_EPOCH
-        }
-    }
-
-    struct FailingStorage;
-
-    impl DeviceRepository for FailingStorage {
-        fn all(&self) -> Result<Vec<Device>, StorageFailed> {
-            Err(StorageFailed("disk is full".into()))
-        }
-        fn find(&self, _: &DeviceId) -> Result<Option<Device>, StorageFailed> {
-            Err(StorageFailed("disk is full".into()))
-        }
-        fn save(&self, _: Device) -> Result<(), StorageFailed> {
-            Err(StorageFailed("disk is full".into()))
-        }
-    }
-
-    fn api() -> State<Api> {
-        let feed = LiveFeed::default();
-        let home = Home::new(
-            Arc::new(Unused),
-            Arc::new(FailingStorage),
-            Arc::new(feed.clone()),
-            Arc::new(Unused),
-        );
-        State(Api {
-            home: Arc::new(home),
-            feed,
-        })
-    }
 
     async fn status_and_body(response: Response) -> (StatusCode, Value) {
         let status = response.status();
@@ -116,6 +64,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_storage_failure_is_a_server_error_with_its_reason() {
+        let api = || State(api_whose_storage_fails_with("disk is full"));
         let expected = (
             StatusCode::INTERNAL_SERVER_ERROR,
             json!({ "message": "Storage failed: disk is full" }),

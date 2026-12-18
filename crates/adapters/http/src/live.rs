@@ -1,9 +1,9 @@
 use crate::{Api, dto::snapshot};
-use application::ports::EventPublisher;
+use application::{Home, ports::EventPublisher};
 use axum::{
     extract::{
         State,
-        ws::{Message, WebSocket, WebSocketUpgrade},
+        ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade, close_code},
     },
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
@@ -56,13 +56,9 @@ async fn stream_devices(mut socket: WebSocket, api: Api) {
     // Subscribe before the first snapshot, so no change falls in between.
     let mut changes = api.feed.0.subscribe();
     loop {
-        let Ok(devices) = snapshot(&api.home) else {
-            return;
-        };
-        let Ok(json) = serde_json::to_string(&devices) else {
-            return;
-        };
-        if socket.send(Message::Text(json.into())).await.is_err() {
+        let update = update_for(&api.home);
+        let closing = matches!(update, Message::Close(_));
+        if socket.send(update).await.is_err() || closing {
             return;
         }
         loop {
@@ -80,9 +76,57 @@ async fn stream_devices(mut socket: WebSocket, api: Api) {
     }
 }
 
+fn update_for(home: &Home) -> Message {
+    let devices = snapshot(home).map_err(|error| error.to_string());
+    match devices.and_then(|devices| serde_json::to_string(&devices).map_err(|e| e.to_string())) {
+        Ok(json) => Message::Text(json.into()),
+        Err(reason) => {
+            eprintln!("closed a live feed: {reason}");
+            Message::Close(Some(CloseFrame {
+                code: close_code::ERROR,
+                reason: cut_to_fit(reason).into(),
+            }))
+        }
+    }
+}
+
+fn cut_to_fit(mut reason: String) -> String {
+    let mut end = reason.len().min(MAX_CLOSE_REASON_BYTES);
+    while !reason.is_char_boundary(end) {
+        end -= 1;
+    }
+    reason.truncate(end);
+    reason
+}
+
+const MAX_CLOSE_REASON_BYTES: usize = 123;
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::api_whose_storage_fails_with;
+
+    fn closing_reason(reason: &str) -> (u16, String) {
+        let api = api_whose_storage_fails_with(reason);
+        let Message::Close(Some(frame)) = update_for(&api.home) else {
+            panic!("a feed that cannot read the home closes");
+        };
+        (frame.code, frame.reason.to_string())
+    }
+
+    #[test]
+    fn a_storage_failure_closes_the_feed_with_its_reason() {
+        let expected = (1011, "Storage failed: disk is full".to_owned());
+        assert_eq!(closing_reason("disk is full"), expected);
+    }
+
+    #[test]
+    fn a_long_reason_is_cut_to_fit_in_a_close_frame() {
+        let (_, reason) = closing_reason(&"é".repeat(100));
+
+        assert_eq!(reason.len(), 122);
+        assert!(reason.ends_with('é'));
+    }
 
     fn headers(origin: Option<&'static str>) -> HeaderMap {
         let mut headers = HeaderMap::new();
