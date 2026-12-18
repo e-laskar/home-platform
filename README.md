@@ -33,7 +33,7 @@ cargo test --workspace
 ```
 
 The scenarios in [features](features) run against the real server through its public API.
-The tests in `crates/server/tests/binary.rs` run the built server in a container with [testcontainers](https://rust.testcontainers.org), so they need Docker.
+The tests in `crates/server/tests/binary.rs` run the built server in a container with [testcontainers](https://rust.testcontainers.org), so they need Docker on this machine. The container is empty: the server and the system libraries it was built against are mounted from here.
 
 ### Mutation testing
 

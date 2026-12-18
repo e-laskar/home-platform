@@ -1,36 +1,63 @@
-//! Starts the real executable in a container, as a user would, and calls its REST API.
+//! Starts the real executable in a container, on the system libraries it was built against, and calls its REST API.
 
 use serde_json::{Value, json};
+use std::{path::Path, process::Command};
 use testcontainers::{
-    ContainerAsync, GenericBuildableImage, GenericImage, ImageExt,
-    core::{IntoContainerPort, WaitFor, wait::ExitWaitStrategy},
+    ContainerAsync, ContainerRequest, GenericBuildableImage, GenericImage, ImageExt,
+    core::{AccessMode, IntoContainerPort, Mount, WaitFor, wait::ExitWaitStrategy},
     runners::{AsyncBuilder, AsyncRunner},
 };
 use tokio::sync::OnceCell;
 
 const PORT: u16 = 8080;
+const BINARY: &str = env!("CARGO_BIN_EXE_server");
 
-async fn server_image() -> GenericImage {
+async fn empty_image() -> GenericImage {
     static IMAGE: OnceCell<GenericImage> = OnceCell::const_new();
     let build = || async {
         GenericBuildableImage::new("home-platform-server", "test")
             .with_dockerfile_string(
-                r#"FROM debian:trixie-slim
-COPY server /usr/local/bin/server
-COPY web /web
+                r#"FROM scratch
 WORKDIR /data
 ENV HOME_PLATFORM_ADDR=0.0.0.0:8080 HOME_PLATFORM_WEB=/web HOME_PLATFORM_DB=home.db
 EXPOSE 8080
-ENTRYPOINT ["server"]
+ENTRYPOINT ["/usr/local/bin/server"]
 "#,
             )
-            .with_file(env!("CARGO_BIN_EXE_server"), "server")
-            .with_file(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/web"), "web")
             .build_image()
             .await
             .expect("the server image builds")
     };
     IMAGE.get_or_init(build).await.clone()
+}
+
+fn host_libraries_of(binary: &str) -> Vec<String> {
+    let ldd = Command::new("ldd").arg(binary).output().expect("ldd runs");
+    let listing = String::from_utf8(ldd.stdout).unwrap();
+    let paths = listing
+        .split_whitespace()
+        .filter(|word| word.starts_with('/'));
+    paths.map(str::to_owned).collect()
+}
+
+fn read_only(host_path: &str, container_path: &str) -> Mount {
+    Mount::bind_mount(host_path, container_path).with_access_mode(AccessMode::ReadOnly)
+}
+
+fn with_the_built_server(image: GenericImage) -> ContainerRequest<GenericImage> {
+    let libraries = host_libraries_of(BINARY);
+    let folders: Vec<_> = libraries
+        .iter()
+        .filter_map(|library| Path::new(library).parent()?.to_str())
+        .collect();
+    let web = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/web");
+    let request = image
+        .with_mount(read_only(BINARY, "/usr/local/bin/server"))
+        .with_mount(read_only(web, "/web"))
+        .with_env_var("LD_LIBRARY_PATH", folders.join(":"));
+    libraries.iter().fold(request, |request, library| {
+        request.with_mount(read_only(library, library))
+    })
 }
 
 struct Server {
@@ -40,10 +67,11 @@ struct Server {
 
 impl Server {
     async fn start() -> Self {
-        let container = server_image()
+        let image = empty_image()
             .await
             .with_wait_for(WaitFor::message_on_stdout("Listening on"))
-            .with_exposed_port(PORT.tcp())
+            .with_exposed_port(PORT.tcp());
+        let container = with_the_built_server(image)
             .start()
             .await
             .expect("the server container starts");
@@ -190,9 +218,10 @@ async fn it_explains_a_command_it_does_not_understand() {
 async fn it_stops_with_the_reason_when_the_database_cannot_be_opened() {
     let unreachable = "/data/missing-folder/home.db";
 
-    let container = server_image()
+    let image = empty_image()
         .await
-        .with_wait_for(WaitFor::exit(ExitWaitStrategy::new().with_exit_code(1)))
+        .with_wait_for(WaitFor::exit(ExitWaitStrategy::new().with_exit_code(1)));
+    let container = with_the_built_server(image)
         .with_env_var("HOME_PLATFORM_DB", unreachable)
         .start()
         .await
