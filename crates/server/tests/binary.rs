@@ -1,65 +1,77 @@
-//! Starts the real executable, as a user would, and calls its REST API.
+//! Starts the real executable in a container, as a user would, and calls its REST API.
 
 use serde_json::{Value, json};
-use std::{
-    io::{BufRead, BufReader},
-    process::{Child, Command, Stdio},
+use testcontainers::{
+    ContainerAsync, GenericBuildableImage, GenericImage, ImageExt,
+    core::{IntoContainerPort, WaitFor, wait::ExitWaitStrategy},
+    runners::{AsyncBuilder, AsyncRunner},
 };
-use tempfile::TempDir;
+use tokio::sync::OnceCell;
+
+const PORT: u16 = 8080;
+
+async fn server_image() -> GenericImage {
+    static IMAGE: OnceCell<GenericImage> = OnceCell::const_new();
+    let build = || async {
+        GenericBuildableImage::new("home-platform-server", "test")
+            .with_dockerfile_string(
+                r#"FROM debian:trixie-slim
+COPY server /usr/local/bin/server
+COPY web /web
+WORKDIR /data
+ENV HOME_PLATFORM_ADDR=0.0.0.0:8080 HOME_PLATFORM_WEB=/web HOME_PLATFORM_DB=home.db
+EXPOSE 8080
+ENTRYPOINT ["server"]
+"#,
+            )
+            .with_file(env!("CARGO_BIN_EXE_server"), "server")
+            .with_file(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/web"), "web")
+            .build_image()
+            .await
+            .expect("the server image builds")
+    };
+    IMAGE.get_or_init(build).await.clone()
+}
 
 struct Server {
-    process: Child,
+    container: ContainerAsync<GenericImage>,
     url: String,
-    announced_storage: String,
-    storage: TempDir,
 }
 
 impl Server {
-    fn start() -> Self {
-        let web = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/web");
-        let storage = TempDir::new().unwrap();
-        let mut process = Command::new(env!("CARGO_BIN_EXE_server"))
-            .env("HOME_PLATFORM_ADDR", "127.0.0.1:0")
-            .env("HOME_PLATFORM_WEB", web)
-            .env("HOME_PLATFORM_DB", "home.db")
-            .current_dir(storage.path())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut output = BufReader::new(process.stdout.take().unwrap()).lines();
-        let mut next_line = || output.next().unwrap().unwrap();
-        let announced_storage = next_line();
-        let line = next_line();
-        let url = line.strip_prefix("Listening on ");
-        let url = url.expect("the server announces its address").to_owned();
-        Self {
-            process,
-            url,
-            announced_storage,
-            storage,
-        }
+    async fn start() -> Self {
+        let container = server_image()
+            .await
+            .with_wait_for(WaitFor::message_on_stdout("Listening on"))
+            .with_exposed_port(PORT.tcp())
+            .start()
+            .await
+            .expect("the server container starts");
+        let port = container.get_host_port_ipv4(PORT).await.unwrap();
+        let url = format!("http://127.0.0.1:{port}");
+        Self { container, url }
+    }
+
+    async fn output(&self) -> String {
+        let stdout = self.container.stdout_to_vec().await.unwrap();
+        String::from_utf8(stdout).unwrap()
     }
 }
 
-impl Drop for Server {
-    fn drop(&mut self) {
-        let _ = self.process.kill();
-        let _ = self.process.wait();
-    }
-}
+#[tokio::test]
+async fn it_says_where_it_keeps_the_home() {
+    let server = Server::start().await;
 
-#[test]
-fn it_says_where_it_keeps_the_home() {
-    let server = Server::start();
-
-    let database = server.storage.path().join("home.db");
-    let expected = format!("Keeping the home in {}", database.display());
-    assert_eq!(server.announced_storage, expected);
+    let output = server.output().await;
+    assert_eq!(
+        output.lines().next(),
+        Some("Keeping the home in /data/home.db")
+    );
 }
 
 #[tokio::test]
 async fn it_lists_devices_and_serves_the_dashboard() {
-    let server = Server::start();
+    let server = Server::start().await;
 
     let response = reqwest::get(format!("{}/api/devices", server.url)).await;
     let mut devices: Value = response.unwrap().json().await.unwrap();
@@ -80,7 +92,7 @@ async fn it_lists_devices_and_serves_the_dashboard() {
 
 #[tokio::test]
 async fn it_rejects_a_command_for_an_unknown_device() {
-    let server = Server::start();
+    let server = Server::start().await;
 
     let response = reqwest::Client::new()
         .post(format!("{}/api/devices/attic/commands", server.url))
@@ -96,7 +108,7 @@ async fn it_rejects_a_command_for_an_unknown_device() {
 
 #[tokio::test]
 async fn it_rejects_dimming_a_light_that_cannot_be_dimmed() {
-    let server = Server::start();
+    let server = Server::start().await;
 
     let response = reqwest::Client::new()
         .post(format!("{}/api/devices/kitchen/commands", server.url))
@@ -113,7 +125,7 @@ async fn it_rejects_dimming_a_light_that_cannot_be_dimmed() {
 
 #[tokio::test]
 async fn it_answers_only_to_its_own_addresses() {
-    let server = Server::start();
+    let server = Server::start().await;
     let port = server.url.rsplit_once(':').unwrap().1;
     let status = |host: String, path: &'static str| {
         let url = format!("{}{path}", server.url);
@@ -131,7 +143,7 @@ async fn it_answers_only_to_its_own_addresses() {
 
 #[tokio::test]
 async fn it_checks_the_device_before_the_brightness() {
-    let server = Server::start();
+    let server = Server::start().await;
     let dim_to_150 = |id: &'static str| {
         let url = format!("{}/api/devices/{id}/commands", server.url);
         async move {
@@ -153,7 +165,7 @@ async fn it_checks_the_device_before_the_brightness() {
 
 #[tokio::test]
 async fn it_explains_a_command_it_does_not_understand() {
-    let server = Server::start();
+    let server = Server::start().await;
     let url = format!("{}/api/devices/living-room/commands", server.url);
     let send = |body: &'static str| {
         let request = reqwest::Client::new().post(&url);
@@ -174,21 +186,19 @@ async fn it_explains_a_command_it_does_not_understand() {
     assert_eq!(send("not json").await, (400, message));
 }
 
-#[test]
-fn it_stops_with_the_reason_when_the_database_cannot_be_opened() {
-    let storage = TempDir::new().unwrap();
-    let unreachable = storage.path().join("missing-folder").join("home.db");
+#[tokio::test]
+async fn it_stops_with_the_reason_when_the_database_cannot_be_opened() {
+    let unreachable = "/data/missing-folder/home.db";
 
-    let output = Command::new(env!("CARGO_BIN_EXE_server"))
-        .env("HOME_PLATFORM_ADDR", "127.0.0.1:0")
-        .env("HOME_PLATFORM_DB", &unreachable)
-        .output()
-        .unwrap();
+    let container = server_image()
+        .await
+        .with_wait_for(WaitFor::exit(ExitWaitStrategy::new().with_exit_code(1)))
+        .with_env_var("HOME_PLATFORM_DB", unreachable)
+        .start()
+        .await
+        .expect("the server container runs");
 
-    assert!(!output.status.success());
-    let expected = format!(
-        "Storage failed: unable to open database file: {}\n",
-        unreachable.display()
-    );
-    assert_eq!(String::from_utf8_lossy(&output.stderr), expected);
+    let stderr = container.stderr_to_vec().await.unwrap();
+    let expected = format!("Storage failed: unable to open database file: {unreachable}\n");
+    assert_eq!(String::from_utf8(stderr).unwrap(), expected);
 }
