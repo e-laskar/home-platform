@@ -23,8 +23,8 @@ impl Clock for SystemClock {
 
 pub fn app(dashboard: &Path, database: &Path) -> Result<Router, StorageFailed> {
     let devices = SqliteDevices::open(database)?;
-    if devices.all()?.is_empty() {
-        for light in first_simulated_lights() {
+    for light in simulated_lights() {
+        if devices.find(light.id())?.is_none() {
             devices.save(light)?;
         }
     }
@@ -60,7 +60,7 @@ pub fn app(dashboard: &Path, database: &Path) -> Result<Router, StorageFailed> {
         )))
 }
 
-fn first_simulated_lights() -> [Device; 2] {
+fn simulated_lights() -> [Device; 2] {
     let light = |id, name, brightness| {
         let value = LightValue {
             on_off: OnOff::Off,
@@ -73,4 +73,39 @@ fn first_simulated_lights() -> [Device; 2] {
         light("kitchen", "Kitchen", None),
         light("living-room", "Living room", Some(Brightness::FULL)),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[tokio::test]
+    async fn a_simulated_light_missing_from_the_database_is_added_and_the_others_are_kept() {
+        let folder = TempDir::new().unwrap();
+        let database = folder.path().join("home.db");
+        let dimmed = LightValue {
+            on_off: OnOff::On,
+            brightness: Some(Brightness::new(40).unwrap()),
+        };
+        let living_room = Device::new(
+            DeviceId::new("living-room"),
+            "Living room",
+            State {
+                value: dimmed,
+                reported_at: SystemTime::UNIX_EPOCH,
+            },
+        );
+        SqliteDevices::open(&database)
+            .unwrap()
+            .save(living_room.clone())
+            .unwrap();
+
+        let _app = app(Path::new("no-dashboard-files"), &database).unwrap();
+
+        let stored = SqliteDevices::open(&database).unwrap().all().unwrap();
+        let ids: Vec<_> = stored.iter().map(|device| device.id().as_str()).collect();
+        assert_eq!(ids, ["kitchen", "living-room"]);
+        assert_eq!(stored[1], living_room);
+    }
 }
