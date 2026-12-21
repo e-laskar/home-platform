@@ -14,6 +14,8 @@ Code, scenarios and the dashboard use these words with exactly these meanings.
 | **Location** | Where the home is: a latitude, a longitude and a time zone. Times of day are in its time zone, and sunrise and sunset are computed from it |
 | **Condition** | What must hold for an automation to act, checked in the home's local time: a time window such as "only between 22:00 and 06:00", which can cross midnight, the state of a light such as "only if Kitchen is off", or days of the week such as "only on Saturday and Sunday" |
 | **Action** | A command an automation sends, such as "turn on Kitchen" |
+| **History** | What happened to the devices: a light that changed or a button that got a press, with when and its cause. Kept for 30 days unless set otherwise |
+| **Cause** | What made a device change: the dashboard, an automation (kept with its name at that time), or the device itself, such as a switch on the wall |
 | **Integration** | Translator to an outside system |
 
 State is always *confirmed* by the device. Sending a command never changes state by itself.

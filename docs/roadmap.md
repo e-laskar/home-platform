@@ -32,7 +32,7 @@ One simulated light, turned on and off from the dashboard, which shows only the 
 
 ## 4. History
 
-Device events are kept in SQLite and shown per device in the dashboard, with a limit on how long they are kept so the SD card does not fill up.
+Device events are kept in SQLite with their cause, the dashboard, an automation or the device itself, and shown on a History page of the dashboard, for the home or one device. They are kept for 30 days unless `HOME_PLATFORM_HISTORY_DAYS` says otherwise, so the SD card does not fill up. Done.
 
 ## 5. Integrations as separate programs
 
