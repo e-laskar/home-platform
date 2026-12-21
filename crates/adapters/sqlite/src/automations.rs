@@ -1,6 +1,9 @@
-use crate::{failed, lock, press_from, press_name, unknown};
+use crate::{failed, lock, press_from, press_name, unknown, unreadable};
 use application::ports::{AutomationRepository, StorageFailed};
-use domain::{Action, Automation, AutomationId, CommandRequest, DeviceId, Trigger};
+use domain::{
+    Action, Automation, AutomationId, CommandRequest, DeviceId, InvalidOffset, InvalidTime,
+    SunEvent, SunOffset, TimeOfDay, Trigger,
+};
 use rusqlite::{Connection, Row, params, types::Type};
 use std::sync::{Arc, Mutex};
 
@@ -17,7 +20,8 @@ impl AutomationRepository for SqliteAutomations {
         let connection = lock(&self.0);
         let mut statement = connection
             .prepare(
-                "SELECT id, name, button, press, device, command, percent
+                "SELECT id, name, trigger, button, press, at_minute, sun_event, offset_minutes,
+                        device, command, percent
                  FROM automations ORDER BY id",
             )
             .map_err(failed)?;
@@ -28,14 +32,20 @@ impl AutomationRepository for SqliteAutomations {
     fn add(&self, automation: Automation) -> Result<AutomationId, StorageFailed> {
         let connection = lock(&self.0);
         let (command, percent) = command_columns(automation.action.command);
+        let trigger = TriggerColumns::of(&automation.trigger);
         connection
             .execute(
-                "INSERT INTO automations (name, button, press, device, command, percent)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT INTO automations (name, trigger, button, press, at_minute, sun_event,
+                                          offset_minutes, device, command, percent)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 params![
                     automation.name(),
-                    automation.trigger.button.as_str(),
-                    press_name(automation.trigger.press),
+                    trigger.kind,
+                    trigger.button,
+                    trigger.press,
+                    trigger.at_minute,
+                    trigger.sun_event,
+                    trigger.offset_minutes,
                     automation.action.device.as_str(),
                     command,
                     percent
@@ -47,16 +57,23 @@ impl AutomationRepository for SqliteAutomations {
 
     fn replace(&self, id: AutomationId, automation: Automation) -> Result<bool, StorageFailed> {
         let (command, percent) = command_columns(automation.action.command);
+        let trigger = TriggerColumns::of(&automation.trigger);
         let changed = lock(&self.0)
             .execute(
                 "UPDATE automations
-                 SET name = ?2, button = ?3, press = ?4, device = ?5, command = ?6, percent = ?7
+                 SET name = ?2, trigger = ?3, button = ?4, press = ?5, at_minute = ?6,
+                     sun_event = ?7, offset_minutes = ?8, device = ?9, command = ?10,
+                     percent = ?11
                  WHERE id = ?1",
                 params![
                     id.value() as i64,
                     automation.name(),
-                    automation.trigger.button.as_str(),
-                    press_name(automation.trigger.press),
+                    trigger.kind,
+                    trigger.button,
+                    trigger.press,
+                    trigger.at_minute,
+                    trigger.sun_event,
+                    trigger.offset_minutes,
                     automation.action.device.as_str(),
                     command,
                     percent
@@ -74,6 +91,72 @@ impl AutomationRepository for SqliteAutomations {
     }
 }
 
+#[derive(Default)]
+struct TriggerColumns<'a> {
+    kind: &'static str,
+    button: Option<&'a str>,
+    press: Option<&'static str>,
+    at_minute: Option<u16>,
+    sun_event: Option<&'static str>,
+    offset_minutes: Option<i16>,
+}
+
+impl<'a> TriggerColumns<'a> {
+    fn of(trigger: &'a Trigger) -> Self {
+        match trigger {
+            Trigger::Press { button, press } => Self {
+                kind: "press",
+                button: Some(button.as_str()),
+                press: Some(press_name(*press)),
+                ..Self::default()
+            },
+            Trigger::At(time) => Self {
+                kind: "time",
+                at_minute: Some(time.minutes_since_midnight()),
+                ..Self::default()
+            },
+            Trigger::Sun { event, offset } => Self {
+                kind: "sun",
+                sun_event: Some(match event {
+                    SunEvent::Sunrise => "sunrise",
+                    SunEvent::Sunset => "sunset",
+                }),
+                offset_minutes: Some(offset.minutes()),
+                ..Self::default()
+            },
+        }
+    }
+}
+
+fn trigger_from(row: &Row) -> rusqlite::Result<Trigger> {
+    match row.get::<_, String>(2)?.as_str() {
+        "press" => Ok(Trigger::Press {
+            button: DeviceId::new(row.get::<_, String>(3)?),
+            press: press_from(4, &row.get::<_, String>(4)?)?,
+        }),
+        "time" => {
+            let minute: i64 = row.get(5)?;
+            let hour = u8::try_from(minute / 60).map_err(|_| unreadable(5, InvalidTime))?;
+            let time = TimeOfDay::new(hour, (minute % 60) as u8);
+            Ok(Trigger::At(time.map_err(|invalid| unreadable(5, invalid))?))
+        }
+        "sun" => {
+            let event = match row.get::<_, String>(6)?.as_str() {
+                "sunrise" => SunEvent::Sunrise,
+                "sunset" => SunEvent::Sunset,
+                event => return Err(unknown(6, "sun event", event)),
+            };
+            let minutes: i64 = row.get(7)?;
+            let offset = i16::try_from(minutes)
+                .map_err(|_| InvalidOffset)
+                .and_then(SunOffset::new)
+                .map_err(|invalid| unreadable(7, invalid))?;
+            Ok(Trigger::Sun { event, offset })
+        }
+        trigger => Err(unknown(2, "trigger", trigger)),
+    }
+}
+
 fn command_columns(command: CommandRequest) -> (&'static str, Option<i64>) {
     match command {
         CommandRequest::TurnOn => ("turn_on", None),
@@ -84,20 +167,17 @@ fn command_columns(command: CommandRequest) -> (&'static str, Option<i64>) {
 
 fn automation_from(row: &Row) -> rusqlite::Result<(AutomationId, Automation)> {
     let id = AutomationId::new(row.get::<_, i64>(0)? as u64);
-    let trigger = Trigger {
-        button: DeviceId::new(row.get::<_, String>(2)?),
-        press: press_from(3, &row.get::<_, String>(3)?)?,
-    };
-    let command = match row.get::<_, String>(5)?.as_str() {
+    let trigger = trigger_from(row)?;
+    let command = match row.get::<_, String>(9)?.as_str() {
         "turn_on" => CommandRequest::TurnOn,
         "turn_off" => CommandRequest::TurnOff,
         "set_brightness" => CommandRequest::SetBrightness {
-            percent: row.get(6)?,
+            percent: row.get(10)?,
         },
-        command => return Err(unknown(5, "command", command)),
+        command => return Err(unknown(9, "command", command)),
     };
     let action = Action {
-        device: DeviceId::new(row.get::<_, String>(4)?),
+        device: DeviceId::new(row.get::<_, String>(8)?),
         command,
     };
     let automation =

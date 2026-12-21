@@ -1,12 +1,14 @@
 use crate::{Api, LiveFeed};
 use application::{
-    Home,
+    Home, Place, Storage,
     ports::{
-        AutomationRepository, BoxFuture, Clock, DeviceGateway, DeviceRepository, NoResponse,
-        StorageFailed,
+        AutomationRepository, BoxFuture, Calendar, Clock, DeviceGateway, DeviceRepository,
+        NoResponse, PlaceRepository, StorageFailed,
     },
 };
-use domain::{Automation, AutomationId, Command, Device, DeviceId, LightValue};
+use domain::{
+    Automation, AutomationId, Command, Date, Device, DeviceId, LightValue, LocalMoment, TimeOfDay,
+};
 use std::{sync::Arc, time::SystemTime};
 
 struct Unused;
@@ -24,6 +26,16 @@ impl DeviceGateway for Unused {
 impl Clock for Unused {
     fn now(&self) -> SystemTime {
         SystemTime::UNIX_EPOCH
+    }
+}
+
+impl Calendar for Unused {
+    fn local_moment(&self, time_zone: Option<&str>, _: SystemTime) -> Option<LocalMoment> {
+        (time_zone == Some("Europe/Paris")).then(|| LocalMoment {
+            date: Date::new(2026, 12, 21).unwrap(),
+            time: TimeOfDay::new(0, 0).unwrap(),
+            utc_offset_minutes: 60,
+        })
     }
 }
 
@@ -62,14 +74,27 @@ impl AutomationRepository for FailingStorage {
     }
 }
 
+impl PlaceRepository for FailingStorage {
+    fn get(&self) -> Result<Option<Place>, StorageFailed> {
+        self.failure()
+    }
+    fn set(&self, _: Place) -> Result<(), StorageFailed> {
+        self.failure()
+    }
+}
+
 pub(crate) fn api_whose_storage_fails_with(reason: &str) -> Api {
     let feed = LiveFeed::default();
     let storage = Arc::new(FailingStorage(reason.into()));
     let home = Home::new(
         Arc::new(Unused),
-        storage.clone(),
-        storage,
+        Storage {
+            devices: storage.clone(),
+            automations: storage.clone(),
+            place: storage,
+        },
         Arc::new(feed.clone()),
+        Arc::new(Unused),
         Arc::new(Unused),
     );
     Api {

@@ -6,6 +6,8 @@ mod command;
 mod device;
 mod event;
 mod light;
+mod sun;
+mod time;
 
 pub use automation::{Action, Automation, AutomationId, AutomationRefusal, Trigger};
 pub use button::{Press, Pressed};
@@ -13,3 +15,7 @@ pub use command::{Command, CommandRequest, Refusal};
 pub use device::{Device, DeviceId, InvalidName, Kind, State};
 pub use event::Event;
 pub use light::{Brightness, InvalidBrightness, LightValue, OnOff};
+pub use sun::{
+    InvalidLocation, InvalidOffset, Location, SunEvent, SunOffset, sun_time_in_utc_minutes,
+};
+pub use time::{Date, InvalidDate, InvalidTime, LocalMoment, TimeOfDay};

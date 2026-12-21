@@ -273,7 +273,8 @@ async fn it_explains_an_automation_it_does_not_understand_or_does_not_know() {
     };
 
     let not_understood = Some(json!({ "message": "This automation is not understood" }));
-    let triple_press = r#"{"name":"Hall light","trigger":{"device":"hall-button","press":"triple"},
+    let triple_press = r#"{"name":"Hall light",
+        "trigger":{"type":"press","device":"hall-button","press":"triple"},
         "action":{"device":"kitchen","command":{"type":"turn_on"}}}"#;
     assert_eq!(post(triple_press).await, (422, not_understood.clone()));
     assert_eq!(post("not json").await, (400, not_understood));
@@ -286,4 +287,28 @@ async fn it_explains_an_automation_it_does_not_understand_or_does_not_know() {
     assert_eq!(removed.status().as_u16(), 404);
     let unknown = json!({ "message": "Unknown automation 7" });
     assert_eq!(removed.json::<Value>().await.unwrap(), unknown);
+}
+
+#[tokio::test]
+async fn it_explains_a_place_it_does_not_understand() {
+    let server = Server::start().await;
+    let client = reqwest::Client::new();
+    let put = |body: &'static str| {
+        let request = client
+            .put(format!("{}/api/place", server.url))
+            .header("content-type", "application/json")
+            .body(body);
+        async move {
+            let response = request.send().await.unwrap();
+            (
+                response.status().as_u16(),
+                response.json::<Value>().await.ok(),
+            )
+        }
+    };
+
+    let not_understood = Some(json!({ "message": "This place is not understood" }));
+    let latitude_in_words = r#"{"latitude":"north","longitude":2.3522,"timeZone":"Europe/Paris"}"#;
+    assert_eq!(put(latitude_in_words).await, (422, not_understood.clone()));
+    assert_eq!(put("not json").await, (400, not_understood));
 }

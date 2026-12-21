@@ -5,6 +5,7 @@ import {
 	followHome,
 	pressButton,
 	removeAutomation,
+	setPlace,
 	renameDevice,
 	sendCommand,
 	type Automation,
@@ -121,7 +122,7 @@ describe('pressing a simulated button', () => {
 describe('managing automations', () => {
 	const automation: Automation = {
 		name: 'Night light',
-		trigger: { device: 'hall-button', press: 'double' },
+		trigger: { type: 'press', device: 'hall-button', press: 'double' },
 		action: { device: 'kitchen', command: { type: 'turn_on' } }
 	};
 	const saved = { id: 3, ...automation };
@@ -240,5 +241,29 @@ describe('following the home', () => {
 
 		vi.advanceTimersByTime(5000);
 		expect(FakeSocket.all).toHaveLength(1);
+	});
+});
+
+describe('the place of the home', () => {
+	const paris = { latitude: 48.8566, longitude: 2.3522, timeZone: 'Europe/Paris' };
+
+	test('setting puts it and returns it', async () => {
+		fetchMock.mockResolvedValue(new Response(JSON.stringify(paris)));
+
+		await expect(setPlace(paris)).resolves.toEqual(paris);
+
+		expect(fetchMock).toHaveBeenCalledExactlyOnceWith('/api/place', {
+			method: 'PUT',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify(paris)
+		});
+	});
+
+	test('setting fails with the reason given by the server, or a general message', async () => {
+		fetchMock.mockResolvedValueOnce(new Response('{"message":"Unknown time zone Mars"}', { status: 422 }));
+		await expect(setPlace(paris)).rejects.toThrow(new Error('Unknown time zone Mars'));
+
+		fetchMock.mockResolvedValueOnce(new Response(null, { status: 500 }));
+		await expect(setPlace(paris)).rejects.toThrow(new Error('Saving the location failed'));
 	});
 });

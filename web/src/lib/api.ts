@@ -21,15 +21,21 @@ export type Button = {
 	lastPress: { press: Press; at: number } | null;
 };
 
+export type SunEvent = 'sunrise' | 'sunset';
+export type Trigger =
+	| { type: 'press'; device: string; press: Press }
+	| { type: 'time'; at: string }
+	| { type: 'sun'; event: SunEvent; offsetMinutes: number };
 export type Automation = {
 	name: string;
-	trigger: { device: string; press: Press };
+	trigger: Trigger;
 	action: { device: string; command: Command };
 };
 
 export type SavedAutomation = Automation & { id: number };
 
-export type Home = { devices: Device[]; automations: SavedAutomation[] };
+export type Place = { latitude: number; longitude: number; timeZone: string };
+export type Home = { devices: Device[]; automations: SavedAutomation[]; place: Place | null };
 
 export type Command =
 	| { type: 'turn_on' }
@@ -69,6 +75,11 @@ export async function changeAutomation(id: number, automation: Automation): Prom
 
 export async function removeAutomation(id: number): Promise<void> {
 	await send('DELETE', `/api/automations/${id}`, {}, 'Deleting the automation failed');
+}
+
+export async function setPlace(place: Place): Promise<Place> {
+	const response = await send('PUT', '/api/place', place, 'Saving the location failed');
+	return response.json();
 }
 
 async function send(method: string, path: string, body: object, failed: string): Promise<Response> {

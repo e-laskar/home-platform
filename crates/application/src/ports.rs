@@ -1,6 +1,7 @@
 //! What the application needs from the outside world (driven ports).
 
-use domain::{Automation, AutomationId, Command, Device, DeviceId, Event, LightValue};
+use crate::Place;
+use domain::{Automation, AutomationId, Command, Device, DeviceId, Event, LightValue, LocalMoment};
 use std::{fmt, future::Future, pin::Pin, time::SystemTime};
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -51,4 +52,13 @@ pub trait EventPublisher: Send + Sync {
 
 pub trait Clock: Send + Sync {
     fn now(&self) -> SystemTime;
+}
+
+pub trait PlaceRepository: Send + Sync {
+    fn get(&self) -> Result<Option<Place>, StorageFailed>;
+    fn set(&self, place: Place) -> Result<(), StorageFailed>;
+}
+
+pub trait Calendar: Send + Sync {
+    fn local_moment(&self, time_zone: Option<&str>, at: SystemTime) -> Option<LocalMoment>;
 }

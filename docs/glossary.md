@@ -10,7 +10,8 @@ Code, scenarios and the dashboard use these words with exactly these meanings.
 | **Command** | A request to change something; it may fail |
 | **Event** | A fact that already happened, such as "light turned on" or "button pressed twice" |
 | **Automation** | Trigger + conditions + actions |
-| **Trigger** | What starts an automation, such as a button getting a double press |
+| **Trigger** | What starts an automation: a button getting a given press, a time of day such as 07:30, or sunrise or sunset moved by an offset such as "15 minutes after sunset" |
+| **Location** | Where the home is: a latitude, a longitude and a time zone. Times of day are in its time zone, and sunrise and sunset are computed from it |
 | **Action** | A command an automation sends, such as "turn on Kitchen" |
 | **Integration** | Translator to an outside system |
 

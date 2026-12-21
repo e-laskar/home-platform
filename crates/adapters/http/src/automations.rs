@@ -69,7 +69,8 @@ fn understood(
 ) -> Result<Automation, Response> {
     let Json(automation) = automation
         .map_err(|rejection| failure(rejection.status(), "This automation is not understood"))?;
-    Automation::try_from(automation).map_err(|invalid| refused(&Error::InvalidName(invalid)))
+    Automation::try_from(automation)
+        .map_err(|invalid| failure(StatusCode::UNPROCESSABLE_ENTITY, &invalid))
 }
 
 fn refused(error: &Error) -> Response {
@@ -81,11 +82,14 @@ mod tests {
     use super::*;
     use crate::testing::api_whose_storage_fails_with;
     use axum::body::to_bytes;
-    use domain::{Action, Automation, AutomationId, CommandRequest, DeviceId, Press, Trigger};
+    use domain::{
+        Action, Automation, AutomationId, CommandRequest, DeviceId, Press, SunEvent, SunOffset,
+        TimeOfDay, Trigger,
+    };
     use serde_json::{Value, json};
 
     fn dim_living_room_on_long_press() -> Automation {
-        let trigger = Trigger {
+        let trigger = Trigger::Press {
             button: DeviceId::new("hall-button"),
             press: Press::Long,
         };
@@ -99,7 +103,7 @@ mod tests {
     fn dim_living_room_json() -> Value {
         json!({
             "name": "Reading light",
-            "trigger": { "device": "hall-button", "press": "long" },
+            "trigger": { "type": "press", "device": "hall-button", "press": "long" },
             "action": {
                 "device": "living-room",
                 "command": { "type": "set_brightness", "percent": 40 }
@@ -127,13 +131,53 @@ mod tests {
                 (CommandRequest::TurnOff, json!({ "type": "turn_off" })),
             ] {
                 let mut automation = dim_living_room_on_long_press();
-                automation.trigger.press = press;
+                automation.trigger = Trigger::Press {
+                    button: DeviceId::new("hall-button"),
+                    press,
+                };
                 automation.action.command = command;
                 let shown = serde_json::to_value(SavedAutomationDto::from((id, automation)));
                 let shown = shown.unwrap();
                 assert_eq!(shown["trigger"]["press"], name);
                 assert_eq!(shown["action"]["command"], json);
             }
+        }
+    }
+
+    #[test]
+    fn a_time_or_sun_trigger_is_read_from_and_shown_as_json() {
+        let sun = |event, minutes| Trigger::Sun {
+            event,
+            offset: SunOffset::new(minutes).unwrap(),
+        };
+        let triggers = [
+            (
+                Trigger::At(TimeOfDay::new(7, 5).unwrap()),
+                json!({ "type": "time", "at": "07:05" }),
+            ),
+            (
+                Trigger::At(TimeOfDay::new(23, 59).unwrap()),
+                json!({ "type": "time", "at": "23:59" }),
+            ),
+            (
+                sun(SunEvent::Sunrise, -30),
+                json!({ "type": "sun", "event": "sunrise", "offsetMinutes": -30 }),
+            ),
+            (
+                sun(SunEvent::Sunset, 15),
+                json!({ "type": "sun", "event": "sunset", "offsetMinutes": 15 }),
+            ),
+        ];
+
+        for (trigger, json) in triggers {
+            let mut automation = dim_living_room_on_long_press();
+            automation.trigger = trigger;
+            let mut read = dim_living_room_json();
+            read["trigger"] = json.clone();
+            let read: AutomationDto = serde_json::from_value(read).unwrap();
+            assert_eq!(Automation::try_from(read), Ok(automation.clone()));
+            let shown = SavedAutomationDto::from((AutomationId::new(7), automation));
+            assert_eq!(serde_json::to_value(shown).unwrap()["trigger"], json);
         }
     }
 
@@ -182,5 +226,44 @@ mod tests {
         assert_eq!(status_and_body(added).await, expected);
         let changed = change_automation(api(), Path(1), unnamed()).await;
         assert_eq!(status_and_body(changed).await, expected);
+    }
+
+    #[tokio::test]
+    async fn a_time_or_offset_out_of_range_is_refused_before_anything_is_stored() {
+        let api = || State(api_whose_storage_fails_with("disk is full"));
+        let out_of_range = [
+            (
+                json!({ "type": "time", "at": "24:00" }),
+                "A time must be between 00:00 and 23:59",
+            ),
+            (
+                json!({ "type": "time", "at": "07:60" }),
+                "A time must be between 00:00 and 23:59",
+            ),
+            (
+                json!({ "type": "time", "at": "7h30" }),
+                "A time must be between 00:00 and 23:59",
+            ),
+            (
+                json!({ "type": "sun", "event": "sunset", "offsetMinutes": 721 }),
+                "An offset must be between -720 and 720 minutes",
+            ),
+        ];
+
+        for (trigger, message) in out_of_range {
+            let read = || {
+                let mut automation = dim_living_room_json();
+                automation["trigger"] = trigger.clone();
+                Ok(Json(serde_json::from_value(automation).unwrap()))
+            };
+            let expected = (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                json!({ "message": message }),
+            );
+            let added = add_automation(api(), read()).await;
+            assert_eq!(status_and_body(added).await, expected);
+            let changed = change_automation(api(), Path(1), read()).await;
+            assert_eq!(status_and_body(changed).await, expected);
+        }
     }
 }

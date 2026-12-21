@@ -4,16 +4,29 @@ pub mod ports;
 
 use domain::{
     Automation, AutomationId, AutomationRefusal, CommandRequest, Device, DeviceId, Event,
-    InvalidBrightness, InvalidName, LightValue, Press, Pressed, Refusal, State,
+    InvalidBrightness, InvalidName, LightValue, Location, Press, Pressed, Refusal, State, Trigger,
 };
 use ports::{
-    AutomationRepository, Clock, DeviceGateway, DeviceRepository, EventPublisher, NoResponse,
-    StorageFailed,
+    AutomationRepository, Calendar, Clock, DeviceGateway, DeviceRepository, EventPublisher,
+    NoResponse, PlaceRepository, StorageFailed,
 };
 use std::{
     fmt,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::SystemTime,
 };
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Place {
+    pub location: Location,
+    pub time_zone: String,
+}
+
+pub struct Storage {
+    pub devices: Arc<dyn DeviceRepository>,
+    pub automations: Arc<dyn AutomationRepository>,
+    pub place: Arc<dyn PlaceRepository>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
@@ -23,6 +36,8 @@ pub enum Error {
     NotSupported { name: String },
     InvalidBrightness(InvalidBrightness),
     InvalidName(InvalidName),
+    UnknownTimeZone(String),
+    NoPlace,
     DidNotRespond { name: String },
     StorageFailed(StorageFailed),
 }
@@ -42,6 +57,8 @@ impl fmt::Display for Error {
             Self::NotSupported { name } => write!(f, "{name} does not support this command"),
             Self::InvalidBrightness(invalid) => invalid.fmt(f),
             Self::InvalidName(invalid) => invalid.fmt(f),
+            Self::UnknownTimeZone(name) => write!(f, "Unknown time zone {name}"),
+            Self::NoPlace => f.write_str("Set where the home is to use sunrise or sunset"),
             Self::DidNotRespond { name } => write!(f, "{name} did not respond"),
             Self::StorageFailed(failure) => failure.fmt(f),
         }
@@ -55,8 +72,10 @@ pub struct Home {
     gateway: Arc<dyn DeviceGateway>,
     devices: Arc<dyn DeviceRepository>,
     automations: Arc<dyn AutomationRepository>,
+    place: Arc<dyn PlaceRepository>,
     events: Arc<dyn EventPublisher>,
     clock: Arc<dyn Clock>,
+    calendar: Arc<dyn Calendar>,
     /// Keeps find + save + publish atomic, so events follow state order.
     recording: Mutex<()>,
 }
@@ -64,17 +83,19 @@ pub struct Home {
 impl Home {
     pub fn new(
         gateway: Arc<dyn DeviceGateway>,
-        devices: Arc<dyn DeviceRepository>,
-        automations: Arc<dyn AutomationRepository>,
+        storage: Storage,
         events: Arc<dyn EventPublisher>,
         clock: Arc<dyn Clock>,
+        calendar: Arc<dyn Calendar>,
     ) -> Self {
         Self {
             gateway,
-            devices,
-            automations,
+            devices: storage.devices,
+            automations: storage.automations,
+            place: storage.place,
             events,
             clock,
+            calendar,
             recording: Mutex::new(()),
         }
     }
@@ -172,14 +193,53 @@ impl Home {
         Ok(())
     }
 
+    pub fn place(&self) -> Result<Option<Place>, Error> {
+        Ok(self.place.get()?)
+    }
+
+    pub fn set_place(&self, place: Place) -> Result<Place, Error> {
+        let now = self.clock.now();
+        if self
+            .calendar
+            .local_moment(Some(&place.time_zone), now)
+            .is_none()
+        {
+            return Err(Error::UnknownTimeZone(place.time_zone));
+        }
+        self.place.set(place.clone())?;
+        self.events.publish(Event::PlaceChanged);
+        Ok(place)
+    }
+
     pub async fn run_automations(&self, button: &DeviceId, press: Press) -> Vec<Error> {
+        self.run_those(|automation| automation.is_triggered_by(button, press))
+            .await
+    }
+
+    pub async fn run_due_automations(&self, at: SystemTime) -> Vec<Error> {
+        let place = match self.place.get() {
+            Ok(place) => place,
+            Err(failure) => return vec![failure.into()],
+        };
+        let time_zone = place.as_ref().map(|place| place.time_zone.as_str());
+        let Some(moment) = self.calendar.local_moment(time_zone, at) else {
+            return vec![Error::UnknownTimeZone(
+                time_zone.unwrap_or_default().to_owned(),
+            )];
+        };
+        let location = place.map(|place| place.location);
+        self.run_those(|automation| automation.is_due_at(&moment, location))
+            .await
+    }
+
+    async fn run_those(&self, due: impl Fn(&Automation) -> bool) -> Vec<Error> {
         let automations = match self.automations.all() {
             Ok(automations) => automations,
             Err(failure) => return vec![failure.into()],
         };
         let mut failures = Vec::new();
         for (_, automation) in automations {
-            if automation.is_triggered_by(button, press) {
+            if due(&automation) {
                 let action = automation.action;
                 if let Err(error) = self.send_command(&action.device, action.command).await {
                     failures.push(error);
@@ -190,13 +250,19 @@ impl Home {
     }
 
     fn check(&self, automation: &Automation) -> Result<(), Error> {
-        let button = self.find(&automation.trigger.button)?;
+        let button = match &automation.trigger {
+            Trigger::Press { button, .. } => Some(self.find(button)?),
+            Trigger::Sun { .. } if self.place.get()?.is_none() => return Err(Error::NoPlace),
+            Trigger::Sun { .. } | Trigger::At(_) => None,
+        };
         let light = self.find(&automation.action.device)?;
         automation
-            .check(&button, &light)
+            .check(button.as_ref(), &light)
             .map_err(|refusal| match refusal {
                 AutomationRefusal::NotAButton => Error::NotAButton {
-                    name: button.name().to_owned(),
+                    name: button
+                        .map(|button| button.name().to_owned())
+                        .unwrap_or_default(),
                 },
                 AutomationRefusal::Command(refusal) => refused(&light, refusal),
             })

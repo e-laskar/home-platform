@@ -295,7 +295,7 @@ test('renaming sends the new name and shows it only once the server says so', as
 	fetchMock.mockResolvedValue(new Response(JSON.stringify(pantry)));
 	render(Dashboard);
 	await serverSays(false);
-	expect(screen.queryByRole('textbox')).toBeNull();
+	expect(screen.queryByRole('textbox', { name: 'New name for Kitchen' })).toBeNull();
 	await fireEvent.click(renameButton());
 	expect(nameField().value).toBe('Kitchen');
 
@@ -304,7 +304,7 @@ test('renaming sends the new name and shows it only once the server says so', as
 
 	expect(fetchMock.mock.lastCall![0]).toBe('/api/devices/kitchen/name');
 	expect(fetchMock.mock.lastCall![1]!.body).toBe('{"name":"Pantry"}');
-	await vi.waitFor(() => expect(screen.queryByRole('textbox')).toBeNull());
+	await vi.waitFor(() => expect(screen.queryByRole('textbox', { name: 'New name for Kitchen' })).toBeNull());
 	expect(screen.getByText('Kitchen')).toBeTruthy();
 	FakeSocket.latest.onmessage!({ data: JSON.stringify({ devices: [pantry], automations: [] }) });
 	await tick();
@@ -338,7 +338,7 @@ test('cancelling a rename sends nothing and shows the name again', async () => {
 	await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
 	expect(fetchMock).not.toHaveBeenCalled();
-	expect(screen.queryByRole('textbox')).toBeNull();
+	expect(screen.queryByRole('textbox', { name: 'New name for Kitchen' })).toBeNull();
 	expect(screen.getByText('Kitchen')).toBeTruthy();
 });
 

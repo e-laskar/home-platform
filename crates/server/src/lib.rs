@@ -1,15 +1,18 @@
 //! Wires the adapters to the application.
 
+mod calendar;
+mod schedule;
 mod simulator;
 
 use adapter_http::LiveFeed;
 use adapter_simulated::{Report, SimulatedDevices};
 use adapter_sqlite::SqliteDevices;
 use application::{
-    Home,
+    Home, Storage,
     ports::{Clock, DeviceRepository, StorageFailed},
 };
 use axum::Router;
+use calendar::ZonedCalendar;
 use domain::{Brightness, Device, DeviceId, Kind, LightValue, OnOff, Press, State};
 use std::{path::Path, sync::Arc, thread, time::SystemTime};
 use tokio::runtime::Handle;
@@ -34,14 +37,24 @@ pub fn app(dashboard: &Path, database: &Path) -> Result<Router, StorageFailed> {
 
     let simulated = Arc::new(simulated);
     let feed = LiveFeed::default();
-    let automations = devices.automations();
+    let storage = Storage {
+        automations: Arc::new(devices.automations()),
+        place: Arc::new(devices.place()),
+        devices: Arc::new(devices),
+    };
     let home = Arc::new(Home::new(
         simulated.clone(),
-        Arc::new(devices),
-        Arc::new(automations),
+        storage,
         Arc::new(feed.clone()),
         Arc::new(SystemClock),
+        Arc::new(ZonedCalendar),
     ));
+
+    let scheduled = home.clone();
+    tokio::spawn(schedule::every_minute(SystemTime::now, move |at| {
+        let home = scheduled.clone();
+        async move { schedule::run_due_automations(&home, at).await }
+    }));
 
     let recorder = home.clone();
     let runtime = Handle::current();
@@ -63,8 +76,8 @@ pub fn app(dashboard: &Path, database: &Path) -> Result<Router, StorageFailed> {
         }
     });
 
-    Ok(adapter_http::router(home, feed, dashboard)
-        .merge(simulator::router(simulated))
+    Ok(adapter_http::router(home.clone(), feed, dashboard)
+        .merge(simulator::router(simulated, home))
         .layer(axum::middleware::from_fn(
             adapter_http::refuse_other_websites,
         )))

@@ -4,6 +4,7 @@
 	import Automations from './Automations.svelte';
 	import Button from './Button.svelte';
 	import Light from './Light.svelte';
+	import Place from './Place.svelte';
 
 	let home = $state<Home>();
 	// Stryker disable next-line BooleanLiteral: not shown before the first update, which sets it.
@@ -58,6 +59,7 @@
 			{connected}
 			onerror={(message) => (error = message)}
 		/>
+		<Place place={home.place} {connected} onerror={(message) => (error = message)} />
 	{/if}
 </main>
 

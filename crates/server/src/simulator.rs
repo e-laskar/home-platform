@@ -1,6 +1,8 @@
 //! Lets developers and tests act on the simulated devices from the outside.
 
+use crate::{calendar::instant_of, schedule::run_due_automations};
 use adapter_simulated::SimulatedDevices;
+use application::Home;
 use axum::{
     Json, Router,
     extract::{Path, State},
@@ -8,8 +10,22 @@ use axum::{
     routing::post,
 };
 use domain::{DeviceId, OnOff, Press};
+use jiff::{ToSpan, civil::DateTime};
 use serde::Deserialize;
 use std::sync::Arc;
+
+#[derive(Clone)]
+struct Simulator {
+    devices: Arc<SimulatedDevices>,
+    home: Arc<Home>,
+}
+
+#[derive(Deserialize)]
+struct ClockRun {
+    date: String,
+    from: String,
+    to: String,
+}
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -37,14 +53,37 @@ impl From<PressDto> for Press {
     }
 }
 
-pub fn router(devices: Arc<SimulatedDevices>) -> Router {
+pub fn router(devices: Arc<SimulatedDevices>, home: Arc<Home>) -> Router {
     Router::new()
+        .route("/api/simulator/clock", post(run_clock))
         .route("/api/simulator/{id}", post(act))
-        .with_state(devices)
+        .with_state(Simulator { devices, home })
+}
+
+async fn run_clock(State(simulator): State<Simulator>, Json(run): Json<ClockRun>) -> StatusCode {
+    let local = |time: &str| format!("{}T{time}", run.date).parse::<DateTime>();
+    let (Ok(mut minute), Ok(last)) = (local(&run.from), local(&run.to)) else {
+        return StatusCode::UNPROCESSABLE_ENTITY;
+    };
+    let Ok(place) = simulator.home.place() else {
+        return StatusCode::INTERNAL_SERVER_ERROR;
+    };
+    let time_zone = place.map(|place| place.time_zone);
+    while minute <= last {
+        let Some(at) = instant_of(minute, time_zone.as_deref()) else {
+            return StatusCode::UNPROCESSABLE_ENTITY;
+        };
+        run_due_automations(&simulator.home, at).await;
+        let Ok(next) = minute.checked_add(1.minute()) else {
+            break;
+        };
+        minute = next;
+    }
+    StatusCode::NO_CONTENT
 }
 
 async fn act(
-    State(devices): State<Arc<SimulatedDevices>>,
+    State(Simulator { devices, .. }): State<Simulator>,
     Path(id): Path<String>,
     Json(action): Json<Action>,
 ) -> StatusCode {

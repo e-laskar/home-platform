@@ -1,7 +1,8 @@
 use super::*;
+use domain::LocalMoment;
 use domain::{Automation, AutomationId};
 use domain::{Brightness, Command, CommandRequest, Kind, OnOff, Press, Pressed};
-use ports::{AutomationRepository, BoxFuture, StorageFailed};
+use ports::{AutomationRepository, BoxFuture, Calendar, PlaceRepository, StorageFailed};
 use std::{
     future::Future,
     pin::pin,
@@ -80,6 +81,25 @@ impl AutomationRepository for NoAutomations {
     }
 }
 
+struct NoPlace;
+
+impl PlaceRepository for NoPlace {
+    fn get(&self) -> Result<Option<Place>, StorageFailed> {
+        Ok(None)
+    }
+    fn set(&self, _: Place) -> Result<(), StorageFailed> {
+        unreachable!("these tests set no place")
+    }
+}
+
+struct NoCalendar;
+
+impl Calendar for NoCalendar {
+    fn local_moment(&self, _: Option<&str>, _: SystemTime) -> Option<LocalMoment> {
+        unreachable!("these tests run no timed automation")
+    }
+}
+
 #[derive(Default)]
 struct Recorded(Mutex<Vec<Event>>);
 
@@ -127,10 +147,14 @@ fn home_of(device: Device, answer: Result<LightValue, NoResponse>) -> (Home, Arc
     let devices = OneDevice(Mutex::new(device));
     let home = Home::new(
         Arc::new(FakeGateway(answer)),
-        Arc::new(devices),
-        Arc::new(NoAutomations),
+        Storage {
+            devices: Arc::new(devices),
+            automations: Arc::new(NoAutomations),
+            place: Arc::new(NoPlace),
+        },
         events.clone(),
         Arc::new(FixedClock),
+        Arc::new(NoCalendar),
     );
     (home, events)
 }
@@ -218,10 +242,14 @@ fn a_storage_failure_is_reported_instead_of_stopping_the_home() {
     let events = Arc::new(Recorded::default());
     let home = Home::new(
         Arc::new(FakeGateway(Ok(ON))),
-        Arc::new(FailingStorage),
-        Arc::new(NoAutomations),
+        Storage {
+            devices: Arc::new(FailingStorage),
+            automations: Arc::new(NoAutomations),
+            place: Arc::new(NoPlace),
+        },
         events.clone(),
         Arc::new(FixedClock),
+        Arc::new(NoCalendar),
     );
     let failed = "Storage failed: disk is full";
 
@@ -283,10 +311,14 @@ fn renaming_an_unknown_device_or_with_failing_storage_is_reported() {
 
     let home = Home::new(
         Arc::new(FakeGateway(Ok(ON))),
-        Arc::new(FailingStorage),
-        Arc::new(NoAutomations),
+        Storage {
+            devices: Arc::new(FailingStorage),
+            automations: Arc::new(NoAutomations),
+            place: Arc::new(NoPlace),
+        },
         Arc::new(Recorded::default()),
         Arc::new(FixedClock),
+        Arc::new(NoCalendar),
     );
     let renamed = home.rename(&kitchen(), "Pantry");
     assert_eq!(

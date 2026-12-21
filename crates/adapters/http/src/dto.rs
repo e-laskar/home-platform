@@ -1,7 +1,7 @@
-use application::{Error, Home};
+use application::{Error, Home, Place};
 use domain::{
-    Action, Automation, AutomationId, Brightness, CommandRequest, Device, DeviceId, InvalidName,
-    Kind, OnOff, Press, Pressed, Trigger,
+    Action, Automation, AutomationId, Brightness, CommandRequest, Device, DeviceId, InvalidOffset,
+    InvalidTime, Kind, Location, OnOff, Press, Pressed, SunEvent, SunOffset, TimeOfDay, Trigger,
 };
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -108,6 +108,7 @@ pub(crate) fn snapshot(home: &Home) -> Result<Vec<DeviceDto>, Error> {
 pub(crate) struct HomeDto {
     devices: Vec<DeviceDto>,
     automations: Vec<SavedAutomationDto>,
+    place: Option<PlaceDto>,
 }
 
 pub(crate) fn home_snapshot(home: &Home) -> Result<HomeDto, Error> {
@@ -117,9 +118,11 @@ pub(crate) fn home_snapshot(home: &Home) -> Result<HomeDto, Error> {
         .into_iter()
         .map(SavedAutomationDto::from)
         .collect();
+    let place = home.place()?.map(PlaceDto::from);
     Ok(HomeDto {
         devices,
         automations,
+        place,
     })
 }
 
@@ -131,9 +134,115 @@ pub(crate) struct AutomationDto {
 }
 
 #[derive(Serialize, Deserialize)]
-struct TriggerDto {
-    device: String,
-    press: PressDto,
+#[serde(
+    tag = "type",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+enum TriggerDto {
+    Press {
+        device: String,
+        press: PressDto,
+    },
+    Time {
+        at: String,
+    },
+    Sun {
+        event: SunEventDto,
+        offset_minutes: i16,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum SunEventDto {
+    Sunrise,
+    Sunset,
+}
+
+impl TryFrom<TriggerDto> for Trigger {
+    type Error = String;
+
+    fn try_from(trigger: TriggerDto) -> Result<Self, String> {
+        match trigger {
+            TriggerDto::Press { device, press } => Ok(Self::Press {
+                button: DeviceId::new(device),
+                press: press.into(),
+            }),
+            TriggerDto::Time { at } => {
+                let time = at
+                    .split_once(':')
+                    .and_then(|(hour, minute)| Some((hour.parse().ok()?, minute.parse().ok()?)))
+                    .ok_or(InvalidTime)
+                    .and_then(|(hour, minute)| TimeOfDay::new(hour, minute));
+                time.map(Self::At).map_err(|invalid| invalid.to_string())
+            }
+            TriggerDto::Sun {
+                event,
+                offset_minutes,
+            } => {
+                let event = match event {
+                    SunEventDto::Sunrise => SunEvent::Sunrise,
+                    SunEventDto::Sunset => SunEvent::Sunset,
+                };
+                let offset = SunOffset::new(offset_minutes)
+                    .map_err(|invalid: InvalidOffset| invalid.to_string())?;
+                Ok(Self::Sun { event, offset })
+            }
+        }
+    }
+}
+
+impl From<Trigger> for TriggerDto {
+    fn from(trigger: Trigger) -> Self {
+        match trigger {
+            Trigger::Press { button, press } => Self::Press {
+                device: button.as_str().to_owned(),
+                press: press.into(),
+            },
+            Trigger::At(time) => Self::Time {
+                at: format!("{:02}:{:02}", time.hour(), time.minute()),
+            },
+            Trigger::Sun { event, offset } => Self::Sun {
+                event: match event {
+                    SunEvent::Sunrise => SunEventDto::Sunrise,
+                    SunEvent::Sunset => SunEventDto::Sunset,
+                },
+                offset_minutes: offset.minutes(),
+            },
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PlaceDto {
+    latitude: f64,
+    longitude: f64,
+    time_zone: String,
+}
+
+impl TryFrom<PlaceDto> for Place {
+    type Error = String;
+
+    fn try_from(place: PlaceDto) -> Result<Self, String> {
+        let location = Location::new(place.latitude, place.longitude)
+            .map_err(|invalid| invalid.to_string())?;
+        Ok(Self {
+            location,
+            time_zone: place.time_zone,
+        })
+    }
+}
+
+impl From<Place> for PlaceDto {
+    fn from(place: Place) -> Self {
+        Self {
+            latitude: place.location.latitude(),
+            longitude: place.location.longitude(),
+            time_zone: place.time_zone,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -150,23 +259,20 @@ pub(crate) struct SavedAutomationDto {
 }
 
 impl TryFrom<AutomationDto> for Automation {
-    type Error = InvalidName;
+    type Error = String;
 
-    fn try_from(automation: AutomationDto) -> Result<Self, InvalidName> {
+    fn try_from(automation: AutomationDto) -> Result<Self, String> {
         let AutomationDto {
             name,
             trigger,
             action,
         } = automation;
-        let trigger = Trigger {
-            button: DeviceId::new(trigger.device),
-            press: trigger.press.into(),
-        };
+        let trigger = Trigger::try_from(trigger)?;
         let action = Action {
             device: DeviceId::new(action.device),
             command: action.command.into(),
         };
-        Self::new(&name, trigger, action)
+        Self::new(&name, trigger, action).map_err(|invalid| invalid.to_string())
     }
 }
 
@@ -178,10 +284,7 @@ impl From<(AutomationId, Automation)> for SavedAutomationDto {
         } = automation;
         let automation = AutomationDto {
             name,
-            trigger: TriggerDto {
-                device: trigger.button.as_str().to_owned(),
-                press: trigger.press.into(),
-            },
+            trigger: trigger.into(),
             action: ActionDto {
                 device: action.device.as_str().to_owned(),
                 command: action.command.into(),
