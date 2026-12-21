@@ -1,7 +1,7 @@
 //! What the application needs from the outside world (driven ports).
 
 use domain::{Command, Device, DeviceId, Event, LightValue};
-use std::{future::Future, pin::Pin, time::SystemTime};
+use std::{fmt, future::Future, pin::Pin, time::SystemTime};
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -20,11 +20,22 @@ pub trait DeviceGateway: Send + Sync {
     ) -> BoxFuture<'a, Result<LightValue, NoResponse>>;
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StorageFailed(pub String);
+
+impl fmt::Display for StorageFailed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Storage failed: {}", self.0)
+    }
+}
+
+impl std::error::Error for StorageFailed {}
+
 pub trait DeviceRepository: Send + Sync {
     /// All devices, in a stable order.
-    fn all(&self) -> Vec<Device>;
-    fn find(&self, id: &DeviceId) -> Option<Device>;
-    fn save(&self, device: Device);
+    fn all(&self) -> Result<Vec<Device>, StorageFailed>;
+    fn find(&self, id: &DeviceId) -> Result<Option<Device>, StorageFailed>;
+    fn save(&self, device: Device) -> Result<(), StorageFailed>;
 }
 
 pub trait EventPublisher: Send + Sync {

@@ -70,20 +70,28 @@ describe('following devices', () => {
 
 		FakeSocket.latest.onmessage!({ data: JSON.stringify([kitchen]) });
 
-		expect(onConnected).toHaveBeenCalledExactlyOnceWith(true);
+		expect(onConnected).toHaveBeenCalledExactlyOnceWith(true, '');
 		expect(onDevices).toHaveBeenCalledExactlyOnceWith([kitchen]);
 	});
 
 	test('reconnects one second after losing the connection', () => {
 		const { onConnected } = follow();
 
-		FakeSocket.latest.onclose!();
+		FakeSocket.latest.onclose!({ reason: '' });
 
-		expect(onConnected).toHaveBeenCalledExactlyOnceWith(false);
+		expect(onConnected).toHaveBeenCalledExactlyOnceWith(false, '');
 		vi.advanceTimersByTime(999);
 		expect(FakeSocket.all).toHaveLength(1);
 		vi.advanceTimersByTime(1);
 		expect(FakeSocket.all).toHaveLength(2);
+	});
+
+	test('passes on why the server closed the connection', () => {
+		const { onConnected } = follow();
+
+		FakeSocket.latest.onclose!({ reason: 'Storage failed: disk is full' });
+
+		expect(onConnected).toHaveBeenCalledExactlyOnceWith(false, 'Storage failed: disk is full');
 	});
 
 	test('stopping closes the connection for good', () => {
@@ -100,7 +108,7 @@ describe('following devices', () => {
 
 	test('stopping cancels a planned reconnection', () => {
 		const { stop } = follow();
-		FakeSocket.latest.onclose!();
+		FakeSocket.latest.onclose!({ reason: '' });
 
 		stop();
 

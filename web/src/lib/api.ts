@@ -42,7 +42,7 @@ export async function sendCommand(id: string, command: Command): Promise<Device>
  */
 export function followDevices(
 	onDevices: (devices: Device[]) => void,
-	onConnected: (connected: boolean) => void
+	onConnected: (connected: boolean, reason: string) => void
 ): () => void {
 	let socket: WebSocket;
 	let retry: ReturnType<typeof setTimeout> | undefined;
@@ -52,12 +52,12 @@ export function followDevices(
 		const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
 		socket = new WebSocket(`${scheme}://${location.host}/api/live`);
 		socket.onmessage = (message) => {
-			onConnected(true);
+			onConnected(true, '');
 			onDevices(JSON.parse(message.data));
 		};
-		socket.onclose = () => {
+		socket.onclose = (event) => {
 			if (stopped) return;
-			onConnected(false);
+			onConnected(false, event.reason);
 			retry = setTimeout(connect, RETRY_MS);
 		};
 	}
