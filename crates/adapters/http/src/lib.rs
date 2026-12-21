@@ -5,6 +5,7 @@ mod devices;
 mod dto;
 mod host;
 mod live;
+mod place;
 #[cfg(test)]
 mod testing;
 
@@ -38,6 +39,7 @@ pub fn router(home: Arc<Home>, feed: LiveFeed, dashboard: &Path) -> Router {
             "/api/automations/{id}",
             put(automations::change_automation).delete(automations::remove_automation),
         )
+        .route("/api/place", get(place::show_place).put(place::set_place))
         .route("/api/live", get(live::live))
         .with_state(Api { home, feed })
         .fallback_service(ServeDir::new(dashboard))
