@@ -1,5 +1,5 @@
 use super::*;
-use domain::{Brightness, Command, CommandRequest, Event, OnOff};
+use domain::{Brightness, Command, CommandRequest, OnOff};
 use ports::{BoxFuture, StorageFailed};
 use std::{
     future::Future,
@@ -200,4 +200,65 @@ fn a_storage_failure_is_reported_instead_of_stopping_the_home() {
     let reported = home.record_state(&kitchen(), ON);
     assert_eq!(reported.unwrap_err().to_string(), failed);
     assert!(events.0.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_rename_is_stored_and_published() {
+    let (home, events) = home(Ok(ON));
+
+    let device = home.rename(&kitchen(), " Pantry").unwrap();
+
+    assert_eq!(device.name(), "Pantry");
+    assert_eq!(home.devices().unwrap(), vec![device]);
+    let renamed = Event::Renamed {
+        device: kitchen(),
+        name: "Pantry".into(),
+    };
+    assert_eq!(*events.0.lock().unwrap(), vec![renamed]);
+}
+
+#[test]
+fn an_invalid_name_is_refused_and_nothing_is_published() {
+    let (home, events) = home(Ok(ON));
+
+    let error = home.rename(&kitchen(), "  ").unwrap_err();
+
+    assert_eq!(error, Error::InvalidName(InvalidName));
+    assert_eq!(
+        error.to_string(),
+        "A name must have between 1 and 40 characters"
+    );
+    assert_eq!(home.devices().unwrap()[0].name(), "Kitchen");
+    assert!(events.0.lock().unwrap().is_empty());
+}
+
+#[test]
+fn keeping_the_same_name_publishes_nothing() {
+    let (home, events) = home(Ok(ON));
+
+    home.rename(&kitchen(), "Kitchen").unwrap();
+
+    assert!(events.0.lock().unwrap().is_empty());
+}
+
+#[test]
+fn renaming_an_unknown_device_or_with_failing_storage_is_reported() {
+    let (home, _) = home(Ok(ON));
+    let attic = DeviceId::new("attic");
+    assert_eq!(
+        home.rename(&attic, "Loft"),
+        Err(Error::UnknownDevice(attic))
+    );
+
+    let home = Home::new(
+        Arc::new(FakeGateway(Ok(ON))),
+        Arc::new(FailingStorage),
+        Arc::new(Recorded::default()),
+        Arc::new(FixedClock),
+    );
+    let renamed = home.rename(&kitchen(), "Pantry");
+    assert_eq!(
+        renamed.unwrap_err().to_string(),
+        "Storage failed: disk is full"
+    );
 }

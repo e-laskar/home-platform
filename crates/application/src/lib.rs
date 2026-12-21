@@ -2,11 +2,14 @@
 
 pub mod ports;
 
-use domain::{CommandRequest, Device, DeviceId, InvalidBrightness, LightValue, Refusal, State};
+use domain::{
+    CommandRequest, Device, DeviceId, Event, InvalidBrightness, InvalidName, LightValue, Refusal,
+    State,
+};
 use ports::{Clock, DeviceGateway, DeviceRepository, EventPublisher, NoResponse, StorageFailed};
 use std::{
     fmt,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -14,6 +17,7 @@ pub enum Error {
     UnknownDevice(DeviceId),
     NotSupported { name: String },
     InvalidBrightness(InvalidBrightness),
+    InvalidName(InvalidName),
     DidNotRespond { name: String },
     StorageFailed(StorageFailed),
 }
@@ -30,6 +34,7 @@ impl fmt::Display for Error {
             Self::UnknownDevice(id) => write!(f, "Unknown device {}", id.as_str()),
             Self::NotSupported { name } => write!(f, "{name} does not support this command"),
             Self::InvalidBrightness(invalid) => invalid.fmt(f),
+            Self::InvalidName(invalid) => invalid.fmt(f),
             Self::DidNotRespond { name } => write!(f, "{name} did not respond"),
             Self::StorageFailed(failure) => failure.fmt(f),
         }
@@ -93,17 +98,31 @@ impl Home {
         self.record_state(id, confirmed)
     }
 
+    pub fn rename(&self, id: &DeviceId, name: &str) -> Result<Device, Error> {
+        let _guard = self.lock_recording();
+        let mut device = self.find(id)?;
+        let event = device.rename(name).map_err(Error::InvalidName)?;
+        self.save_and_publish(device, event)
+    }
+
     /// Records a value reported by a device, whatever caused the change.
     pub fn record_state(&self, id: &DeviceId, value: LightValue) -> Result<Device, Error> {
-        let _guard = self
-            .recording
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let _guard = self.lock_recording();
         let mut device = self.find(id)?;
         let event = device.record(State {
             value,
             reported_at: self.clock.now(),
         });
+        self.save_and_publish(device, event)
+    }
+
+    fn lock_recording(&self) -> MutexGuard<'_, ()> {
+        self.recording
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn save_and_publish(&self, device: Device, event: Option<Event>) -> Result<Device, Error> {
         self.devices.save(device.clone())?;
         if let Some(event) = event {
             self.events.publish(event);
