@@ -8,4 +8,5 @@ pub enum Event {
     Pressed { device: DeviceId, pressed: Pressed },
     AutomationSaved { id: AutomationId },
     AutomationRemoved { id: AutomationId },
+    PlaceChanged,
 }

@@ -1,14 +1,14 @@
 use super::*;
 use domain::{
-    Action, Automation, AutomationId, Brightness, Command, CommandRequest, Kind, OnOff, Press,
-    Trigger,
+    Action, Automation, AutomationId, Brightness, Command, CommandRequest, Date, Kind, LocalMoment,
+    Location, OnOff, Press, SunEvent, SunOffset, TimeOfDay, Trigger, sun_time_in_utc_minutes,
 };
-use ports::{AutomationRepository, BoxFuture};
+use ports::{AutomationRepository, BoxFuture, Calendar, PlaceRepository};
 use std::{
     future::Future,
     pin::pin,
     task::{Context, Poll, Waker},
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 
 struct Lights {
@@ -111,6 +111,64 @@ impl EventPublisher for Recorded {
     }
 }
 
+#[derive(Default)]
+struct InMemoryPlace(Mutex<Option<Place>>);
+
+impl PlaceRepository for InMemoryPlace {
+    fn get(&self) -> Result<Option<Place>, StorageFailed> {
+        Ok(self.0.lock().unwrap().clone())
+    }
+    fn set(&self, place: Place) -> Result<(), StorageFailed> {
+        *self.0.lock().unwrap() = Some(place);
+        Ok(())
+    }
+}
+
+struct FailingPlace;
+
+impl PlaceRepository for FailingPlace {
+    fn get(&self) -> Result<Option<Place>, StorageFailed> {
+        Err(StorageFailed("place is lost".into()))
+    }
+    fn set(&self, _: Place) -> Result<(), StorageFailed> {
+        Err(StorageFailed("place is lost".into()))
+    }
+}
+
+struct OnTheShortestDay;
+
+impl Calendar for OnTheShortestDay {
+    fn local_moment(&self, time_zone: Option<&str>, at: SystemTime) -> Option<LocalMoment> {
+        let utc_offset_minutes = match time_zone {
+            None => 0,
+            Some("Europe/Paris") => 60,
+            Some(_) => return None,
+        };
+        let utc_minutes = at.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs() / 60;
+        let local = (utc_minutes as i32 + utc_offset_minutes).rem_euclid(24 * 60);
+        Some(LocalMoment {
+            date: shortest_day(),
+            time: TimeOfDay::new((local / 60) as u8, (local % 60) as u8).unwrap(),
+            utc_offset_minutes,
+        })
+    }
+}
+
+fn shortest_day() -> Date {
+    Date::new(2026, 12, 21).unwrap()
+}
+
+fn utc(hour: u64, minute: u64) -> SystemTime {
+    SystemTime::UNIX_EPOCH + Duration::from_secs((hour * 60 + minute) * 60)
+}
+
+fn paris() -> Place {
+    Place {
+        location: Location::new(48.8566, 2.3522).unwrap(),
+        time_zone: "Europe/Paris".into(),
+    }
+}
+
 struct FixedClock;
 
 impl Clock for FixedClock {
@@ -143,16 +201,27 @@ struct Fixture {
 }
 
 fn fixture_with(automations: Arc<dyn AutomationRepository>) -> Fixture {
+    fixture_of(automations, Arc::new(InMemoryPlace::default()))
+}
+
+fn fixture_of(
+    automations: Arc<dyn AutomationRepository>,
+    place: Arc<dyn PlaceRepository>,
+) -> Fixture {
     let lights = Arc::new(Lights {
         sent: Mutex::default(),
     });
     let events = Arc::new(Recorded::default());
     let home = Home::new(
         lights.clone(),
-        Arc::new(Devices(Mutex::new(devices()))),
-        automations,
+        Storage {
+            devices: Arc::new(Devices(Mutex::new(devices()))),
+            automations,
+            place,
+        },
         events.clone(),
         Arc::new(FixedClock),
+        Arc::new(OnTheShortestDay),
     );
     Fixture {
         home,
@@ -166,15 +235,34 @@ fn fixture() -> Fixture {
 }
 
 fn when(button: &str, press: Press, light: &str, command: CommandRequest) -> Automation {
-    let trigger = Trigger {
+    let trigger = Trigger::Press {
         button: DeviceId::new(button),
         press,
     };
+    timed(trigger, light, command)
+}
+
+fn timed(trigger: Trigger, light: &str, command: CommandRequest) -> Automation {
     let action = Action {
         device: DeviceId::new(light),
         command,
     };
     Automation::new("Hall light", trigger, action).unwrap()
+}
+
+fn at(hour: u8, minute: u8) -> Trigger {
+    Trigger::At(TimeOfDay::new(hour, minute).unwrap())
+}
+
+fn after_sunset(minutes: i16) -> Trigger {
+    Trigger::Sun {
+        event: SunEvent::Sunset,
+        offset: SunOffset::new(minutes).unwrap(),
+    }
+}
+
+fn sent_by(fixture: &Fixture) -> Vec<(DeviceId, Command)> {
+    fixture.lights.sent.lock().unwrap().clone()
 }
 
 fn run<T>(future: impl Future<Output = T>) -> T {
@@ -402,5 +490,171 @@ fn a_storage_failure_is_reported_instead_of_running_or_saving_automations() {
         [failed]
     );
     assert!(fixture.lights.sent.lock().unwrap().is_empty());
+    assert!(events_of(&fixture).is_empty());
+}
+
+#[test]
+fn the_place_of_the_home_is_kept_and_published_only_with_a_known_time_zone() {
+    let fixture = fixture();
+    assert_eq!(fixture.home.place(), Ok(None));
+
+    assert_eq!(fixture.home.set_place(paris()), Ok(paris()));
+
+    let atlantis = Place {
+        time_zone: "Europe/Atlantis".into(),
+        ..paris()
+    };
+    let refused = fixture.home.set_place(atlantis);
+    assert_eq!(
+        refused,
+        Err(Error::UnknownTimeZone("Europe/Atlantis".into()))
+    );
+    assert_eq!(
+        refused.unwrap_err().to_string(),
+        "Unknown time zone Europe/Atlantis"
+    );
+    assert_eq!(fixture.home.place(), Ok(Some(paris())));
+    assert_eq!(events_of(&fixture), [Event::PlaceChanged]);
+}
+
+#[test]
+fn sunrise_and_sunset_need_the_place_of_the_home_but_a_time_of_day_does_not() {
+    let fixture = fixture();
+    let at_sunset = timed(after_sunset(0), "kitchen", CommandRequest::TurnOn);
+    let at_half_past_seven = timed(at(7, 30), "kitchen", CommandRequest::TurnOn);
+
+    let refused = fixture.home.add_automation(at_sunset.clone());
+    assert_eq!(refused, Err(Error::NoPlace));
+    assert_eq!(
+        Error::NoPlace.to_string(),
+        "Set where the home is to use sunrise or sunset"
+    );
+    assert!(fixture.home.add_automation(at_half_past_seven).is_ok());
+    fixture.home.set_place(paris()).unwrap();
+    assert!(fixture.home.add_automation(at_sunset).is_ok());
+    let not_a_light = timed(at(7, 30), "hall-button", CommandRequest::TurnOn);
+    assert_eq!(
+        fixture
+            .home
+            .add_automation(not_a_light)
+            .unwrap_err()
+            .to_string(),
+        "Hall button does not support this command"
+    );
+}
+
+#[test]
+fn automations_run_at_their_minute_in_the_time_zone_of_the_home() {
+    let fixture = fixture();
+    let dim_to_40 = CommandRequest::SetBrightness { percent: 40 };
+    for automation in [
+        timed(at(7, 30), "attic", CommandRequest::TurnOn),
+        timed(at(7, 30), "kitchen", CommandRequest::TurnOn),
+        timed(at(8, 30), "living-room", dim_to_40),
+        when(
+            "hall-button",
+            Press::Short,
+            "kitchen",
+            CommandRequest::TurnOff,
+        ),
+    ] {
+        fixture.home.add_automation(automation).unwrap();
+    }
+
+    let failures = run(fixture.home.run_due_automations(utc(7, 30)));
+
+    let attic = Error::DidNotRespond {
+        name: "Attic".into(),
+    };
+    assert_eq!(failures, [attic]);
+    let kitchen_on = (DeviceId::new("kitchen"), Command::TurnOn);
+    let attic_on = (DeviceId::new("attic"), Command::TurnOn);
+    assert_eq!(sent_by(&fixture), [attic_on.clone(), kitchen_on.clone()]);
+
+    fixture.home.set_place(paris()).unwrap();
+    run(fixture.home.run_due_automations(utc(6, 30)));
+    run(fixture.home.run_due_automations(utc(7, 30)));
+    let dimmed = (
+        DeviceId::new("living-room"),
+        Command::SetBrightness(Brightness::new(40).unwrap()),
+    );
+    assert_eq!(
+        sent_by(&fixture),
+        [
+            attic_on.clone(),
+            kitchen_on.clone(),
+            attic_on,
+            kitchen_on,
+            dimmed
+        ]
+    );
+}
+
+#[test]
+fn a_sun_automation_runs_once_on_the_day_at_the_minute_the_sun_sets_plus_its_offset() {
+    let fixture = fixture();
+    fixture.home.set_place(paris()).unwrap();
+    let after_sunset = timed(after_sunset(15), "kitchen", CommandRequest::TurnOn);
+    fixture.home.add_automation(after_sunset).unwrap();
+
+    let sent_at: Vec<_> = (0..24 * 60)
+        .filter(|minute| {
+            let before = sent_by(&fixture).len();
+            run(fixture
+                .home
+                .run_due_automations(utc(minute / 60, minute % 60)));
+            sent_by(&fixture).len() > before
+        })
+        .collect();
+
+    let sunset = sun_time_in_utc_minutes(SunEvent::Sunset, shortest_day(), paris().location);
+    let expected = sunset.unwrap().round() as u64 + 15;
+    assert_eq!(sent_at, [expected]);
+}
+
+#[test]
+fn a_time_zone_the_calendar_no_longer_knows_is_reported_instead_of_running_automations() {
+    let place = InMemoryPlace(Mutex::new(Some(Place {
+        time_zone: "Europe/Atlantis".into(),
+        ..paris()
+    })));
+    let fixture = fixture_of(Arc::new(InMemoryAutomations::default()), Arc::new(place));
+    let at_midnight = timed(at(0, 0), "kitchen", CommandRequest::TurnOn);
+    fixture.home.add_automation(at_midnight).unwrap();
+
+    let failures = run(fixture.home.run_due_automations(utc(0, 0)));
+
+    assert_eq!(failures, [Error::UnknownTimeZone("Europe/Atlantis".into())]);
+    assert!(sent_by(&fixture).is_empty());
+}
+
+#[test]
+fn a_storage_failure_is_reported_instead_of_running_timed_automations() {
+    let failed = |reason: &str| Error::StorageFailed(StorageFailed(reason.into()));
+    let fixture = fixture_with(Arc::new(FailingAutomations));
+    assert_eq!(
+        run(fixture.home.run_due_automations(utc(0, 0))),
+        [failed("disk is full")]
+    );
+
+    let fixture = fixture_of(
+        Arc::new(InMemoryAutomations::default()),
+        Arc::new(FailingPlace),
+    );
+    assert_eq!(fixture.home.place(), Err(failed("place is lost")));
+    assert_eq!(
+        fixture.home.set_place(paris()),
+        Err(failed("place is lost"))
+    );
+    let at_sunset = timed(after_sunset(0), "kitchen", CommandRequest::TurnOn);
+    assert_eq!(
+        fixture.home.add_automation(at_sunset),
+        Err(failed("place is lost"))
+    );
+    assert_eq!(
+        run(fixture.home.run_due_automations(utc(0, 0))),
+        [failed("place is lost")]
+    );
+    assert!(sent_by(&fixture).is_empty());
     assert!(events_of(&fixture).is_empty());
 }
