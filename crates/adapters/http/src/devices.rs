@@ -48,18 +48,19 @@ pub(crate) async fn rename_device(
     }
 }
 
-fn status_of(error: &Error) -> StatusCode {
+pub(crate) fn status_of(error: &Error) -> StatusCode {
     match error {
-        Error::UnknownDevice(_) => StatusCode::NOT_FOUND,
-        Error::NotSupported { .. } | Error::InvalidBrightness(_) | Error::InvalidName(_) => {
-            StatusCode::UNPROCESSABLE_ENTITY
-        }
+        Error::UnknownDevice(_) | Error::UnknownAutomation(_) => StatusCode::NOT_FOUND,
+        Error::NotSupported { .. }
+        | Error::NotAButton { .. }
+        | Error::InvalidBrightness(_)
+        | Error::InvalidName(_) => StatusCode::UNPROCESSABLE_ENTITY,
         Error::DidNotRespond { .. } => StatusCode::GATEWAY_TIMEOUT,
         Error::StorageFailed(_) => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }
 
-fn failure(status: StatusCode, message: &str) -> Response {
+pub(crate) fn failure(status: StatusCode, message: &str) -> Response {
     let body = serde_json::json!({ "message": message });
     (status, Json(body)).into_response()
 }

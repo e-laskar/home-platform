@@ -1,18 +1,19 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { followDevices, type Device } from './api';
+	import { followHome, type Home } from './api';
+	import Automations from './Automations.svelte';
 	import Button from './Button.svelte';
 	import Light from './Light.svelte';
 
-	let devices = $state<Device[]>();
+	let home = $state<Home>();
 	// Stryker disable next-line BooleanLiteral: not shown before the first update, which sets it.
 	let connected = $state(false);
 	let lostBecause = $state<string>();
 	let error = $state('');
 
 	onMount(() =>
-		followDevices(
-			(latest) => (devices = latest),
+		followHome(
+			(latest) => (home = latest),
 			(isConnected, reason) => {
 				connected = isConnected;
 				lostBecause = reason;
@@ -28,7 +29,7 @@
 		<p class="notice error" role="alert">{error}</p>
 	{/if}
 
-	{#if !devices}
+	{#if !home}
 		{#if lostBecause}
 			<p class="notice" role="status">Cannot load the home: {lostBecause}</p>
 		{:else}
@@ -41,7 +42,7 @@
 			</p>
 		{/if}
 		<ul>
-			{#each devices as device (device.id)}
+			{#each home.devices as device (device.id)}
 				{#if device.kind === 'light'}
 					<Light light={device} {connected} onerror={(message) => (error = message)} />
 				{:else}
@@ -51,6 +52,12 @@
 				<li>No devices yet.</li>
 			{/each}
 		</ul>
+		<Automations
+			automations={home.automations}
+			devices={home.devices}
+			{connected}
+			onerror={(message) => (error = message)}
+		/>
 	{/if}
 </main>
 

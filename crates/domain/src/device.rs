@@ -37,6 +37,15 @@ impl std::error::Error for InvalidName {}
 
 const MAX_NAME_LENGTH: usize = 40;
 
+pub(crate) fn checked_name(name: &str) -> Result<&str, InvalidName> {
+    let name = name.trim();
+    if (1..=MAX_NAME_LENGTH).contains(&name.chars().count()) {
+        Ok(name)
+    } else {
+        Err(InvalidName)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Light(State),
@@ -80,10 +89,7 @@ impl Device {
     }
 
     pub fn rename(&mut self, name: &str) -> Result<Option<Event>, InvalidName> {
-        let name = name.trim();
-        if !(1..=MAX_NAME_LENGTH).contains(&name.chars().count()) {
-            return Err(InvalidName);
-        }
+        let name = checked_name(name)?;
         if name == self.name {
             return Ok(None);
         }

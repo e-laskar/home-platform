@@ -1,5 +1,8 @@
 use application::{Error, Home};
-use domain::{Brightness, CommandRequest, Device, Kind, OnOff, Press, Pressed};
+use domain::{
+    Action, Automation, AutomationId, Brightness, CommandRequest, Device, DeviceId, InvalidName,
+    Kind, OnOff, Press, Pressed, Trigger,
+};
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -36,9 +39,9 @@ struct PressedDto {
     at: u64,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum PressDto {
+pub(crate) enum PressDto {
     Short,
     Double,
     Long,
@@ -66,13 +69,29 @@ impl From<Device> for DeviceDto {
 
 impl From<Pressed> for PressedDto {
     fn from(Pressed { press, at }: Pressed) -> Self {
-        let press = match press {
-            Press::Short => PressDto::Short,
-            Press::Double => PressDto::Double,
-            Press::Long => PressDto::Long,
-        };
+        let press = press.into();
         let at = millis_since_epoch(at);
         Self { press, at }
+    }
+}
+
+impl From<Press> for PressDto {
+    fn from(press: Press) -> Self {
+        match press {
+            Press::Short => Self::Short,
+            Press::Double => Self::Double,
+            Press::Long => Self::Long,
+        }
+    }
+}
+
+impl From<PressDto> for Press {
+    fn from(press: PressDto) -> Self {
+        match press {
+            PressDto::Short => Self::Short,
+            PressDto::Double => Self::Double,
+            PressDto::Long => Self::Long,
+        }
     }
 }
 
@@ -85,7 +104,97 @@ pub(crate) fn snapshot(home: &Home) -> Result<Vec<DeviceDto>, Error> {
     Ok(home.devices()?.into_iter().map(DeviceDto::from).collect())
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize)]
+pub(crate) struct HomeDto {
+    devices: Vec<DeviceDto>,
+    automations: Vec<SavedAutomationDto>,
+}
+
+pub(crate) fn home_snapshot(home: &Home) -> Result<HomeDto, Error> {
+    let devices = snapshot(home)?;
+    let automations = home.automations()?;
+    let automations = automations
+        .into_iter()
+        .map(SavedAutomationDto::from)
+        .collect();
+    Ok(HomeDto {
+        devices,
+        automations,
+    })
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct AutomationDto {
+    name: String,
+    trigger: TriggerDto,
+    action: ActionDto,
+}
+
+#[derive(Serialize, Deserialize)]
+struct TriggerDto {
+    device: String,
+    press: PressDto,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ActionDto {
+    device: String,
+    command: CommandDto,
+}
+
+#[derive(Serialize)]
+pub(crate) struct SavedAutomationDto {
+    id: u64,
+    #[serde(flatten)]
+    automation: AutomationDto,
+}
+
+impl TryFrom<AutomationDto> for Automation {
+    type Error = InvalidName;
+
+    fn try_from(automation: AutomationDto) -> Result<Self, InvalidName> {
+        let AutomationDto {
+            name,
+            trigger,
+            action,
+        } = automation;
+        let trigger = Trigger {
+            button: DeviceId::new(trigger.device),
+            press: trigger.press.into(),
+        };
+        let action = Action {
+            device: DeviceId::new(action.device),
+            command: action.command.into(),
+        };
+        Self::new(&name, trigger, action)
+    }
+}
+
+impl From<(AutomationId, Automation)> for SavedAutomationDto {
+    fn from((id, automation): (AutomationId, Automation)) -> Self {
+        let name = automation.name().to_owned();
+        let Automation {
+            trigger, action, ..
+        } = automation;
+        let automation = AutomationDto {
+            name,
+            trigger: TriggerDto {
+                device: trigger.button.as_str().to_owned(),
+                press: trigger.press.into(),
+            },
+            action: ActionDto {
+                device: action.device.as_str().to_owned(),
+                command: action.command.into(),
+            },
+        };
+        Self {
+            id: id.value(),
+            automation,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub(crate) enum CommandDto {
     TurnOn,
@@ -99,6 +208,16 @@ impl From<CommandDto> for CommandRequest {
             CommandDto::TurnOn => Self::TurnOn,
             CommandDto::TurnOff => Self::TurnOff,
             CommandDto::SetBrightness { percent } => Self::SetBrightness { percent },
+        }
+    }
+}
+
+impl From<CommandRequest> for CommandDto {
+    fn from(command: CommandRequest) -> Self {
+        match command {
+            CommandRequest::TurnOn => Self::TurnOn,
+            CommandRequest::TurnOff => Self::TurnOff,
+            CommandRequest::SetBrightness { percent } => Self::SetBrightness { percent },
         }
     }
 }

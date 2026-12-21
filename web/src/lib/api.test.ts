@@ -1,5 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { followDevices, pressButton, renameDevice, sendCommand, type Light } from './api';
+import {
+	addAutomation,
+	changeAutomation,
+	followHome,
+	pressButton,
+	removeAutomation,
+	renameDevice,
+	sendCommand,
+	type Automation,
+	type Light
+} from './api';
 import { FakeSocket, fetchMock, installFakes, removeFakes } from './testing';
 
 const kitchen: Light = {
@@ -108,11 +118,65 @@ describe('pressing a simulated button', () => {
 	});
 });
 
-describe('following devices', () => {
+describe('managing automations', () => {
+	const automation: Automation = {
+		name: 'Night light',
+		trigger: { device: 'hall-button', press: 'double' },
+		action: { device: 'kitchen', command: { type: 'turn_on' } }
+	};
+	const saved = { id: 3, ...automation };
+	const json = {
+		method: 'POST',
+		headers: { 'content-type': 'application/json' },
+		body: JSON.stringify(automation)
+	};
+
+	test('adding posts it and returns it with its id', async () => {
+		fetchMock.mockResolvedValue(new Response(JSON.stringify(saved), { status: 201 }));
+
+		await expect(addAutomation(automation)).resolves.toEqual(saved);
+
+		expect(fetchMock).toHaveBeenCalledExactlyOnceWith('/api/automations', json);
+	});
+
+	test('changing puts it at its id', async () => {
+		fetchMock.mockResolvedValue(new Response(JSON.stringify(saved)));
+
+		await expect(changeAutomation(3, automation)).resolves.toEqual(saved);
+
+		expect(fetchMock).toHaveBeenCalledExactlyOnceWith('/api/automations/3', { ...json, method: 'PUT' });
+	});
+
+	test('removing deletes it', async () => {
+		fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
+
+		await expect(removeAutomation(3)).resolves.toBeUndefined();
+
+		expect(fetchMock).toHaveBeenCalledExactlyOnceWith('/api/automations/3', {
+			method: 'DELETE',
+			headers: { 'content-type': 'application/json' },
+			body: '{}'
+		});
+	});
+
+	test.each([
+		['adding', () => addAutomation(automation), 'Saving the automation failed'],
+		['changing', () => changeAutomation(3, automation), 'Saving the automation failed'],
+		['removing', () => removeAutomation(3), 'Deleting the automation failed']
+	])('%s fails with the reason given by the server, or a general message', async (_, act, general) => {
+		fetchMock.mockResolvedValueOnce(new Response('{"message":"Kitchen is not a button"}', { status: 422 }));
+		await expect(act()).rejects.toThrow(new Error('Kitchen is not a button'));
+
+		fetchMock.mockResolvedValueOnce(new Response(null, { status: 500 }));
+		await expect(act()).rejects.toThrow(new Error(general));
+	});
+});
+
+describe('following the home', () => {
 	function follow() {
-		const onDevices = vi.fn();
+		const onHome = vi.fn();
 		const onConnected = vi.fn();
-		return { onDevices, onConnected, stop: followDevices(onDevices, onConnected) };
+		return { onHome, onConnected, stop: followHome(onHome, onConnected) };
 	}
 
 	test.each([
@@ -127,12 +191,13 @@ describe('following devices', () => {
 	});
 
 	test('passes on each update', () => {
-		const { onDevices, onConnected } = follow();
+		const { onHome, onConnected } = follow();
+		const home = { devices: [kitchen], automations: [] };
 
-		FakeSocket.latest.onmessage!({ data: JSON.stringify([kitchen]) });
+		FakeSocket.latest.onmessage!({ data: JSON.stringify(home) });
 
 		expect(onConnected).toHaveBeenCalledExactlyOnceWith(true, '');
-		expect(onDevices).toHaveBeenCalledExactlyOnceWith([kitchen]);
+		expect(onHome).toHaveBeenCalledExactlyOnceWith(home);
 	});
 
 	test('reconnects one second after losing the connection', () => {

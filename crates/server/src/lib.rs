@@ -10,8 +10,9 @@ use application::{
     ports::{Clock, DeviceRepository, StorageFailed},
 };
 use axum::Router;
-use domain::{Brightness, Device, DeviceId, Kind, LightValue, OnOff, State};
+use domain::{Brightness, Device, DeviceId, Kind, LightValue, OnOff, Press, State};
 use std::{path::Path, sync::Arc, thread, time::SystemTime};
+use tokio::runtime::Handle;
 
 struct SystemClock;
 
@@ -33,19 +34,28 @@ pub fn app(dashboard: &Path, database: &Path) -> Result<Router, StorageFailed> {
 
     let simulated = Arc::new(simulated);
     let feed = LiveFeed::default();
+    let automations = devices.automations();
     let home = Arc::new(Home::new(
         simulated.clone(),
         Arc::new(devices),
+        Arc::new(automations),
         Arc::new(feed.clone()),
         Arc::new(SystemClock),
     ));
 
     let recorder = home.clone();
+    let runtime = Handle::current();
     thread::spawn(move || {
         for report in reports {
             let recorded = match report {
                 Report::Light(id, value) => recorder.record_state(&id, value),
-                Report::Pressed(id, press) => recorder.record_press(&id, press),
+                Report::Pressed(id, press) => {
+                    let recorded = recorder.record_press(&id, press);
+                    if recorded.is_ok() {
+                        runtime.spawn(run_automations(recorder.clone(), id, press));
+                    }
+                    recorded
+                }
             };
             if let Err(error) = recorded {
                 eprintln!("could not record a device report: {error}");
@@ -58,6 +68,12 @@ pub fn app(dashboard: &Path, database: &Path) -> Result<Router, StorageFailed> {
         .layer(axum::middleware::from_fn(
             adapter_http::refuse_other_websites,
         )))
+}
+
+async fn run_automations(home: Arc<Home>, button: DeviceId, press: Press) {
+    for failure in home.run_automations(&button, press).await {
+        eprintln!("an automation failed: {failure}");
+    }
 }
 
 fn simulated_from(stored: &[Device]) -> (Vec<(DeviceId, LightValue)>, Vec<DeviceId>) {

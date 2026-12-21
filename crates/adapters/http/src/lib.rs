@@ -1,5 +1,6 @@
 //! REST and WebSocket API, plus the static files of the dashboard.
 
+mod automations;
 mod devices;
 mod dto;
 mod host;
@@ -29,6 +30,14 @@ pub fn router(home: Arc<Home>, feed: LiveFeed, dashboard: &Path) -> Router {
         .route("/api/devices", get(devices::list_devices))
         .route("/api/devices/{id}/commands", post(devices::send_command))
         .route("/api/devices/{id}/name", put(devices::rename_device))
+        .route(
+            "/api/automations",
+            get(automations::list_automations).post(automations::add_automation),
+        )
+        .route(
+            "/api/automations/{id}",
+            put(automations::change_automation).delete(automations::remove_automation),
+        )
         .route("/api/live", get(live::live))
         .with_state(Api { home, feed })
         .fallback_service(ServeDir::new(dashboard))
