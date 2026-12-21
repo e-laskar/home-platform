@@ -99,10 +99,16 @@ async fn stream_devices(mut socket: WebSocket, api: Api) {
     // Subscribe before the first snapshot, so no change falls in between.
     let mut changes = api.feed.changes.subscribe();
     loop {
-        let update = update_for(&api);
-        let closing = matches!(update, Message::Close(_));
-        if socket.send(update).await.is_err() || closing {
-            return;
+        match update_for(&api) {
+            Ok(devices) => {
+                if socket.send(devices).await.is_err() {
+                    return;
+                }
+            }
+            Err(closing) => {
+                let _ = socket.send(Message::Close(Some(closing))).await;
+                return;
+            }
         }
         loop {
             tokio::select! {
@@ -119,32 +125,24 @@ async fn stream_devices(mut socket: WebSocket, api: Api) {
     }
 }
 
-fn update_for(api: &Api) -> Message {
+fn update_for(api: &Api) -> Result<Message, CloseFrame> {
     let devices = snapshot(&api.home).map_err(|error| error.to_string());
     match devices.and_then(|devices| serde_json::to_string(&devices).map_err(|e| e.to_string())) {
         Ok(json) => {
             api.feed.works_again();
-            Message::Text(json.into())
+            Ok(Message::Text(json.into()))
         }
         Err(reason) => {
             if api.feed.failure_is_worth_logging(&reason, Instant::now()) {
                 eprintln!("closing live feeds until this is fixed: {reason}");
             }
-            Message::Close(Some(CloseFrame {
+            let end = reason.floor_char_boundary(MAX_CLOSE_REASON_BYTES);
+            Err(CloseFrame {
                 code: close_code::ERROR,
-                reason: cut_to_fit(reason).into(),
-            }))
+                reason: reason[..end].into(),
+            })
         }
     }
-}
-
-fn cut_to_fit(mut reason: String) -> String {
-    let mut end = reason.len().min(MAX_CLOSE_REASON_BYTES);
-    while !reason.is_char_boundary(end) {
-        end -= 1;
-    }
-    reason.truncate(end);
-    reason
 }
 
 const MAX_CLOSE_REASON_BYTES: usize = 123;
@@ -156,7 +154,7 @@ mod tests {
 
     fn closing_reason(reason: &str) -> (u16, String) {
         let api = api_whose_storage_fails_with(reason);
-        let Message::Close(Some(frame)) = update_for(&api) else {
+        let Err(frame) = update_for(&api) else {
             panic!("a feed that cannot read the home closes");
         };
         (frame.code, frame.reason.to_string())
