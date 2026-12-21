@@ -119,6 +119,7 @@ mod tests {
         assert_eq!(day_of_year(2026, 1, 1), 1);
         assert_eq!(day_of_year(2026, 3, 1), 60);
         assert_eq!(day_of_year(2024, 3, 1), 61);
+        assert_eq!(day_of_year(2024, 2, 29), 60);
         assert_eq!(day_of_year(2000, 3, 1), 61);
         assert_eq!(day_of_year(2100, 3, 1), 60);
         assert_eq!(day_of_year(2026, 12, 31), 365);

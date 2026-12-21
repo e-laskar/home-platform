@@ -145,6 +145,35 @@ mod tests {
     }
 
     #[test]
+    fn sunrise_and_sunset_stay_as_the_noaa_formulas_give_them_to_the_hundredth_of_a_minute() {
+        let reykjavik = Location::new(64.1466, -21.9426).unwrap();
+        let expected = [
+            (paris(), (12, 21), 460.9973, 955.8440),
+            (paris(), (3, 20), 355.8018, 1081.7088),
+            (paris(), (6, 21), 226.4239, 1197.4150),
+            (paris(), (9, 23), 336.7453, 1069.1531),
+            (paris(), (2, 5), 436.3058, 1012.3498),
+            (paris(), (11, 3), 399.3139, 989.1380),
+            (reykjavik, (12, 21), 681.7732, 929.4266),
+            (reykjavik, (3, 20), 452.0992, 1179.7698),
+            (reykjavik, (6, 21), 174.3529, 1443.8444),
+            (reykjavik, (9, 23), 430.4311, 1169.8257),
+            (reykjavik, (2, 5), 598.7747, 1044.2393),
+            (reykjavik, (11, 3), 554.5745, 1028.2357),
+        ];
+
+        for (location, (month, day), sunrise, sunset) in expected {
+            for (event, minutes) in [(SunEvent::Sunrise, sunrise), (SunEvent::Sunset, sunset)] {
+                let computed = utc_minutes(event, (2026, month, day), location).unwrap();
+                assert!(
+                    (computed - minutes).abs() < 0.01,
+                    "{event:?} on {month}/{day}: computed {computed}, expected {minutes}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn there_is_no_sunrise_in_the_polar_night_nor_sunset_under_the_midnight_sun() {
         let tromso = Location::new(69.6496, 18.956).unwrap();
         for event in [SunEvent::Sunrise, SunEvent::Sunset] {
