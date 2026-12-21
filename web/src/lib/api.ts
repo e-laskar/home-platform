@@ -17,21 +17,30 @@ export type Command =
 const RETRY_MS = 1000;
 
 /** Returns the state the device confirmed. Throws an Error with a readable message if it failed. */
-export async function sendCommand(id: string, command: Command): Promise<Device> {
+export function sendCommand(id: string, command: Command): Promise<Device> {
+	return send('POST', `/api/devices/${encodeURIComponent(id)}/commands`, command, 'The command failed');
+}
+
+/** Returns the renamed device. Throws an Error with a readable message if it failed. */
+export function renameDevice(id: string, name: string): Promise<Device> {
+	return send('PUT', `/api/devices/${encodeURIComponent(id)}/name`, { name }, 'The rename failed');
+}
+
+async function send(method: string, path: string, body: object, failed: string): Promise<Device> {
 	let response: Response;
 	try {
-		response = await fetch(`/api/devices/${encodeURIComponent(id)}/commands`, {
-			method: 'POST',
+		response = await fetch(path, {
+			method,
 			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify(command)
+			body: JSON.stringify(body)
 		});
 	} catch {
 		throw new Error('The server cannot be reached');
 	}
 	if (!response.ok) {
 		// Stryker disable next-line ArrowFunction: `?.` below treats null and undefined alike.
-		const body = await response.json().catch(() => null);
-		throw new Error(body?.message ?? 'The command failed');
+		const reply = await response.json().catch(() => null);
+		throw new Error(reply?.message ?? failed);
 	}
 	return response.json();
 }
