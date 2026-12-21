@@ -64,16 +64,11 @@ impl TimeWindow {
     }
 
     pub fn contains(self, time: TimeOfDay) -> bool {
-        let (from, to, time) = (
-            self.from.minutes_since_midnight(),
-            self.to.minutes_since_midnight(),
-            time.minutes_since_midnight(),
-        );
-        if from < to {
-            from <= time && time < to
-        } else {
-            from <= time || time < to
-        }
+        let since_start = |end: TimeOfDay| {
+            let minutes = end.minutes_since_midnight() as i32;
+            (minutes - self.from.minutes_since_midnight() as i32).rem_euclid(24 * 60)
+        };
+        since_start(time) < since_start(self.to)
     }
 }
 

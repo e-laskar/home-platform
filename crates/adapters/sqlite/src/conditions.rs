@@ -70,11 +70,7 @@ impl<'a> Columns<'a> {
             },
             Condition::Days(days) => Self {
                 kind: "days",
-                days: Some(
-                    days.list()
-                        .into_iter()
-                        .fold(0, |bits, day| bits | 1 << day as u8),
-                ),
+                days: Some(days.list().into_iter().map(|day| 1u8 << day as u8).sum()),
                 ..Self::default()
             },
         }
