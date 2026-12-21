@@ -3,8 +3,9 @@
 pub mod ports;
 
 use domain::{
-    Automation, AutomationId, AutomationRefusal, CommandRequest, Device, DeviceId, Event,
-    InvalidBrightness, InvalidName, LightValue, Location, Press, Pressed, Refusal, State, Trigger,
+    Automation, AutomationId, AutomationRefusal, CommandRequest, Condition, Device, DeviceId,
+    Event, InvalidBrightness, InvalidName, Kind, LightValue, LocalMoment, Location, Press, Pressed,
+    Refusal, State, Trigger,
 };
 use ports::{
     AutomationRepository, Calendar, Clock, DeviceGateway, DeviceRepository, EventPublisher,
@@ -22,6 +23,13 @@ pub struct Place {
     pub time_zone: String,
 }
 
+struct Situation {
+    moment: LocalMoment,
+    location: Option<Location>,
+    automations: Vec<(AutomationId, Automation)>,
+    devices: Vec<Device>,
+}
+
 pub struct Storage {
     pub devices: Arc<dyn DeviceRepository>,
     pub automations: Arc<dyn AutomationRepository>,
@@ -33,6 +41,7 @@ pub enum Error {
     UnknownDevice(DeviceId),
     UnknownAutomation(AutomationId),
     NotAButton { name: String },
+    NotALight { name: String },
     NotSupported { name: String },
     InvalidBrightness(InvalidBrightness),
     InvalidName(InvalidName),
@@ -54,6 +63,7 @@ impl fmt::Display for Error {
             Self::UnknownDevice(id) => write!(f, "Unknown device {}", id.as_str()),
             Self::UnknownAutomation(id) => write!(f, "Unknown automation {}", id.value()),
             Self::NotAButton { name } => write!(f, "{name} is not a button"),
+            Self::NotALight { name } => write!(f, "{name} is not a light"),
             Self::NotSupported { name } => write!(f, "{name} does not support this command"),
             Self::InvalidBrightness(invalid) => invalid.fmt(f),
             Self::InvalidName(invalid) => invalid.fmt(f),
@@ -212,34 +222,46 @@ impl Home {
     }
 
     pub async fn run_automations(&self, button: &DeviceId, press: Press) -> Vec<Error> {
-        self.run_those(|automation| automation.is_triggered_by(button, press))
-            .await
+        self.run_at(self.clock.now(), |automation, _, _| {
+            automation.is_triggered_by(button, press)
+        })
+        .await
     }
 
     pub async fn run_due_automations(&self, at: SystemTime) -> Vec<Error> {
-        let place = match self.place.get() {
-            Ok(place) => place,
-            Err(failure) => return vec![failure.into()],
-        };
-        let time_zone = place.as_ref().map(|place| place.time_zone.as_str());
-        let Some(moment) = self.calendar.local_moment(time_zone, at) else {
-            return vec![Error::UnknownTimeZone(
-                time_zone.unwrap_or_default().to_owned(),
-            )];
-        };
-        let location = place.map(|place| place.location);
-        self.run_those(|automation| automation.is_due_at(&moment, location))
-            .await
+        self.run_at(at, |automation, moment, location| {
+            automation.is_due_at(moment, location)
+        })
+        .await
     }
 
-    async fn run_those(&self, due: impl Fn(&Automation) -> bool) -> Vec<Error> {
-        let automations = match self.automations.all() {
-            Ok(automations) => automations,
-            Err(failure) => return vec![failure.into()],
+    async fn run_at(
+        &self,
+        at: SystemTime,
+        due: impl Fn(&Automation, &LocalMoment, Option<Location>) -> bool,
+    ) -> Vec<Error> {
+        let Situation {
+            moment,
+            location,
+            automations,
+            devices,
+        } = match self.situation_at(at) {
+            Ok(situation) => situation,
+            Err(failure) => return vec![failure],
+        };
+        let state_of = |id: &DeviceId| {
+            devices
+                .iter()
+                .find(|device| device.id() == id)
+                .and_then(|device| match device.kind() {
+                    Kind::Light(state) => Some(state.value.on_off),
+                    Kind::Button(_) => None,
+                })
         };
         let mut failures = Vec::new();
         for (_, automation) in automations {
-            if due(&automation) {
+            if due(&automation, &moment, location) && automation.conditions_hold(&moment, state_of)
+            {
                 let action = automation.action;
                 if let Err(error) = self.send_command(&action.device, action.command).await {
                     failures.push(error);
@@ -249,12 +271,37 @@ impl Home {
         failures
     }
 
+    fn situation_at(&self, at: SystemTime) -> Result<Situation, Error> {
+        let place = self.place.get()?;
+        let time_zone = place.as_ref().map(|place| place.time_zone.as_str());
+        let moment = self
+            .calendar
+            .local_moment(time_zone, at)
+            .ok_or_else(|| Error::UnknownTimeZone(time_zone.unwrap_or_default().to_owned()))?;
+        let automations = self.automations.all()?;
+        let devices = self.devices.all()?;
+        Ok(Situation {
+            moment,
+            location: place.map(|place| place.location),
+            automations,
+            devices,
+        })
+    }
+
     fn check(&self, automation: &Automation) -> Result<(), Error> {
         let button = match &automation.trigger {
             Trigger::Press { button, .. } => Some(self.find(button)?),
             Trigger::Sun { .. } if self.place.get()?.is_none() => return Err(Error::NoPlace),
             Trigger::Sun { .. } | Trigger::At(_) => None,
         };
+        for checked in automation.conditions.iter().filter_map(Condition::light) {
+            let device = self.find(checked)?;
+            if !matches!(device.kind(), Kind::Light(_)) {
+                return Err(Error::NotALight {
+                    name: device.name().to_owned(),
+                });
+            }
+        }
         let light = self.find(&automation.action.device)?;
         automation
             .check(button.as_ref(), &light)
