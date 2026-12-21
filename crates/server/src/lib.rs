@@ -28,12 +28,7 @@ pub fn app(dashboard: &Path, database: &Path) -> Result<Router, StorageFailed> {
             devices.save(light)?;
         }
     }
-    let stored = devices.all()?;
-    let (lights, reports) = SimulatedLights::new(
-        stored
-            .iter()
-            .map(|device| (device.id().clone(), device.state().value)),
-    );
+    let (lights, reports) = SimulatedLights::new(simulated_states(&devices.all()?));
 
     let lights = Arc::new(lights);
     let feed = LiveFeed::default();
@@ -58,6 +53,15 @@ pub fn app(dashboard: &Path, database: &Path) -> Result<Router, StorageFailed> {
         .layer(axum::middleware::from_fn(
             adapter_http::refuse_other_websites,
         )))
+}
+
+fn simulated_states(stored: &[Device]) -> Vec<(DeviceId, LightValue)> {
+    let simulated = simulated_lights().map(|light| light.id().clone());
+    stored
+        .iter()
+        .filter(|device| simulated.contains(device.id()))
+        .map(|device| (device.id().clone(), device.state().value))
+        .collect()
 }
 
 fn simulated_lights() -> [Device; 2] {
@@ -107,5 +111,28 @@ mod tests {
         let ids: Vec<_> = stored.iter().map(|device| device.id().as_str()).collect();
         assert_eq!(ids, ["kitchen", "living-room"]);
         assert_eq!(stored[1], living_room);
+    }
+
+    #[test]
+    fn only_the_simulated_lights_are_simulated_from_their_stored_state() {
+        let stored_light = |id: &str, on_off| {
+            let value = LightValue {
+                on_off,
+                brightness: None,
+            };
+            let reported_at = SystemTime::UNIX_EPOCH;
+            Device::new(DeviceId::new(id), id, State { value, reported_at })
+        };
+        let stored = [
+            stored_light("attic", OnOff::On),
+            stored_light("kitchen", OnOff::On),
+        ];
+
+        let simulated: Vec<_> = simulated_states(&stored)
+            .into_iter()
+            .map(|(id, value)| (id.as_str().to_owned(), value.on_off))
+            .collect();
+
+        assert_eq!(simulated, [("kitchen".to_owned(), OnOff::On)]);
     }
 }
