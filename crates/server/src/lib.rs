@@ -3,14 +3,14 @@
 mod simulator;
 
 use adapter_http::LiveFeed;
-use adapter_simulated::SimulatedLights;
+use adapter_simulated::{Report, SimulatedDevices};
 use adapter_sqlite::SqliteDevices;
 use application::{
     Home,
     ports::{Clock, DeviceRepository, StorageFailed},
 };
 use axum::Router;
-use domain::{Brightness, Device, DeviceId, LightValue, OnOff, State};
+use domain::{Brightness, Device, DeviceId, Kind, LightValue, OnOff, State};
 use std::{path::Path, sync::Arc, thread, time::SystemTime};
 
 struct SystemClock;
@@ -23,17 +23,18 @@ impl Clock for SystemClock {
 
 pub fn app(dashboard: &Path, database: &Path) -> Result<Router, StorageFailed> {
     let devices = SqliteDevices::open(database)?;
-    for light in simulated_lights() {
-        if devices.find(light.id())?.is_none() {
-            devices.save(light)?;
+    for device in simulated_devices() {
+        if devices.find(device.id())?.is_none() {
+            devices.save(device)?;
         }
     }
-    let (lights, reports) = SimulatedLights::new(simulated_states(&devices.all()?));
+    let (lights, buttons) = simulated_from(&devices.all()?);
+    let (simulated, reports) = SimulatedDevices::new(lights, buttons);
 
-    let lights = Arc::new(lights);
+    let simulated = Arc::new(simulated);
     let feed = LiveFeed::default();
     let home = Arc::new(Home::new(
-        lights.clone(),
+        simulated.clone(),
         Arc::new(devices),
         Arc::new(feed.clone()),
         Arc::new(SystemClock),
@@ -41,41 +42,54 @@ pub fn app(dashboard: &Path, database: &Path) -> Result<Router, StorageFailed> {
 
     let recorder = home.clone();
     thread::spawn(move || {
-        for (id, value) in reports {
-            if let Err(error) = recorder.record_state(&id, value) {
+        for report in reports {
+            let recorded = match report {
+                Report::Light(id, value) => recorder.record_state(&id, value),
+                Report::Pressed(id, press) => recorder.record_press(&id, press),
+            };
+            if let Err(error) = recorded {
                 eprintln!("could not record a device report: {error}");
             }
         }
     });
 
     Ok(adapter_http::router(home, feed, dashboard)
-        .merge(simulator::router(lights))
+        .merge(simulator::router(simulated))
         .layer(axum::middleware::from_fn(
             adapter_http::refuse_other_websites,
         )))
 }
 
-fn simulated_states(stored: &[Device]) -> Vec<(DeviceId, LightValue)> {
-    let simulated = simulated_lights().map(|light| light.id().clone());
-    stored
+fn simulated_from(stored: &[Device]) -> (Vec<(DeviceId, LightValue)>, Vec<DeviceId>) {
+    let simulated = simulated_devices().map(|device| device.id().clone());
+    let mut lights = Vec::new();
+    let mut buttons = Vec::new();
+    for device in stored
         .iter()
         .filter(|device| simulated.contains(device.id()))
-        .map(|device| (device.id().clone(), device.state().value))
-        .collect()
+    {
+        let id = device.id().clone();
+        match device.kind() {
+            Kind::Light(state) => lights.push((id, state.value)),
+            Kind::Button(_) => buttons.push(id),
+        }
+    }
+    (lights, buttons)
 }
 
-fn simulated_lights() -> [Device; 2] {
+fn simulated_devices() -> [Device; 3] {
     let light = |id, name, brightness| {
         let value = LightValue {
             on_off: OnOff::Off,
             brightness,
         };
         let reported_at = SystemClock.now();
-        Device::new(DeviceId::new(id), name, State { value, reported_at })
+        Device::light(DeviceId::new(id), name, State { value, reported_at })
     };
     [
         light("kitchen", "Kitchen", None),
         light("living-room", "Living room", Some(Brightness::FULL)),
+        Device::button(DeviceId::new("hall-button"), "Hall button", None),
     ]
 }
 
@@ -92,7 +106,7 @@ mod tests {
             on_off: OnOff::On,
             brightness: Some(Brightness::new(40).unwrap()),
         };
-        let living_room = Device::new(
+        let living_room = Device::light(
             DeviceId::new("living-room"),
             "Living room",
             State {
@@ -109,30 +123,35 @@ mod tests {
 
         let stored = SqliteDevices::open(&database).unwrap().all().unwrap();
         let ids: Vec<_> = stored.iter().map(|device| device.id().as_str()).collect();
-        assert_eq!(ids, ["kitchen", "living-room"]);
-        assert_eq!(stored[1], living_room);
+        assert_eq!(ids, ["hall-button", "kitchen", "living-room"]);
+        assert_eq!(stored[2], living_room);
     }
 
     #[test]
-    fn only_the_simulated_lights_are_simulated_from_their_stored_state() {
+    fn only_the_simulated_devices_are_simulated_from_their_stored_state() {
         let stored_light = |id: &str, on_off| {
             let value = LightValue {
                 on_off,
                 brightness: None,
             };
             let reported_at = SystemTime::UNIX_EPOCH;
-            Device::new(DeviceId::new(id), id, State { value, reported_at })
+            Device::light(DeviceId::new(id), id, State { value, reported_at })
         };
+        let stored_button = |id: &str| Device::button(DeviceId::new(id), id, None);
         let stored = [
             stored_light("attic", OnOff::On),
+            stored_button("cellar-button"),
+            stored_button("hall-button"),
             stored_light("kitchen", OnOff::On),
         ];
 
-        let simulated: Vec<_> = simulated_states(&stored)
+        let (lights, buttons) = simulated_from(&stored);
+
+        let lights: Vec<_> = lights
             .into_iter()
             .map(|(id, value)| (id.as_str().to_owned(), value.on_off))
             .collect();
-
-        assert_eq!(simulated, [("kitchen".to_owned(), OnOff::On)]);
+        assert_eq!(lights, [("kitchen".to_owned(), OnOff::On)]);
+        assert_eq!(buttons, [DeviceId::new("hall-button")]);
     }
 }

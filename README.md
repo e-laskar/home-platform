@@ -2,7 +2,7 @@
 
 Local-first home automation. It runs on your own server or Raspberry Pi and sends nothing to the cloud.
 
-Status: step 2 of the [roadmap](docs/roadmap.md) done. Two simulated lights are controlled and renamed from the dashboard, one can be dimmed, and they are remembered across restarts. Step 3, switches and automations, comes next.
+Status: step 3 of the [roadmap](docs/roadmap.md) in progress. Two simulated lights are controlled and renamed from the dashboard, one can be dimmed, and they are remembered across restarts. A simulated button reports short, double and long presses. Automations come next.
 
 ## Run
 

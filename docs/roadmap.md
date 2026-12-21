@@ -6,7 +6,7 @@ Each step ends with something a user can try from the dashboard. Steps are done 
 |---|---|---|
 | 1 | Control a simulated light from the dashboard | Done |
 | 2 | Brightness, storage, device names | Done |
-| 3 | Switches and automations | Planned |
+| 3 | Switches and automations | In progress |
 | 4 | History | Planned |
 | 5 | Integrations as separate programs | Planned |
 | 6 | A first real integration, on a Raspberry Pi | Planned |
@@ -25,7 +25,7 @@ One simulated light, turned on and off from the dashboard, which shows only the 
 
 ## 3. Switches and automations
 
-1. Switches and buttons: simulated devices of their own, separate from the lights, that report when they are pressed or flipped. A press is an event, so it can trigger an automation.
+1. Buttons, such as wall switches and remotes: simulated devices of their own, separate from the lights, that report a short, double or long press. Each press is an event, even the same press twice, so it can trigger an automation. Done.
 2. Automations: a trigger, conditions and actions ([glossary](glossary.md)). Triggers are device events, such as a switch being pressed, and times of day; actions are commands. Automations are stored, and created and changed from the dashboard.
 
 ## 4. History

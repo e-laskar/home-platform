@@ -1,8 +1,9 @@
-use crate::{DeviceId, State};
+use crate::{DeviceId, Pressed, State};
 
 /// A fact that already happened.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     StateChanged { device: DeviceId, state: State },
     Renamed { device: DeviceId, name: String },
+    Pressed { device: DeviceId, pressed: Pressed },
 }

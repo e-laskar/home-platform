@@ -3,8 +3,8 @@
 pub mod ports;
 
 use domain::{
-    CommandRequest, Device, DeviceId, Event, InvalidBrightness, InvalidName, LightValue, Refusal,
-    State,
+    CommandRequest, Device, DeviceId, Event, InvalidBrightness, InvalidName, LightValue, Press,
+    Pressed, Refusal, State,
 };
 use ports::{Clock, DeviceGateway, DeviceRepository, EventPublisher, NoResponse, StorageFailed};
 use std::{
@@ -82,12 +82,7 @@ impl Home {
         let device = self.find(id)?;
         let command = device
             .command_for(request)
-            .map_err(|refusal| match refusal {
-                Refusal::NotSupported => Error::NotSupported {
-                    name: device.name().to_owned(),
-                },
-                Refusal::InvalidBrightness(invalid) => Error::InvalidBrightness(invalid),
-            })?;
+            .map_err(|refusal| refused(&device, refusal))?;
         let confirmed =
             self.gateway
                 .send(id, command)
@@ -109,11 +104,27 @@ impl Home {
     pub fn record_state(&self, id: &DeviceId, value: LightValue) -> Result<Device, Error> {
         let _guard = self.lock_recording();
         let mut device = self.find(id)?;
-        let event = device.record(State {
+        let reported = State {
             value,
             reported_at: self.clock.now(),
-        });
+        };
+        let event = device
+            .record(reported)
+            .map_err(|refusal| refused(&device, refusal))?;
         self.save_and_publish(device, event)
+    }
+
+    pub fn record_press(&self, id: &DeviceId, press: Press) -> Result<Device, Error> {
+        let _guard = self.lock_recording();
+        let mut device = self.find(id)?;
+        let pressed = Pressed {
+            press,
+            at: self.clock.now(),
+        };
+        let event = device
+            .record_press(pressed)
+            .map_err(|refusal| refused(&device, refusal))?;
+        self.save_and_publish(device, Some(event))
     }
 
     fn lock_recording(&self) -> MutexGuard<'_, ()> {
@@ -134,6 +145,15 @@ impl Home {
         self.devices
             .find(id)?
             .ok_or_else(|| Error::UnknownDevice(id.clone()))
+    }
+}
+
+fn refused(device: &Device, refusal: Refusal) -> Error {
+    match refusal {
+        Refusal::NotSupported => Error::NotSupported {
+            name: device.name().to_owned(),
+        },
+        Refusal::InvalidBrightness(invalid) => Error::InvalidBrightness(invalid),
     }
 }
 

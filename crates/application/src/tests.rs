@@ -1,5 +1,5 @@
 use super::*;
-use domain::{Brightness, Command, CommandRequest, OnOff};
+use domain::{Brightness, Command, CommandRequest, Kind, OnOff, Press, Pressed};
 use ports::{BoxFuture, StorageFailed};
 use std::{
     future::Future,
@@ -55,7 +55,7 @@ impl DeviceRepository for FailingStorage {
             value: OFF,
             reported_at: SystemTime::UNIX_EPOCH,
         };
-        Ok(Some(Device::new(id.clone(), "Kitchen", off)))
+        Ok(Some(Device::light(id.clone(), "Kitchen", off)))
     }
     fn save(&self, _: Device) -> Result<(), StorageFailed> {
         Err(StorageFailed("disk is full".into()))
@@ -85,6 +85,13 @@ fn kitchen() -> DeviceId {
 
 const DIM_TO_150: CommandRequest = CommandRequest::SetBrightness { percent: 150 };
 
+fn light_state(device: &Device) -> State {
+    let Kind::Light(state) = device.kind() else {
+        panic!("{} is not a light", device.name());
+    };
+    state
+}
+
 fn home(answer: Result<LightValue, NoResponse>) -> (Home, Arc<Recorded>) {
     home_with(OFF, answer)
 }
@@ -94,8 +101,12 @@ fn home_with(value: LightValue, answer: Result<LightValue, NoResponse>) -> (Home
         value,
         reported_at: SystemTime::UNIX_EPOCH,
     };
+    home_of(Device::light(kitchen(), "Kitchen", off), answer)
+}
+
+fn home_of(device: Device, answer: Result<LightValue, NoResponse>) -> (Home, Arc<Recorded>) {
     let events = Arc::new(Recorded::default());
-    let devices = OneDevice(Mutex::new(Device::new(kitchen(), "Kitchen", off)));
+    let devices = OneDevice(Mutex::new(device));
     let home = Home::new(
         Arc::new(FakeGateway(answer)),
         Arc::new(devices),
@@ -119,8 +130,8 @@ fn a_confirmed_command_updates_state_and_publishes_an_event() {
 
     let device = run(home.send_command(&kitchen(), CommandRequest::TurnOn)).unwrap();
 
-    assert_eq!(device.state().value, ON);
-    assert_eq!(device.state().reported_at, FixedClock.now());
+    assert_eq!(light_state(&device).value, ON);
+    assert_eq!(light_state(&device).reported_at, FixedClock.now());
     assert_eq!(home.devices().unwrap(), vec![device]);
     assert_eq!(events.0.lock().unwrap().len(), 1);
 }
@@ -132,7 +143,7 @@ fn an_unconfirmed_command_fails_and_leaves_state_untouched() {
     let error = run(home.send_command(&kitchen(), CommandRequest::TurnOn)).unwrap_err();
 
     assert_eq!(error.to_string(), "Kitchen did not respond");
-    assert_eq!(home.devices().unwrap()[0].state().value, OFF);
+    assert_eq!(light_state(&home.devices().unwrap()[0]).value, OFF);
     assert!(events.0.lock().unwrap().is_empty());
 }
 
@@ -142,7 +153,7 @@ fn a_change_made_at_the_device_is_recorded() {
 
     home.record_state(&kitchen(), ON).unwrap();
 
-    assert_eq!(home.devices().unwrap()[0].state().value, ON);
+    assert_eq!(light_state(&home.devices().unwrap()[0]).value, ON);
     assert_eq!(events.0.lock().unwrap().len(), 1);
 }
 
@@ -164,7 +175,7 @@ fn a_command_the_device_does_not_support_is_not_sent() {
     let error = run(home.send_command(&kitchen(), DIM_TO_150)).unwrap_err();
 
     assert_eq!(error.to_string(), "Kitchen does not support this command");
-    assert_eq!(home.devices().unwrap()[0].state().value, OFF);
+    assert_eq!(light_state(&home.devices().unwrap()[0]).value, OFF);
     assert!(events.0.lock().unwrap().is_empty());
 }
 
@@ -179,7 +190,7 @@ fn a_brightness_out_of_range_is_not_sent() {
     let error = run(home.send_command(&kitchen(), DIM_TO_150)).unwrap_err();
 
     assert_eq!(error.to_string(), "Brightness must be between 1% and 100%");
-    assert_eq!(home.devices().unwrap()[0].state().value, dimmable_off);
+    assert_eq!(light_state(&home.devices().unwrap()[0]).value, dimmable_off);
     assert!(events.0.lock().unwrap().is_empty());
 }
 
@@ -261,4 +272,63 @@ fn renaming_an_unknown_device_or_with_failing_storage_is_reported() {
         renamed.unwrap_err().to_string(),
         "Storage failed: disk is full"
     );
+}
+
+fn hall_button() -> DeviceId {
+    DeviceId::new("hall-button")
+}
+
+fn home_with_a_button() -> (Home, Arc<Recorded>) {
+    home_of(Device::button(hall_button(), "Hall button", None), Ok(ON))
+}
+
+#[test]
+fn a_press_is_stored_with_its_time_and_published() {
+    let (home, events) = home_with_a_button();
+
+    let device = home.record_press(&hall_button(), Press::Double).unwrap();
+
+    let pressed = Pressed {
+        press: Press::Double,
+        at: FixedClock.now(),
+    };
+    assert_eq!(device.kind(), Kind::Button(Some(pressed)));
+    assert_eq!(home.devices().unwrap(), vec![device]);
+    let event = Event::Pressed {
+        device: hall_button(),
+        pressed,
+    };
+    assert_eq!(*events.0.lock().unwrap(), vec![event]);
+}
+
+#[test]
+fn a_report_of_another_kind_of_device_is_refused() {
+    let (home, events) = home(Ok(ON));
+    let not_a_button = home.record_press(&kitchen(), Press::Short);
+    let kitchen_refuses = Error::NotSupported {
+        name: "Kitchen".into(),
+    };
+    assert_eq!(not_a_button, Err(kitchen_refuses));
+
+    let (home_of_a_button, button_events) = home_with_a_button();
+    let not_a_light = home_of_a_button.record_state(&hall_button(), ON);
+    let button_refuses = Error::NotSupported {
+        name: "Hall button".into(),
+    };
+    assert_eq!(not_a_light, Err(button_refuses));
+
+    assert!(events.0.lock().unwrap().is_empty());
+    assert!(button_events.0.lock().unwrap().is_empty());
+    let untouched = Device::button(hall_button(), "Hall button", None);
+    assert_eq!(home_of_a_button.devices().unwrap(), vec![untouched]);
+}
+
+#[test]
+fn a_press_of_an_unknown_device_is_rejected() {
+    let (home, _) = home_with_a_button();
+    let attic = DeviceId::new("attic");
+
+    let pressed = home.record_press(&attic, Press::Long);
+
+    assert_eq!(pressed, Err(Error::UnknownDevice(attic)));
 }

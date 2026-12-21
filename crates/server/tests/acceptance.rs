@@ -86,6 +86,12 @@ impl World {
         self.device(name)["on"] == json!(value == "on")
     }
 
+    fn last_press(&self, name: &str) -> Value {
+        let device = self.device(name);
+        assert_eq!(device["kind"], "button");
+        device["lastPress"].clone()
+    }
+
     fn shows_on_at(&self, name: &str, percent: i64) -> bool {
         self.shows(name, "on") && self.device(name)["brightness"] == json!(percent)
     }
@@ -306,6 +312,54 @@ async fn was_renamed(world: &mut World, name: String, new_name: String) {
 async fn told_the_name_length(world: &mut World) {
     let expected = json!({ "message": "A name must have between 1 and 40 characters" });
     assert_eq!(world.reply, Some((422, expected)));
+}
+
+#[given(expr = "the dashboard shows {string} as never pressed")]
+async fn button_never_pressed(world: &mut World, name: String) {
+    world.start_server().await;
+    world.open_dashboard().await;
+    assert_eq!(world.last_press(&name), Value::Null);
+}
+
+#[when(expr = "{string} gets a {word} press")]
+async fn gets_a_press(world: &mut World, name: String, press: String) {
+    let action = json!({ "type": "press", "press": press });
+    world.simulate(&name, action).await;
+}
+
+#[then(expr = "the dashboard shows the last press of {string} as {word}")]
+#[then(expr = "the dashboard shows the last press of {string} as {word} without a refresh")]
+async fn shown_last_pressed(world: &mut World, name: String, press: String) {
+    while world.last_press(&name)["press"] != press {
+        world.next_update().await;
+    }
+}
+
+#[given(expr = "{string} got a {word} press")]
+async fn got_a_press(world: &mut World, name: String, press: String) {
+    button_never_pressed(world, name.clone()).await;
+    gets_a_press(world, name.clone(), press.clone()).await;
+    shown_last_pressed(world, name, press).await;
+}
+
+#[then(expr = "the dashboard shows a new {word} press of {string}")]
+async fn shown_a_new_press(world: &mut World, press: String, name: String) {
+    world.next_update().await;
+    assert_eq!(world.last_press(&name)["press"], press);
+}
+
+#[then(expr = "I am told {string} does not support this command")]
+async fn told_not_supported(world: &mut World, name: String) {
+    let expected = json!({ "message": format!("{name} does not support this command") });
+    assert_eq!(world.reply, Some((422, expected)));
+}
+
+#[then(expr = "the dashboard shows {string} as never pressed without a refresh")]
+async fn shown_never_pressed(world: &mut World, name: String) {
+    while world.listed(&name).is_none() {
+        world.next_update().await;
+    }
+    assert_eq!(world.last_press(&name), Value::Null);
 }
 
 #[tokio::main]

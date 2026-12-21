@@ -14,6 +14,7 @@ afterEach(() => {
 const light = (on: boolean, brightness: number | null = null) => ({
 	id: 'kitchen',
 	name: 'Kitchen',
+	kind: 'light',
 	on,
 	brightness,
 	reportedAt: 0
@@ -350,4 +351,99 @@ test('a light cannot be renamed while disconnected', async () => {
 	await tick();
 
 	expect(renameButton().disabled).toBe(true);
+});
+
+const hallButton = (lastPress: { press: string; at: number } | null) => ({
+	id: 'hall-button',
+	name: 'Hall button',
+	kind: 'button',
+	lastPress
+});
+
+async function serverShows(...devices: object[]) {
+	FakeSocket.latest.onmessage!({ data: JSON.stringify(devices) });
+	await tick();
+}
+
+const pressButton = (press: string) =>
+	screen.getByRole<HTMLButtonElement>('button', { name: `${press} press on Hall button` });
+
+test('a button shows how and when it was last pressed', async () => {
+	render(Dashboard);
+	await serverShows(hallButton(null));
+	expect(screen.getByText('Never pressed')).toBeTruthy();
+	expect(screen.queryByRole('switch')).toBeNull();
+
+	const at = new Date(2026, 11, 21, 9, 5, 3).getTime();
+	for (const [press, shown] of [
+		['short', 'Short press at 09:05:03'],
+		['double', 'Double press at 09:05:03'],
+		['long', 'Long press at 09:05:03']
+	]) {
+		await serverShows(hallButton({ press, at }));
+		expect(screen.getByText(shown)).toBeTruthy();
+	}
+
+	await serverShows(hallButton({ press: 'short', at: new Date(2026, 11, 21, 14, 32, 45).getTime() }));
+	expect(screen.getByText('Short press at 14:32:45')).toBeTruthy();
+});
+
+test('pressing a simulated button shows the press only once the server says so', async () => {
+	fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
+	render(Dashboard);
+	await serverShows(hallButton(null), light(false));
+
+	for (const press of ['Short', 'Double', 'Long']) {
+		await fireEvent.click(pressButton(press));
+		expect(fetchMock.mock.lastCall![0]).toBe('/api/simulator/hall-button');
+		expect(sentCommand()).toBe(`{"type":"press","press":"${press.toLowerCase()}"}`);
+	}
+
+	expect(screen.getByText('Never pressed')).toBeTruthy();
+	expect(screen.queryByRole('alert')).toBeNull();
+});
+
+test('a press that fails is reported, and the next one clears the report', async () => {
+	fetchMock.mockResolvedValueOnce(new Response(null, { status: 404 }));
+	render(Dashboard);
+	await serverShows(hallButton(null));
+
+	await fireEvent.click(pressButton('Short'));
+
+	const alert = await vi.waitFor(() => screen.getByRole('alert'));
+	expect(alert.textContent).toBe('The press failed');
+
+	fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+	await fireEvent.click(pressButton('Short'));
+	expect(screen.queryByRole('alert')).toBeNull();
+});
+
+test('a button cannot be pressed while disconnected, but still shows its last press', async () => {
+	render(Dashboard);
+	await serverShows(hallButton(null));
+	expect(pressButton('Long').disabled).toBe(false);
+
+	FakeSocket.latest.onclose!({ reason: '' });
+	await tick();
+
+	for (const press of ['Short', 'Double', 'Long']) {
+		expect(pressButton(press).disabled).toBe(true);
+	}
+	expect(screen.getByText('Never pressed')).toBeTruthy();
+});
+
+test('a button can be renamed like a light', async () => {
+	const porch = { ...hallButton(null), name: 'Porch button' };
+	fetchMock.mockResolvedValue(new Response(JSON.stringify(porch)));
+	render(Dashboard);
+	await serverShows(hallButton(null));
+
+	await fireEvent.click(screen.getByRole('button', { name: 'Rename Hall button' }));
+	const field = screen.getByRole<HTMLInputElement>('textbox', { name: 'New name for Hall button' });
+	await fireEvent.input(field, { target: { value: 'Porch button' } });
+	await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+	expect(fetchMock.mock.lastCall![0]).toBe('/api/devices/hall-button/name');
+	await serverShows(porch);
+	expect(screen.getByText('Porch button')).toBeTruthy();
 });
