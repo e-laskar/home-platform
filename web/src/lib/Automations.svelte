@@ -137,8 +137,10 @@
 					value={percentOf(editing.automation?.action.command)}
 				/>
 			{/if}
-			<button type="submit" disabled={!connected}>Save automation</button>
-			<button type="button" onclick={() => (editing = undefined)}>Cancel</button>
+			<div class="form-buttons">
+				<button type="submit" disabled={!connected}>Save automation</button>
+				<button type="button" onclick={() => (editing = undefined)}>Cancel</button>
+			</div>
 		</form>
 	{/if}
 	<button disabled={!connected || editing !== undefined} onclick={() => edit({})}>Add an automation</button>
@@ -163,5 +165,11 @@
 		grid-template-columns: auto 1fr;
 		gap: 0.5rem 1rem;
 		align-items: center;
+		margin-bottom: 0.75rem;
+	}
+	.form-buttons {
+		grid-column: 1 / -1;
+		display: flex;
+		gap: 0.5rem;
 	}
 </style>
