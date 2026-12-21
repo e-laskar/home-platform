@@ -2,12 +2,13 @@ use crate::{Api, LiveFeed};
 use application::{
     Home, Place, Storage,
     ports::{
-        AutomationRepository, BoxFuture, Calendar, Clock, DeviceGateway, DeviceRepository,
-        NoResponse, PlaceRepository, StorageFailed,
+        AutomationRepository, BoxFuture, Calendar, Clock, DeviceGateway, DeviceRepository, History,
+        HistoryQuery, NoResponse, PlaceRepository, StorageFailed,
     },
 };
 use domain::{
-    Automation, AutomationId, Command, Date, Device, DeviceId, LightValue, LocalMoment, TimeOfDay,
+    Automation, AutomationId, Command, Date, Device, DeviceId, Entry, LightValue, LocalMoment,
+    TimeOfDay,
 };
 use std::{sync::Arc, time::SystemTime};
 
@@ -83,6 +84,18 @@ impl PlaceRepository for FailingStorage {
     }
 }
 
+impl History for FailingStorage {
+    fn record(&self, _: Entry) -> Result<(), StorageFailed> {
+        self.failure()
+    }
+    fn latest(&self, _: &HistoryQuery) -> Result<Vec<(u64, Entry)>, StorageFailed> {
+        self.failure()
+    }
+    fn forget_before(&self, _: SystemTime) -> Result<(), StorageFailed> {
+        self.failure()
+    }
+}
+
 pub(crate) fn api_whose_storage_fails_with(reason: &str) -> Api {
     let feed = LiveFeed::default();
     let storage = Arc::new(FailingStorage(reason.into()));
@@ -91,7 +104,8 @@ pub(crate) fn api_whose_storage_fails_with(reason: &str) -> Api {
         Storage {
             devices: storage.clone(),
             automations: storage.clone(),
-            place: storage,
+            place: storage.clone(),
+            history: storage,
         },
         Arc::new(feed.clone()),
         Arc::new(Unused),

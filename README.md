@@ -2,7 +2,7 @@
 
 Local-first home automation. It runs on your own server or Raspberry Pi and sends nothing to the cloud.
 
-Status: step 3 of the [roadmap](docs/roadmap.md) done; step 4, history, comes next. Two simulated lights are controlled and renamed from the dashboard, one can be dimmed, and they are remembered across restarts. A simulated button reports short, double and long presses, and automations created from the dashboard turn lights on, off or to a brightness when it is pressed, at a time of day, or before or after sunrise or sunset at the home's location. Conditions limit them to a time window, a light's state or some days of the week.
+Status: step 4 of the [roadmap](docs/roadmap.md) done; step 5, integrations as separate programs, comes next. Two simulated lights are controlled and renamed from the dashboard, one can be dimmed, and they are remembered across restarts. A simulated button reports short, double and long presses, and automations created from the dashboard turn lights on, off or to a brightness when it is pressed, at a time of day, or before or after sunrise or sunset at the home's location. Conditions limit them to a time window, a light's state or some days of the week. A History page lists what happened to each device and what caused it: the dashboard, an automation or the device itself.
 
 ## Run
 
@@ -17,6 +17,8 @@ Open <http://127.0.0.1:8080>. There is no login yet, so the server only listens 
 Change that with `HOME_PLATFORM_ADDR`, at your own risk. `HOME_PLATFORM_WEB` sets the dashboard folder.
 It answers only when reached by IP address or `localhost`, so a website cannot reach it under its own name (DNS rebinding).
 Devices are kept in `home-platform.db`, in the folder the server starts from. `HOME_PLATFORM_DB` sets another file. The server prints its full path when it starts.
+
+The history is kept for 30 days, so the SD card of a Raspberry Pi does not fill up. `HOME_PLATFORM_HISTORY_DAYS` sets between 1 and 3650 days.
 
 Act on the simulated light from outside the dashboard:
 

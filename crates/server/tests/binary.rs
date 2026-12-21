@@ -234,6 +234,72 @@ async fn it_stops_with_the_reason_when_the_database_cannot_be_opened() {
 }
 
 #[tokio::test]
+async fn it_says_how_long_it_keeps_the_history() {
+    let server = Server::start().await;
+
+    let output = server.output().await;
+    assert_eq!(output.lines().nth(1), Some("Keeping 30 days of history"));
+}
+
+#[tokio::test]
+async fn it_keeps_the_history_for_the_days_it_is_told() {
+    let image = empty_image()
+        .await
+        .with_wait_for(WaitFor::message_on_stdout("Listening on"));
+    let container = with_the_built_server(image)
+        .with_env_var("HOME_PLATFORM_HISTORY_DAYS", "7")
+        .start()
+        .await
+        .expect("the server container starts");
+
+    let stdout = String::from_utf8(container.stdout_to_vec().await.unwrap()).unwrap();
+    assert_eq!(stdout.lines().nth(1), Some("Keeping 7 days of history"));
+}
+
+#[tokio::test]
+async fn it_stops_with_the_reason_when_the_days_of_history_are_not_understood() {
+    for days in ["0", "3651", "a month"] {
+        let image = empty_image()
+            .await
+            .with_wait_for(WaitFor::exit(ExitWaitStrategy::new().with_exit_code(1)));
+        let container = with_the_built_server(image)
+            .with_env_var("HOME_PLATFORM_HISTORY_DAYS", days)
+            .start()
+            .await
+            .expect("the server container runs");
+
+        let stderr = String::from_utf8(container.stderr_to_vec().await.unwrap()).unwrap();
+        let expected = "HOME_PLATFORM_HISTORY_DAYS: History must be kept between 1 and 3650 days\n";
+        assert_eq!(stderr, expected, "with {days}");
+    }
+}
+
+#[tokio::test]
+async fn it_explains_a_history_query_it_does_not_understand() {
+    let server = Server::start().await;
+    let ask = |query: &'static str| {
+        let url = format!("{}/api/history{query}", server.url);
+        async move {
+            let response = reqwest::get(url).await.unwrap();
+            let status = response.status().as_u16();
+            (status, response.json::<Value>().await.unwrap())
+        }
+    };
+
+    let (status, history) = ask("").await;
+    assert_eq!(
+        (status, history["entries"].as_array().map(Vec::len)),
+        (200, Some(0))
+    );
+    let not_understood = json!({ "message": "This history query is not understood" });
+    assert_eq!(ask("?before=yesterday").await, (400, not_understood));
+    let unknown = json!({ "message": "Unknown device cellar" });
+    assert_eq!(ask("?device=cellar").await, (404, unknown));
+    let too_many = json!({ "message": "A page of history has between 1 and 200 entries" });
+    assert_eq!(ask("?limit=500").await, (422, too_many));
+}
+
+#[tokio::test]
 async fn it_explains_a_name_it_does_not_understand() {
     let server = Server::start().await;
     let url = format!("{}/api/devices/kitchen/name", server.url);

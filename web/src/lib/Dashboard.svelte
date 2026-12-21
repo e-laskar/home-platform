@@ -3,6 +3,7 @@
 	import { followHome, type Home } from './api';
 	import Automations from './Automations.svelte';
 	import Button from './Button.svelte';
+	import History from './History.svelte';
 	import Light from './Light.svelte';
 	import Place from './Place.svelte';
 
@@ -11,20 +12,44 @@
 	let connected = $state(false);
 	let lostBecause = $state<string>();
 	let error = $state('');
+	let page = $state(pageOf(window.location.hash));
 
-	onMount(() =>
-		followHome(
+	function pageOf(hash: string) {
+		return hash === '#history' ? 'history' : 'home';
+	}
+
+	onMount(() => {
+		const follow = () => (page = pageOf(window.location.hash));
+		window.addEventListener('hashchange', follow);
+		const stop = followHome(
 			(latest) => (home = latest),
 			(isConnected, reason) => {
 				connected = isConnected;
 				lostBecause = reason;
 			}
-		)
-	);
+		);
+		return () => {
+			window.removeEventListener('hashchange', follow);
+			stop();
+		};
+	});
+
+	function open(event: MouseEvent, next: 'home' | 'history') {
+		event.preventDefault();
+		error = '';
+		page = next;
+		window.location.hash = next === 'history' ? 'history' : '';
+	}
 </script>
 
 <main>
 	<h1>Home</h1>
+	<nav>
+		<a href="#home" aria-current={page === 'home' ? 'page' : undefined} onclick={(event) => open(event, 'home')}>Home</a>
+		<a href="#history" aria-current={page === 'history' ? 'page' : undefined} onclick={(event) => open(event, 'history')}>
+			History
+		</a>
+	</nav>
 
 	{#if error}
 		<p class="notice error" role="alert">{error}</p>
@@ -42,6 +67,9 @@
 				Connection lost{lostBecause ? `: ${lostBecause}` : ''}. Showing the last known state.
 			</p>
 		{/if}
+		{#if page === 'history'}
+			<History {home} onerror={(message) => (error = message)} />
+		{:else}
 		<ul>
 			{#each home.devices as device (device.id)}
 				{#if device.kind === 'light'}
@@ -60,6 +88,7 @@
 			onerror={(message) => (error = message)}
 		/>
 		<Place place={home.place} {connected} onerror={(message) => (error = message)} />
+		{/if}
 	{/if}
 </main>
 
@@ -76,6 +105,14 @@
 	ul {
 		list-style: none;
 		padding: 0;
+	}
+	nav {
+		display: flex;
+		gap: 1rem;
+	}
+	nav a[aria-current='page'] {
+		font-weight: bold;
+		text-decoration: none;
 	}
 	.notice {
 		padding: 0.75rem;

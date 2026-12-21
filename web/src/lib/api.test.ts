@@ -3,6 +3,7 @@ import {
 	addAutomation,
 	changeAutomation,
 	followHome,
+	loadHistory,
 	pressButton,
 	removeAutomation,
 	setPlace,
@@ -24,6 +25,32 @@ const kitchen: Light = {
 
 beforeEach(installFakes);
 afterEach(removeFakes);
+
+describe('loading the history', () => {
+	test('asks for a page of the home or of one device, before an entry', async () => {
+		const entries = [
+			{ id: 3, device: 'kitchen', at: 5, change: { type: 'press', press: 'long' }, cause: { type: 'device' } }
+		];
+		fetchMock.mockImplementation(async () => new Response(JSON.stringify({ entries })));
+
+		expect(await loadHistory()).toEqual(entries);
+		expect(fetchMock).toHaveBeenLastCalledWith('/api/history', { method: 'GET' });
+		await loadHistory('living room/1');
+		expect(fetchMock).toHaveBeenLastCalledWith('/api/history?device=living+room%2F1', { method: 'GET' });
+		await loadHistory(undefined, 12);
+		expect(fetchMock).toHaveBeenLastCalledWith('/api/history?before=12', { method: 'GET' });
+		await loadHistory('kitchen', 0);
+		expect(fetchMock).toHaveBeenLastCalledWith('/api/history?device=kitchen&before=0', { method: 'GET' });
+	});
+
+	test('fails with the reason given by the server, or says loading failed', async () => {
+		fetchMock.mockResolvedValueOnce(new Response('{"message":"Unknown device cellar"}', { status: 404 }));
+		await expect(loadHistory('cellar')).rejects.toThrow(new Error('Unknown device cellar'));
+
+		fetchMock.mockResolvedValueOnce(new Response('<html>', { status: 500 }));
+		await expect(loadHistory()).rejects.toThrow(new Error('Loading the history failed'));
+	});
+});
 
 describe('sending a command', () => {
 	test('posts it as JSON to the device and returns the confirmed state', async () => {

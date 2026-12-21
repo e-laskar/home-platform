@@ -43,6 +43,12 @@ export type SavedAutomation = Automation & { id: number };
 export type Place = { latitude: number; longitude: number; timeZone: string };
 export type Home = { devices: Device[]; automations: SavedAutomation[]; place: Place | null };
 
+export type Change = { type: 'light'; on: boolean; brightness: number | null } | { type: 'press'; press: Press };
+export type Cause = { type: 'dashboard' } | { type: 'device' } | { type: 'automation'; id: number; name: string };
+export type HistoryEntry = { id: number; device: string; at: number; change: Change; cause: Cause };
+
+export const HISTORY_PAGE = 50;
+
 export type Command =
 	| { type: 'turn_on' }
 	| { type: 'turn_off' }
@@ -88,14 +94,23 @@ export async function setPlace(place: Place): Promise<Place> {
 	return response.json();
 }
 
-async function send(method: string, path: string, body: object, failed: string): Promise<Response> {
+export async function loadHistory(device?: string, before?: number): Promise<HistoryEntry[]> {
+	const query = new URLSearchParams();
+	if (device) query.set('device', device);
+	if (before !== undefined) query.set('before', String(before));
+	const path = query.size ? `/api/history?${query}` : '/api/history';
+	const response = await send('GET', path, undefined, 'Loading the history failed');
+	return (await response.json()).entries;
+}
+
+async function send(method: string, path: string, body: object | undefined, failed: string): Promise<Response> {
 	let response: Response;
 	try {
-		response = await fetch(path, {
-			method,
-			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify(body)
-		});
+		const init =
+			body === undefined
+				? { method }
+				: { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) };
+		response = await fetch(path, init);
 	} catch {
 		throw new Error('The server cannot be reached');
 	}

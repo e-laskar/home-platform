@@ -1,6 +1,6 @@
 //! Lets developers and tests act on the simulated devices from the outside.
 
-use crate::{calendar::instant_of, schedule::run_due_automations};
+use crate::{calendar::instant_of, schedule::tick};
 use adapter_simulated::SimulatedDevices;
 use application::Home;
 use axum::{
@@ -9,7 +9,7 @@ use axum::{
     http::StatusCode,
     routing::post,
 };
-use domain::{DeviceId, OnOff, Press};
+use domain::{DeviceId, OnOff, Press, Retention};
 use jiff::{ToSpan, civil::DateTime};
 use serde::Deserialize;
 use std::sync::Arc;
@@ -18,6 +18,7 @@ use std::sync::Arc;
 struct Simulator {
     devices: Arc<SimulatedDevices>,
     home: Arc<Home>,
+    retention: Retention,
 }
 
 #[derive(Deserialize)]
@@ -53,11 +54,15 @@ impl From<PressDto> for Press {
     }
 }
 
-pub fn router(devices: Arc<SimulatedDevices>, home: Arc<Home>) -> Router {
+pub fn router(devices: Arc<SimulatedDevices>, home: Arc<Home>, retention: Retention) -> Router {
     Router::new()
         .route("/api/simulator/clock", post(run_clock))
         .route("/api/simulator/{id}", post(act))
-        .with_state(Simulator { devices, home })
+        .with_state(Simulator {
+            devices,
+            home,
+            retention,
+        })
 }
 
 async fn run_clock(State(simulator): State<Simulator>, Json(run): Json<ClockRun>) -> StatusCode {
@@ -73,7 +78,7 @@ async fn run_clock(State(simulator): State<Simulator>, Json(run): Json<ClockRun>
         let Some(at) = instant_of(minute, time_zone.as_deref()) else {
             return StatusCode::UNPROCESSABLE_ENTITY;
         };
-        run_due_automations(&simulator.home, at).await;
+        tick(&simulator.home, at, simulator.retention).await;
         let Ok(next) = minute.checked_add(1.minute()) else {
             break;
         };
