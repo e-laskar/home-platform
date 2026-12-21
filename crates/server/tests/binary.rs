@@ -1,10 +1,10 @@
-//! Starts the real executable in a container, on the system libraries it was built against, and calls its REST API.
+//! Starts the real executable in a container, with the system libraries it was built against, and calls its REST API.
 
 use serde_json::{Value, json};
 use std::{path::Path, process::Command};
 use testcontainers::{
     ContainerAsync, ContainerRequest, GenericBuildableImage, GenericImage, ImageExt,
-    core::{AccessMode, IntoContainerPort, Mount, WaitFor, wait::ExitWaitStrategy},
+    core::{IntoContainerPort, WaitFor, wait::ExitWaitStrategy},
     runners::{AsyncBuilder, AsyncRunner},
 };
 use tokio::sync::OnceCell;
@@ -18,6 +18,7 @@ async fn empty_image() -> GenericImage {
         GenericBuildableImage::new("home-platform-server", "test")
             .with_dockerfile_string(
                 r#"FROM scratch
+WORKDIR /tmp
 WORKDIR /data
 ENV HOME_PLATFORM_ADDR=0.0.0.0:8080 HOME_PLATFORM_WEB=/web HOME_PLATFORM_DB=home.db
 EXPOSE 8080
@@ -32,16 +33,15 @@ ENTRYPOINT ["/usr/local/bin/server"]
 }
 
 fn host_libraries_of(binary: &str) -> Vec<String> {
-    let ldd = Command::new("ldd").arg(binary).output().expect("ldd runs");
+    let ldd = Command::new("ldd")
+        .arg(binary)
+        .output()
+        .expect("these tests need Linux, where ldd lists the libraries");
     let listing = String::from_utf8(ldd.stdout).unwrap();
     let paths = listing
         .split_whitespace()
         .filter(|word| word.starts_with('/'));
     paths.map(str::to_owned).collect()
-}
-
-fn read_only(host_path: &str, container_path: &str) -> Mount {
-    Mount::bind_mount(host_path, container_path).with_access_mode(AccessMode::ReadOnly)
 }
 
 fn with_the_built_server(image: GenericImage) -> ContainerRequest<GenericImage> {
@@ -52,11 +52,11 @@ fn with_the_built_server(image: GenericImage) -> ContainerRequest<GenericImage> 
         .collect();
     let web = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/web");
     let request = image
-        .with_mount(read_only(BINARY, "/usr/local/bin/server"))
-        .with_mount(read_only(web, "/web"))
+        .with_copy_to("/usr/local/bin/server", Path::new(BINARY).to_owned())
+        .with_copy_to("/web", Path::new(web).to_owned())
         .with_env_var("LD_LIBRARY_PATH", folders.join(":"));
     libraries.iter().fold(request, |request, library| {
-        request.with_mount(read_only(library, library))
+        request.with_copy_to(library.as_str(), Path::new(library).to_owned())
     })
 }
 
