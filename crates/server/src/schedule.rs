@@ -1,4 +1,5 @@
 use application::Home;
+use domain::Retention;
 use std::{
     future::Future,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -23,9 +24,16 @@ fn until_next_minute(now: SystemTime) -> Duration {
     A_MINUTE - into_the_minute
 }
 
-pub(crate) async fn run_due_automations(home: &Home, at: SystemTime) {
+pub(crate) async fn tick(home: &Home, at: SystemTime, retention: Retention) {
     for failure in home.run_due_automations(at).await {
         eprintln!("a timed automation failed: {failure}");
+    }
+    forget_old_history(home, at, retention);
+}
+
+pub(crate) fn forget_old_history(home: &Home, at: SystemTime, retention: Retention) {
+    if let Err(failure) = home.forget_history(at, retention) {
+        eprintln!("forgetting old history failed: {failure}");
     }
 }
 

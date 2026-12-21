@@ -37,7 +37,12 @@ impl World {
         self.address = listener.local_addr().unwrap().to_string();
         let storage = self.storage.get_or_insert_with(|| TempDir::new().unwrap());
         let database = storage.path().join("home.db");
-        let app = server::app(Path::new("no-dashboard-files"), &database).unwrap();
+        let app = server::app(
+            Path::new("no-dashboard-files"),
+            &database,
+            domain::Retention::DEFAULT,
+        )
+        .unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         self.server = Some(server);
     }

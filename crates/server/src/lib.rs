@@ -13,7 +13,10 @@ use application::{
 };
 use axum::Router;
 use calendar::ZonedCalendar;
-use domain::{Brightness, Device, DeviceId, Kind, LightValue, OnOff, Press, State};
+use domain::{
+    Brightness, Device, DeviceId, InvalidRetention, Kind, LightValue, OnOff, Press, Retention,
+    State,
+};
 use std::{path::Path, sync::Arc, thread, time::SystemTime};
 use tokio::runtime::Handle;
 
@@ -25,7 +28,18 @@ impl Clock for SystemClock {
     }
 }
 
-pub fn app(dashboard: &Path, database: &Path) -> Result<Router, StorageFailed> {
+pub fn retention_from(days: Option<&str>) -> Result<Retention, InvalidRetention> {
+    match days {
+        None => Ok(Retention::DEFAULT),
+        Some(days) => Retention::new(days.parse().map_err(|_| InvalidRetention)?),
+    }
+}
+
+pub fn app(
+    dashboard: &Path,
+    database: &Path,
+    retention: Retention,
+) -> Result<Router, StorageFailed> {
     let devices = SqliteDevices::open(database)?;
     for device in simulated_devices() {
         if devices.find(device.id())?.is_none() {
@@ -40,6 +54,7 @@ pub fn app(dashboard: &Path, database: &Path) -> Result<Router, StorageFailed> {
     let storage = Storage {
         automations: Arc::new(devices.automations()),
         place: Arc::new(devices.place()),
+        history: Arc::new(devices.history()),
         devices: Arc::new(devices),
     };
     let home = Arc::new(Home::new(
@@ -50,10 +65,11 @@ pub fn app(dashboard: &Path, database: &Path) -> Result<Router, StorageFailed> {
         Arc::new(ZonedCalendar),
     ));
 
+    schedule::forget_old_history(&home, SystemTime::now(), retention);
     let scheduled = home.clone();
     tokio::spawn(schedule::every_minute(SystemTime::now, move |at| {
         let home = scheduled.clone();
-        async move { schedule::run_due_automations(&home, at).await }
+        async move { schedule::tick(&home, at, retention).await }
     }));
 
     let recorder = home.clone();
@@ -77,7 +93,7 @@ pub fn app(dashboard: &Path, database: &Path) -> Result<Router, StorageFailed> {
     });
 
     Ok(adapter_http::router(home.clone(), feed, dashboard)
-        .merge(simulator::router(simulated, home))
+        .merge(simulator::router(simulated, home, retention))
         .layer(axum::middleware::from_fn(
             adapter_http::refuse_other_websites,
         )))
@@ -148,12 +164,26 @@ mod tests {
             .save(living_room.clone())
             .unwrap();
 
-        let _app = app(Path::new("no-dashboard-files"), &database).unwrap();
+        let _app = app(
+            Path::new("no-dashboard-files"),
+            &database,
+            Retention::DEFAULT,
+        )
+        .unwrap();
 
         let stored = SqliteDevices::open(&database).unwrap().all().unwrap();
         let ids: Vec<_> = stored.iter().map(|device| device.id().as_str()).collect();
         assert_eq!(ids, ["hall-button", "kitchen", "living-room"]);
         assert_eq!(stored[2], living_room);
+    }
+
+    #[test]
+    fn history_is_kept_30_days_unless_told_a_number_of_days_it_accepts() {
+        assert_eq!(retention_from(None), Ok(Retention::DEFAULT));
+        assert_eq!(retention_from(Some("7")), Retention::new(7));
+        for days in ["0", "3651", "70000", "-1", "a month", ""] {
+            assert_eq!(retention_from(Some(days)), Err(InvalidRetention), "{days}");
+        }
     }
 
     #[test]

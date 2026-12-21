@@ -17,10 +17,14 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let address = env::var("HOME_PLATFORM_ADDR").unwrap_or_else(|_| "127.0.0.1:8080".into());
     let dashboard = env::var("HOME_PLATFORM_WEB").unwrap_or_else(|_| "web/build".into());
     let database = env::var("HOME_PLATFORM_DB").unwrap_or_else(|_| "home-platform.db".into());
+    let days = env::var("HOME_PLATFORM_HISTORY_DAYS").ok();
+    let retention = server::retention_from(days.as_deref())
+        .map_err(|invalid| format!("HOME_PLATFORM_HISTORY_DAYS: {invalid}"))?;
 
     let database = std::path::absolute(database)?;
-    let app = server::app(&PathBuf::from(dashboard), &database)?;
+    let app = server::app(&PathBuf::from(dashboard), &database, retention)?;
     println!("Keeping the home in {}", database.display());
+    println!("Keeping {} days of history", retention.days());
     let listener = TcpListener::bind(&address).await?;
     println!("Listening on http://{}", listener.local_addr()?);
     axum::serve(listener, app).await?;

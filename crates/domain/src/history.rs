@@ -70,6 +70,10 @@ impl Retention {
         }
     }
 
+    pub fn days(self) -> u16 {
+        self.0
+    }
+
     pub fn oldest_kept(self, now: SystemTime) -> SystemTime {
         let kept = Duration::from_secs(u64::from(self.0) * 24 * 60 * 60);
         now - kept
@@ -159,6 +163,8 @@ mod tests {
         let now = at(100 * DAY.as_secs());
         assert_eq!(Retention::DEFAULT.oldest_kept(now), now - 30 * DAY);
         assert_eq!(Retention::new(1).unwrap().oldest_kept(now), now - DAY);
+        assert_eq!(Retention::DEFAULT.days(), 30);
+        assert_eq!(Retention::new(7).unwrap().days(), 7);
         assert_eq!(
             Retention::new(3650).unwrap().oldest_kept(now),
             now - 3650 * DAY

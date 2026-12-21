@@ -96,7 +96,7 @@ impl From<PressDto> for Press {
     }
 }
 
-fn millis_since_epoch(time: SystemTime) -> u64 {
+pub(crate) fn millis_since_epoch(time: SystemTime) -> u64 {
     let since_epoch = time.duration_since(UNIX_EPOCH);
     since_epoch.map_or(0, |elapsed| elapsed.as_millis() as u64)
 }

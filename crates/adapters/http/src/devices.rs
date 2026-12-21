@@ -9,7 +9,7 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use domain::DeviceId;
+use domain::{Cause, DeviceId};
 
 pub(crate) async fn list_devices(State(api): State<Api>) -> Response {
     match snapshot(&api.home) {
@@ -27,7 +27,8 @@ pub(crate) async fn send_command(
         Ok(Json(command)) => command.into(),
         Err(rejection) => return failure(rejection.status(), "This command is not understood"),
     };
-    match api.home.send_command(&DeviceId::new(id), request).await {
+    let id = DeviceId::new(id);
+    match api.home.send_command(&id, request, Cause::Dashboard).await {
         Ok(device) => Json(DeviceDto::from(device)).into_response(),
         Err(error) => failure(status_of(&error), &error.to_string()),
     }
