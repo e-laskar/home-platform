@@ -1,6 +1,7 @@
 //! Keeps devices and automations in a SQLite file.
 
 mod automations;
+mod conditions;
 mod place;
 
 pub use automations::SqliteAutomations;
@@ -16,7 +17,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-const SCHEMA_CHANGES: [&str; 4] = [
+const SCHEMA_CHANGES: [&str; 5] = [
     "CREATE TABLE devices (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -70,6 +71,17 @@ const SCHEMA_CHANGES: [&str; 4] = [
         longitude REAL NOT NULL,
         time_zone TEXT NOT NULL
     ) STRICT;",
+    "CREATE TABLE conditions (
+        automation INTEGER NOT NULL,
+        position INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        from_minute INTEGER,
+        to_minute INTEGER,
+        device TEXT,
+        is_on INTEGER,
+        days INTEGER,
+        PRIMARY KEY (automation, position)
+    ) STRICT",
 ];
 
 const COLUMNS: &str = "id, name, is_on, brightness, reported_at_ms, kind, last_press";
@@ -281,8 +293,9 @@ mod tests {
     use application::ports::AutomationRepository;
     use application::{Place, ports::PlaceRepository};
     use domain::{
-        Action, Automation, AutomationId, Brightness, CommandRequest, LightValue, Location, OnOff,
-        Press, Pressed, State, SunEvent, SunOffset, TimeOfDay, Trigger,
+        Action, Automation, AutomationId, Brightness, CommandRequest, Condition, Days, LightValue,
+        Location, OnOff, Press, Pressed, State, SunEvent, SunOffset, TimeOfDay, TimeWindow,
+        Trigger, Weekday,
     };
     use std::time::{Duration, SystemTime};
     use tempfile::TempDir;
@@ -396,7 +409,7 @@ mod tests {
         let path = folder.path().join("home.db");
         drop(database(&folder));
         let newer = Connection::open(&path).unwrap();
-        newer.pragma_update(None, "user_version", 5).unwrap();
+        newer.pragma_update(None, "user_version", 6).unwrap();
         drop(newer);
 
         let Err(StorageFailed(reason)) = SqliteDevices::open(&path) else {
@@ -404,7 +417,7 @@ mod tests {
         };
 
         let expected =
-            "the database comes from a newer version (schema 5, this version knows up to 4)";
+            "the database comes from a newer version (schema 6, this version knows up to 5)";
         assert_eq!(reason, expected);
     }
 
@@ -548,6 +561,91 @@ mod tests {
         automations.replace(other, at_half_past_seven()).unwrap();
         let expected = vec![(id, after_sunset()), (other, at_half_past_seven())];
         assert_eq!(database(&folder).automations().all(), Ok(expected));
+    }
+
+    fn with_conditions() -> Automation {
+        let night = TimeWindow::new(
+            TimeOfDay::new(22, 0).unwrap(),
+            TimeOfDay::new(6, 0).unwrap(),
+        );
+        let weekend = Days::new(&[Weekday::Saturday, Weekday::Sunday]).unwrap();
+        let monday = Days::new(&[Weekday::Monday]).unwrap();
+        at_half_past_seven().only_when(vec![
+            Condition::Between(night.unwrap()),
+            Condition::Light {
+                device: DeviceId::new("living-room"),
+                on_off: OnOff::On,
+            },
+            Condition::Light {
+                device: DeviceId::new("kitchen"),
+                on_off: OnOff::Off,
+            },
+            Condition::Days(weekend),
+            Condition::Days(monday),
+        ])
+    }
+
+    #[test]
+    fn conditions_are_kept_in_order_with_their_automation() {
+        let folder = TempDir::new().unwrap();
+        let automations = database(&folder).automations();
+        let id = automations.add(with_conditions()).unwrap();
+        let other = automations.add(after_sunset()).unwrap();
+
+        let expected = vec![(id, with_conditions()), (other, after_sunset())];
+        assert_eq!(database(&folder).automations().all(), Ok(expected));
+
+        automations.replace(id, before_sunrise()).unwrap();
+        automations.replace(other, with_conditions()).unwrap();
+        let expected = vec![(id, before_sunrise()), (other, with_conditions())];
+        assert_eq!(database(&folder).automations().all(), Ok(expected));
+    }
+
+    #[test]
+    fn the_conditions_of_a_removed_automation_go_with_it() {
+        let folder = TempDir::new().unwrap();
+        let automations = database(&folder).automations();
+        let id = automations.add(with_conditions()).unwrap();
+        automations.remove(id).unwrap();
+
+        let reused = automations.add(at_half_past_seven()).unwrap();
+
+        assert_eq!(reused, id);
+        assert_eq!(automations.all(), Ok(vec![(id, at_half_past_seven())]));
+    }
+
+    #[test]
+    fn a_condition_this_version_does_not_understand_is_reported() {
+        let folder = TempDir::new().unwrap();
+        let devices = database(&folder);
+        let automations = devices.automations();
+        automations.add(with_conditions()).unwrap();
+        let corrupt = |change: &str| devices.lock().execute(change, []).unwrap();
+        let reason = || {
+            let Err(StorageFailed(reason)) = automations.all() else {
+                panic!("a corrupt condition cannot be read");
+            };
+            reason
+        };
+
+        corrupt("UPDATE conditions SET days = 0 WHERE kind = 'days'");
+        let expected = "Conversion error from type Integer at index: 6, Choose at least one day";
+        assert_eq!(reason(), expected);
+
+        corrupt("UPDATE conditions SET days = 1 WHERE kind = 'days'");
+        corrupt("UPDATE conditions SET to_minute = from_minute WHERE kind = 'between'");
+        let expected = "Conversion error from type Integer at index: 3, \
+                        A time window must end at another time than it starts";
+        assert_eq!(reason(), expected);
+
+        corrupt("UPDATE conditions SET from_minute = 1440 WHERE kind = 'between'");
+        let expected = "Conversion error from type Integer at index: 2, \
+                        A time must be between 00:00 and 23:59";
+        assert_eq!(reason(), expected);
+
+        corrupt("UPDATE conditions SET kind = 'moon' WHERE kind = 'between'");
+        let expected = "Conversion error from type Text at index: 1, unknown condition: moon";
+        assert_eq!(reason(), expected);
     }
 
     #[test]
