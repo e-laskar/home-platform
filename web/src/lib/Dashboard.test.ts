@@ -133,7 +133,9 @@ test('the reason the server gave is shown when the home could not be loaded', as
 	FakeSocket.latest.onclose!({ reason: 'Storage failed: disk is full' });
 	await tick();
 
-	expect(screen.getByText('Cannot load the home: Storage failed: disk is full')).toBeTruthy();
+	expect(screen.getByRole('status').textContent).toBe(
+		'Cannot load the home: Storage failed: disk is full'
+	);
 	expect(screen.queryByText('Connecting…')).toBeNull();
 });
 

@@ -28,7 +28,11 @@
 	{/if}
 
 	{#if !devices}
-		<p>{lostBecause ? `Cannot load the home: ${lostBecause}` : 'Connecting…'}</p>
+		{#if lostBecause}
+			<p class="notice" role="status">Cannot load the home: {lostBecause}</p>
+		{:else}
+			<p>Connecting…</p>
+		{/if}
 	{:else}
 		{#if !connected}
 			<p class="notice" role="status">
