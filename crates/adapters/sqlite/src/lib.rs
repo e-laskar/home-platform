@@ -1,23 +1,39 @@
 //! Keeps devices in a SQLite file.
 
 use application::ports::{DeviceRepository, StorageFailed};
-use domain::{Brightness, Device, DeviceId, LightValue, OnOff, State};
+use domain::{Brightness, Device, DeviceId, Kind, LightValue, OnOff, Press, Pressed, State};
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params, types::Type};
 use std::{
+    fmt,
     path::Path,
     sync::{Mutex, MutexGuard, PoisonError},
-    time::{Duration, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-const SCHEMA_CHANGES: [&str; 1] = ["CREATE TABLE devices (
-    id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    is_on INTEGER NOT NULL,
-    brightness INTEGER,
-    reported_at_ms INTEGER NOT NULL
-) STRICT"];
+const SCHEMA_CHANGES: [&str; 2] = [
+    "CREATE TABLE devices (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        is_on INTEGER NOT NULL,
+        brightness INTEGER,
+        reported_at_ms INTEGER NOT NULL
+    ) STRICT",
+    "CREATE TABLE devices_of_any_kind (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        is_on INTEGER,
+        brightness INTEGER,
+        reported_at_ms INTEGER,
+        kind TEXT NOT NULL,
+        last_press TEXT
+    ) STRICT;
+    INSERT INTO devices_of_any_kind (id, name, is_on, brightness, reported_at_ms, kind)
+        SELECT id, name, is_on, brightness, reported_at_ms, 'light' FROM devices;
+    DROP TABLE devices;
+    ALTER TABLE devices_of_any_kind RENAME TO devices;",
+];
 
-const COLUMNS: &str = "id, name, is_on, brightness, reported_at_ms";
+const COLUMNS: &str = "id, name, is_on, brightness, reported_at_ms, kind, last_press";
 
 pub struct SqliteDevices(Mutex<Connection>);
 
@@ -53,27 +69,42 @@ impl DeviceRepository for SqliteDevices {
     }
 
     fn save(&self, device: Device) -> Result<(), StorageFailed> {
-        let State { value, reported_at } = device.state();
-        let since_epoch = reported_at.duration_since(UNIX_EPOCH).map_err(|_| {
-            StorageFailed("the report time is before 1970: is the clock right?".into())
-        })?;
-        let reported_at_ms = since_epoch.as_millis() as i64;
-        let brightness = value.brightness.map(Brightness::percent);
+        let (is_on, brightness, reported_at, kind, last_press) = match device.kind() {
+            Kind::Light(State { value, reported_at }) => (
+                Some(value.on_off == OnOff::On),
+                value.brightness.map(Brightness::percent),
+                Some(reported_at),
+                "light",
+                None,
+            ),
+            Kind::Button(last_press) => (
+                None,
+                None,
+                last_press.map(|pressed| pressed.at),
+                "button",
+                last_press.map(|pressed| press_name(pressed.press)),
+            ),
+        };
+        let reported_at_ms = reported_at.map(millis_since_epoch).transpose()?;
         self.lock()
             .execute(
-                "INSERT INTO devices (id, name, is_on, brightness, reported_at_ms)
-                 VALUES (?1, ?2, ?3, ?4, ?5)
+                "INSERT INTO devices (id, name, is_on, brightness, reported_at_ms, kind, last_press)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
                  ON CONFLICT (id) DO UPDATE SET
                      name = excluded.name,
                      is_on = excluded.is_on,
                      brightness = excluded.brightness,
-                     reported_at_ms = excluded.reported_at_ms",
+                     reported_at_ms = excluded.reported_at_ms,
+                     kind = excluded.kind,
+                     last_press = excluded.last_press",
                 params![
                     device.id().as_str(),
                     device.name(),
-                    value.on_off == OnOff::On,
+                    is_on,
                     brightness,
-                    reported_at_ms
+                    reported_at_ms,
+                    kind,
+                    last_press
                 ],
             )
             .map_err(failed)?;
@@ -103,19 +134,59 @@ fn apply_schema_changes(connection: &mut Connection) -> Result<(), StorageFailed
     transaction.commit().map_err(failed)
 }
 
+fn millis_since_epoch(time: SystemTime) -> Result<i64, StorageFailed> {
+    let since_epoch = time
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| StorageFailed("the report time is before 1970: is the clock right?".into()))?;
+    Ok(since_epoch.as_millis() as i64)
+}
+
+fn press_name(press: Press) -> &'static str {
+    match press {
+        Press::Short => "short",
+        Press::Double => "double",
+        Press::Long => "long",
+    }
+}
+
 fn device_from(row: &Row) -> rusqlite::Result<Device> {
+    let id = DeviceId::new(row.get::<_, String>(0)?);
+    let name: String = row.get(1)?;
+    match row.get::<_, String>(5)?.as_str() {
+        "light" => Ok(Device::light(id, name, light_state_from(row)?)),
+        "button" => Ok(Device::button(id, name, last_press_from(row)?)),
+        kind => Err(unknown(5, "kind", kind)),
+    }
+}
+
+fn light_state_from(row: &Row) -> rusqlite::Result<State> {
     let brightness = match row.get::<_, Option<i64>>(3)? {
         Some(percent) => Some(Brightness::new(percent).map_err(|error| unreadable(3, error))?),
         None => None,
     };
     let on_off = if row.get(2)? { OnOff::On } else { OnOff::Off };
     let value = LightValue { on_off, brightness };
-    let reported_at_ms =
-        u64::try_from(row.get::<_, i64>(4)?).map_err(|error| unreadable(4, error))?;
-    let reported_at = UNIX_EPOCH + Duration::from_millis(reported_at_ms);
-    let id = DeviceId::new(row.get::<_, String>(0)?);
-    let name: String = row.get(1)?;
-    Ok(Device::new(id, name, State { value, reported_at }))
+    let reported_at = time_from(row.get(4)?)?;
+    Ok(State { value, reported_at })
+}
+
+fn last_press_from(row: &Row) -> rusqlite::Result<Option<Pressed>> {
+    let Some(press) = row.get::<_, Option<String>>(6)? else {
+        return Ok(None);
+    };
+    let press = match press.as_str() {
+        "short" => Press::Short,
+        "double" => Press::Double,
+        "long" => Press::Long,
+        press => return Err(unknown(6, "press", press)),
+    };
+    let at = time_from(row.get(4)?)?;
+    Ok(Some(Pressed { press, at }))
+}
+
+fn time_from(millis_since_epoch: i64) -> rusqlite::Result<SystemTime> {
+    let millis = u64::try_from(millis_since_epoch).map_err(|error| unreadable(4, error))?;
+    Ok(UNIX_EPOCH + Duration::from_millis(millis))
 }
 
 fn unreadable(
@@ -125,6 +196,26 @@ fn unreadable(
     rusqlite::Error::FromSqlConversionFailure(column, Type::Integer, Box::new(error))
 }
 
+#[derive(Debug)]
+struct Unknown {
+    what: &'static str,
+    value: String,
+}
+
+impl fmt::Display for Unknown {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "unknown {}: {}", self.what, self.value)
+    }
+}
+
+impl std::error::Error for Unknown {}
+
+fn unknown(column: usize, what: &'static str, value: &str) -> rusqlite::Error {
+    let value = value.to_owned();
+    let error = Box::new(Unknown { what, value });
+    rusqlite::Error::FromSqlConversionFailure(column, Type::Text, error)
+}
+
 fn failed(error: rusqlite::Error) -> StorageFailed {
     StorageFailed(error.to_string())
 }
@@ -132,7 +223,7 @@ fn failed(error: rusqlite::Error) -> StorageFailed {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use domain::{Brightness, LightValue, OnOff, State};
+    use domain::{Brightness, LightValue, OnOff, Press, Pressed, State};
     use std::time::{Duration, SystemTime};
     use tempfile::TempDir;
 
@@ -142,7 +233,7 @@ mod tests {
             brightness: brightness.map(|percent| Brightness::new(percent).unwrap()),
         };
         let reported_at = SystemTime::UNIX_EPOCH + Duration::from_millis(1_797_548_000_123);
-        Device::new(DeviceId::new(id), id, State { value, reported_at })
+        Device::light(DeviceId::new(id), id, State { value, reported_at })
     }
 
     fn database(folder: &TempDir) -> SqliteDevices {
@@ -228,7 +319,7 @@ mod tests {
             brightness: None,
         };
         let reported_at = SystemTime::UNIX_EPOCH - Duration::from_secs(1);
-        let kitchen = Device::new(
+        let kitchen = Device::light(
             DeviceId::new("kitchen"),
             "Kitchen",
             State { value, reported_at },
@@ -245,7 +336,7 @@ mod tests {
         let path = folder.path().join("home.db");
         drop(database(&folder));
         let newer = Connection::open(&path).unwrap();
-        newer.pragma_update(None, "user_version", 2).unwrap();
+        newer.pragma_update(None, "user_version", 3).unwrap();
         drop(newer);
 
         let Err(StorageFailed(reason)) = SqliteDevices::open(&path) else {
@@ -253,7 +344,77 @@ mod tests {
         };
 
         let expected =
-            "the database comes from a newer version (schema 2, this version knows up to 1)";
+            "the database comes from a newer version (schema 3, this version knows up to 2)";
+        assert_eq!(reason, expected);
+    }
+
+    fn button(id: &str, last_press: Option<Press>) -> Device {
+        let at = SystemTime::UNIX_EPOCH + Duration::from_millis(1_797_548_000_456);
+        let last_press = last_press.map(|press| Pressed { press, at });
+        Device::button(DeviceId::new(id), id, last_press)
+    }
+
+    #[test]
+    fn buttons_are_kept_with_their_last_press() {
+        let folder = TempDir::new().unwrap();
+        let devices = database(&folder);
+        let buttons = [
+            button("double", Some(Press::Double)),
+            button("long", Some(Press::Long)),
+            button("never-pressed", None),
+            button("short", Some(Press::Short)),
+        ];
+        for button in buttons.clone() {
+            devices.save(button).unwrap();
+        }
+
+        assert_eq!(database(&folder).all(), Ok(buttons.to_vec()));
+    }
+
+    #[test]
+    fn the_lights_of_the_first_version_are_kept() {
+        let folder = TempDir::new().unwrap();
+        let path = folder.path().join("home.db");
+        let first_version = Connection::open(&path).unwrap();
+        first_version.execute_batch(SCHEMA_CHANGES[0]).unwrap();
+        first_version
+            .execute(
+                "INSERT INTO devices (id, name, is_on, brightness, reported_at_ms)
+                 VALUES ('living-room', 'living-room', 1, 40, 1797548000123)",
+                [],
+            )
+            .unwrap();
+        first_version
+            .pragma_update(None, "user_version", 1)
+            .unwrap();
+        drop(first_version);
+
+        let devices = SqliteDevices::open(&path).unwrap();
+
+        let living_room = light("living-room", OnOff::On, Some(40));
+        assert_eq!(devices.all(), Ok(vec![living_room]));
+    }
+
+    #[test]
+    fn a_kind_or_press_this_version_does_not_know_is_reported() {
+        let folder = TempDir::new().unwrap();
+        let devices = database(&folder);
+        devices.save(button("hall", Some(Press::Short))).unwrap();
+        let hall = DeviceId::new("hall");
+        let corrupt = |change: &str| devices.lock().execute(change, []).unwrap();
+
+        corrupt("UPDATE devices SET last_press = 'triple'");
+        let Err(StorageFailed(reason)) = devices.find(&hall) else {
+            panic!("a triple press cannot be read");
+        };
+        let expected = "Conversion error from type Text at index: 6, unknown press: triple";
+        assert_eq!(reason, expected);
+
+        corrupt("UPDATE devices SET last_press = 'short', kind = 'speaker'");
+        let Err(StorageFailed(reason)) = devices.all() else {
+            panic!("a speaker cannot be read");
+        };
+        let expected = "Conversion error from type Text at index: 5, unknown kind: speaker";
         assert_eq!(reason, expected);
     }
 }
