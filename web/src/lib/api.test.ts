@@ -120,6 +120,7 @@ describe('pressing a simulated button', () => {
 
 describe('managing automations', () => {
 	const automation: Automation = {
+		name: 'Night light',
 		trigger: { device: 'hall-button', press: 'double' },
 		action: { device: 'kitchen', command: { type: 'turn_on' } }
 	};

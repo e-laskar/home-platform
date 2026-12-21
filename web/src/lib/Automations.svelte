@@ -53,6 +53,7 @@
 		const chosen: Command =
 			type === 'set_brightness' ? { type, percent: Number(field('percent')) } : { type };
 		return {
+			name: field('name'),
 			trigger: { device: field('button'), press: field('press') as Automation['trigger']['press'] },
 			action: { device: field('light'), command: chosen }
 		};
@@ -88,11 +89,18 @@
 		{#each automations as automation (automation.id)}
 			{@const sentence = describe(automation)}
 			<li>
-				<span>{sentence}</span>
-				<button aria-label="Edit: {sentence}" disabled={!connected} onclick={() => edit({ id: automation.id, automation })}>
+				<p>
+					<strong>{automation.name}</strong>
+					<span>{sentence}</span>
+				</p>
+				<button
+					aria-label="Edit {automation.name}"
+					disabled={!connected}
+					onclick={() => edit({ id: automation.id, automation })}
+				>
 					Edit
 				</button>
-				<button aria-label="Delete: {sentence}" disabled={!connected} onclick={() => remove(automation.id)}>
+				<button aria-label="Delete {automation.name}" disabled={!connected} onclick={() => remove(automation.id)}>
 					Delete
 				</button>
 			</li>
@@ -102,6 +110,8 @@
 	</ul>
 	{#if editing}
 		<form onsubmit={save}>
+			<label for="automation-name">Name</label>
+			<input id="automation-name" type="text" name="name" value={editing.automation?.name} />
 			<label for="automation-button">Button</label>
 			<select id="automation-button" name="button" value={editing.automation?.trigger.device}>
 				{#each buttons as button (button.id)}
@@ -157,8 +167,11 @@
 		gap: 0.5rem;
 		padding: 0.5rem 0;
 	}
-	li span {
+	li p {
 		flex: 1;
+		display: flex;
+		flex-direction: column;
+		margin: 0;
 	}
 	form {
 		display: grid;

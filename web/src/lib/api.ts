@@ -22,6 +22,7 @@ export type Button = {
 };
 
 export type Automation = {
+	name: string;
 	trigger: { device: string; press: Press };
 	action: { device: string; command: Command };
 };

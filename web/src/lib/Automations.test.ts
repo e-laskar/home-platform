@@ -28,6 +28,7 @@ const devices = [
 
 const turnOnKitchen = {
 	id: 1,
+	name: 'Night light',
 	trigger: { device: 'hall-button', press: 'double' },
 	action: { device: 'kitchen', command: { type: 'turn_on' } }
 };
@@ -38,6 +39,7 @@ async function serverShows(automations: object[]) {
 }
 
 const section = () => within(screen.getByRole('region', { name: 'Automations' }));
+const nameField = () => section().getByRole<HTMLInputElement>('textbox', { name: 'Name' });
 const choose = (label: string) => section().getByRole<HTMLSelectElement>('combobox', { name: label });
 const brightness = () => section().queryByRole<HTMLInputElement>('spinbutton', { name: 'Brightness' });
 const button = (name: string) => section().getByRole<HTMLButtonElement>('button', { name });
@@ -52,16 +54,19 @@ test('automations are listed as sentences', async () => {
 		turnOnKitchen,
 		{
 			id: 2,
+			name: 'Leaving',
 			trigger: { device: 'porch-button', press: 'short' },
 			action: { device: 'kitchen', command: { type: 'turn_off' } }
 		},
 		{
 			id: 3,
+			name: 'Reading',
 			trigger: { device: 'hall-button', press: 'long' },
 			action: { device: 'living-room', command: { type: 'set_brightness', percent: 40 } }
 		},
 		{
 			id: 4,
+			name: 'Attic',
 			trigger: { device: 'cellar-button', press: 'short' },
 			action: { device: 'attic', command: { type: 'turn_on' } }
 		}
@@ -69,12 +74,12 @@ test('automations are listed as sentences', async () => {
 
 	const listed = section()
 		.getAllByRole('listitem')
-		.map((item) => item.querySelector('span')!.textContent);
+		.map((item) => [item.querySelector('strong')!.textContent, item.querySelector('span')!.textContent]);
 	expect(listed).toEqual([
-		'When Hall button gets a double press, turn on Kitchen',
-		'When Porch button gets a short press, turn off Kitchen',
-		'When Hall button gets a long press, set Living room to 40%',
-		'When cellar-button gets a short press, turn on attic'
+		['Night light', 'When Hall button gets a double press, turn on Kitchen'],
+		['Leaving', 'When Porch button gets a short press, turn off Kitchen'],
+		['Reading', 'When Hall button gets a long press, set Living room to 40%'],
+		['Attic', 'When cellar-button gets a short press, turn on attic']
 	]);
 	expect(section().queryByText('No automations yet.')).toBeNull();
 });
@@ -85,6 +90,7 @@ test('a new automation is sent, and listed only once the server says so', async 
 	await serverShows([]);
 
 	await fireEvent.click(button('Add an automation'));
+	expect(nameField().value).toBe('');
 	expect(choose('Button').value).toBe('hall-button');
 	expect(choose('Press').value).toBe('short');
 	expect(choose('Light').value).toBe('kitchen');
@@ -95,18 +101,21 @@ test('a new automation is sent, and listed only once the server says so', async 
 	expect(lights).toEqual(['Kitchen', 'Living room']);
 	expect(brightness()).toBeNull();
 
+	await fireEvent.input(nameField(), { target: { value: 'Night light' } });
 	await fireEvent.change(choose('Press'), { target: { value: 'double' } });
 	await fireEvent.click(button('Save automation'));
 
 	expect(fetchMock.mock.lastCall![0]).toBe('/api/automations');
 	expect(fetchMock.mock.lastCall![1]!.method).toBe('POST');
 	expect(sentAutomation()).toEqual({
+		name: 'Night light',
 		trigger: { device: 'hall-button', press: 'double' },
 		action: { device: 'kitchen', command: { type: 'turn_on' } }
 	});
 	await vi.waitFor(() => expect(section().queryByRole('combobox')).toBeNull());
 	expect(section().getByText('No automations yet.')).toBeTruthy();
 	await serverShows([turnOnKitchen]);
+	expect(section().getByText('Night light')).toBeTruthy();
 	expect(section().getByText('When Hall button gets a double press, turn on Kitchen')).toBeTruthy();
 });
 
@@ -139,7 +148,8 @@ test('changing an automation starts from it and puts it at its id', async () => 
 		}
 	]);
 
-	await fireEvent.click(button('Edit: When Hall button gets a double press, set Living room to 40%'));
+	await fireEvent.click(button('Edit Night light'));
+	expect(nameField().value).toBe('Night light');
 	expect(choose('Button').value).toBe('hall-button');
 	expect(choose('Press').value).toBe('double');
 	expect(choose('Light').value).toBe('living-room');
@@ -147,10 +157,12 @@ test('changing an automation starts from it and puts it at its id', async () => 
 	expect(brightness()!.value).toBe('40');
 	expect(button('Add an automation').disabled).toBe(true);
 
+	await fireEvent.input(nameField(), { target: { value: 'Dark night' } });
 	await fireEvent.change(choose('Command'), { target: { value: 'turn_off' } });
 	await fireEvent.click(button('Save automation'));
 
 	expect(fetchMock.mock.lastCall![0]).toBe('/api/automations/7');
+	expect(sentAutomation().name).toBe('Dark night');
 	expect(fetchMock.mock.lastCall![1]!.method).toBe('PUT');
 	expect(sentAutomation().action).toEqual({ device: 'living-room', command: { type: 'turn_off' } });
 	await vi.waitFor(() => expect(section().queryByRole('combobox')).toBeNull());
@@ -179,7 +191,7 @@ test('cancelling sends nothing', async () => {
 	render(Dashboard);
 	await serverShows([turnOnKitchen]);
 
-	await fireEvent.click(button('Edit: When Hall button gets a double press, turn on Kitchen'));
+	await fireEvent.click(button('Edit Night light'));
 	await fireEvent.click(button('Cancel'));
 
 	expect(section().queryByRole('combobox')).toBeNull();
@@ -192,7 +204,7 @@ test('deleting an automation asks the server, which then stops listing it', asyn
 	render(Dashboard);
 	await serverShows([turnOnKitchen]);
 
-	await fireEvent.click(button('Delete: When Hall button gets a double press, turn on Kitchen'));
+	await fireEvent.click(button('Delete Night light'));
 
 	expect(fetchMock.mock.lastCall![0]).toBe('/api/automations/1');
 	expect(fetchMock.mock.lastCall![1]!.method).toBe('DELETE');
@@ -205,12 +217,12 @@ test('a failed deletion is reported', async () => {
 	render(Dashboard);
 	await serverShows([turnOnKitchen]);
 
-	await fireEvent.click(button('Delete: When Hall button gets a double press, turn on Kitchen'));
+	await fireEvent.click(button('Delete Night light'));
 
 	const alert = await vi.waitFor(() => screen.getByRole('alert'));
 	expect(alert.textContent).toBe('Deleting the automation failed');
 	fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
-	await fireEvent.click(button('Delete: When Hall button gets a double press, turn on Kitchen'));
+	await fireEvent.click(button('Delete Night light'));
 	expect(screen.queryByRole('alert')).toBeNull();
 });
 
@@ -225,6 +237,6 @@ test('automations cannot be changed while disconnected', async () => {
 
 	expect(button('Add an automation').disabled).toBe(true);
 	expect(button('Save automation').disabled).toBe(true);
-	expect(button('Edit: When Hall button gets a double press, turn on Kitchen').disabled).toBe(true);
-	expect(button('Delete: When Hall button gets a double press, turn on Kitchen').disabled).toBe(true);
+	expect(button('Edit Night light').disabled).toBe(true);
+	expect(button('Delete Night light').disabled).toBe(true);
 });
