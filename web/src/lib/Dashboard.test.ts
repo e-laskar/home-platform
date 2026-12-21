@@ -21,7 +21,7 @@ const light = (on: boolean, brightness: number | null = null) => ({
 });
 
 async function serverSays(on: boolean, brightness?: number) {
-	const data = JSON.stringify([light(on, brightness)]);
+	const data = JSON.stringify({ devices: [light(on, brightness)], automations: [] });
 	FakeSocket.latest.onmessage!({ data });
 	await tick();
 }
@@ -251,7 +251,7 @@ test('a light that cannot be dimmed has no slider', async () => {
 test.each([
 	['is turned off', () => serverSays(false, 100)],
 	['loses the connection', async () => FakeSocket.latest.onclose!({ reason: '' })],
-	['is no longer listed', async () => FakeSocket.latest.onmessage!({ data: '[]' })]
+	['is no longer listed', async () => FakeSocket.latest.onmessage!({ data: '{"devices":[],"automations":[]}' })]
 ])('a pending brightness is dropped if the light %s before the slider settles', async (_, change) => {
 	render(Dashboard);
 	await serverSays(true, 100);
@@ -306,7 +306,7 @@ test('renaming sends the new name and shows it only once the server says so', as
 	expect(fetchMock.mock.lastCall![1]!.body).toBe('{"name":"Pantry"}');
 	await vi.waitFor(() => expect(screen.queryByRole('textbox')).toBeNull());
 	expect(screen.getByText('Kitchen')).toBeTruthy();
-	FakeSocket.latest.onmessage!({ data: JSON.stringify([pantry]) });
+	FakeSocket.latest.onmessage!({ data: JSON.stringify({ devices: [pantry], automations: [] }) });
 	await tick();
 	expect(screen.getByText('Pantry')).toBeTruthy();
 });
@@ -361,7 +361,7 @@ const hallButton = (lastPress: { press: string; at: number } | null) => ({
 });
 
 async function serverShows(...devices: object[]) {
-	FakeSocket.latest.onmessage!({ data: JSON.stringify(devices) });
+	FakeSocket.latest.onmessage!({ data: JSON.stringify({ devices, automations: [] }) });
 	await tick();
 }
 

@@ -21,6 +21,15 @@ export type Button = {
 	lastPress: { press: Press; at: number } | null;
 };
 
+export type Automation = {
+	trigger: { device: string; press: Press };
+	action: { device: string; command: Command };
+};
+
+export type SavedAutomation = Automation & { id: number };
+
+export type Home = { devices: Device[]; automations: SavedAutomation[] };
+
 export type Command =
 	| { type: 'turn_on' }
 	| { type: 'turn_off' }
@@ -47,6 +56,20 @@ export async function pressButton(id: string, press: Press): Promise<void> {
 	await send('POST', path, { type: 'press', press }, 'The press failed');
 }
 
+export async function addAutomation(automation: Automation): Promise<SavedAutomation> {
+	const response = await send('POST', '/api/automations', automation, 'Saving the automation failed');
+	return response.json();
+}
+
+export async function changeAutomation(id: number, automation: Automation): Promise<SavedAutomation> {
+	const response = await send('PUT', `/api/automations/${id}`, automation, 'Saving the automation failed');
+	return response.json();
+}
+
+export async function removeAutomation(id: number): Promise<void> {
+	await send('DELETE', `/api/automations/${id}`, {}, 'Deleting the automation failed');
+}
+
 async function send(method: string, path: string, body: object, failed: string): Promise<Response> {
 	let response: Response;
 	try {
@@ -68,10 +91,10 @@ async function send(method: string, path: string, body: object, failed: string):
 
 /**
  * Follows the live feed and reconnects when it drops. Every message holds all
- * devices, so nothing is missed across a reconnection. Returns a stop function.
+ * devices and automations, so nothing is missed across a reconnection. Returns a stop function.
  */
-export function followDevices(
-	onDevices: (devices: Device[]) => void,
+export function followHome(
+	onHome: (home: Home) => void,
 	onConnected: (connected: boolean, reason: string) => void
 ): () => void {
 	let socket: WebSocket;
@@ -83,7 +106,7 @@ export function followDevices(
 		socket = new WebSocket(`${scheme}://${location.host}/api/live`);
 		socket.onmessage = (message) => {
 			onConnected(true, '');
-			onDevices(JSON.parse(message.data));
+			onHome(JSON.parse(message.data));
 		};
 		socket.onclose = (event) => {
 			if (stopped) return;
