@@ -23,3 +23,7 @@ tower-http = { version = "0.7", features = ["fs"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+
+[profile.mutants]
+inherits = "test"
+debug = false
