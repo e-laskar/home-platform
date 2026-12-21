@@ -1656,6 +1656,7 @@ checksum = "9d5393684dfd5427b4d4082e58d89fcbf1d7ed781ccb099fa4abd2274a77c2ec"
 dependencies = [
  "jiff-core 1.1.1",
  "jiff-static 1.1.1",
+ "jiff-tzdb 1.0.0",
  "jiff-tzdb-platform 1.0.0",
  "log",
  "portable-atomic",
@@ -2664,6 +2665,7 @@ dependencies = [
  "cucumber",
  "domain",
  "futures-util",
+ "jiff 1.1.1",
  "reqwest",
  "serde",
  "serde_json",

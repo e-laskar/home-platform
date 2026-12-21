@@ -22,8 +22,9 @@ pub(crate) async fn set_place(
     State(api): State<Api>,
     place: Result<Json<PlaceDto>, JsonRejection>,
 ) -> Response {
-    let Ok(Json(place)) = place else {
-        return failure(StatusCode::BAD_REQUEST, "This place is not understood");
+    let place = match place {
+        Ok(Json(place)) => place,
+        Err(rejection) => return failure(rejection.status(), "This place is not understood"),
     };
     let place = match Place::try_from(place) {
         Ok(place) => place,
