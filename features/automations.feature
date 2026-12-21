@@ -1,6 +1,6 @@
 Feature: Automations
 
-  An automation sends a command to a light when a button gets a given press.
+  An automation has a name, and sends a command to a light when a button gets a given press.
   The light still has to confirm the command before the dashboard shows it.
 
   Scenario: A press turns on a light
@@ -19,10 +19,20 @@ Feature: Automations
     When "Hall button" gets a long press
     Then the dashboard shows "Living room" as on at 40% without a refresh
 
-  Scenario: The dashboard lists a new automation without a refresh
+  Scenario: The dashboard lists a new automation by its name without a refresh
     Given the dashboard shows "Kitchen" as off
-    When I add the automation "when Hall button gets a short press, turn on Kitchen"
-    Then the dashboard lists the automation "when Hall button gets a short press, turn on Kitchen"
+    When I add the automation "Hall light" doing "when Hall button gets a short press, turn on Kitchen"
+    Then the dashboard lists "Hall light" doing "when Hall button gets a short press, turn on Kitchen"
+
+  Scenario: Rename an automation
+    Given the automation "when Hall button gets a double press, turn on Kitchen"
+    When I rename it to "Night light"
+    Then the dashboard lists "Night light" doing "when Hall button gets a double press, turn on Kitchen"
+
+  Scenario: An automation needs a name
+    Given the dashboard shows "Kitchen" as off
+    When I add the automation "   " doing "when Hall button gets a short press, turn on Kitchen"
+    Then I am told a name must have between 1 and 40 characters
 
   Scenario: Change an automation
     Given the automation "when Hall button gets a double press, turn on Kitchen"

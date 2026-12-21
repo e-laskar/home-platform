@@ -28,6 +28,7 @@ struct World {
     server: Option<JoinHandle<()>>,
     storage: Option<TempDir>,
     automation: Option<u64>,
+    automation_sentence: String,
 }
 
 impl World {
@@ -87,14 +88,22 @@ impl World {
         self.device(name)["on"] == json!(value == "on")
     }
 
-    fn automations_shown(&self) -> Vec<String> {
+    fn automations_shown(&self) -> Vec<(String, String)> {
         let automations = self.shown["automations"]
             .as_array()
             .expect("automations are shown");
-        automations
-            .iter()
-            .map(|automation| self.describe(automation))
-            .collect()
+        let named = |automation: &Value| {
+            let name = automation["name"]
+                .as_str()
+                .expect("an automation has a name");
+            (name.to_owned(), self.describe(automation))
+        };
+        automations.iter().map(named).collect()
+    }
+
+    fn sentences_shown(&self) -> Vec<String> {
+        let shown = self.automations_shown().into_iter();
+        shown.map(|(_, sentence)| sentence).collect()
     }
 
     fn describe(&self, automation: &Value) -> String {
@@ -118,8 +127,17 @@ impl World {
         format!("when {button} gets a {press} press, {then}")
     }
 
-    async fn save_automation(&mut self, method: reqwest::Method, path: &str, sentence: &str) {
-        let reply = self.send(method, path, automation_from(sentence)).await;
+    async fn save_automation(
+        &mut self,
+        method: reqwest::Method,
+        path: &str,
+        name: &str,
+        sentence: &str,
+    ) {
+        self.automation_sentence = sentence.to_owned();
+        let reply = self
+            .send(method, path, automation_from(name, sentence))
+            .await;
         if let Some(id) = reply.1["id"].as_u64() {
             self.automation = Some(id);
         }
@@ -184,7 +202,7 @@ fn id(name: &str) -> String {
     name.to_lowercase().replace(' ', "-")
 }
 
-fn automation_from(sentence: &str) -> Value {
+fn automation_from(name: &str, sentence: &str) -> Value {
     let rest = sentence.strip_prefix("when ").expect("starts with when");
     let (button, rest) = rest.split_once(" gets a ").unwrap();
     let (press, then) = rest.split_once(" press, ").unwrap();
@@ -202,6 +220,7 @@ fn automation_from(sentence: &str) -> Value {
         )
     };
     json!({
+        "name": name,
         "trigger": { "device": id(button), "press": press },
         "action": { "device": id(light), "command": command }
     })
@@ -442,8 +461,15 @@ async fn automation_exists(world: &mut World, sentence: String) {
 
 #[when(expr = "I add the automation {string}")]
 async fn add_automation(world: &mut World, sentence: String) {
+    add_named_automation(world, UNNAMED.to_owned(), sentence).await;
+}
+
+const UNNAMED: &str = "Automation";
+
+#[when(expr = "I add the automation {string} doing {string}")]
+async fn add_named_automation(world: &mut World, name: String, sentence: String) {
     world
-        .save_automation(reqwest::Method::POST, "/api/automations", &sentence)
+        .save_automation(reqwest::Method::POST, "/api/automations", &name, &sentence)
         .await;
 }
 
@@ -451,9 +477,29 @@ async fn add_automation(world: &mut World, sentence: String) {
 async fn change_automation(world: &mut World, sentence: String) {
     let path = world.automation_path();
     world
-        .save_automation(reqwest::Method::PUT, &path, &sentence)
+        .save_automation(reqwest::Method::PUT, &path, UNNAMED, &sentence)
         .await;
     assert_eq!(world.reply.as_ref().map(|(status, _)| *status), Some(200));
+}
+
+#[when(expr = "I rename it to {string}")]
+async fn rename_automation(world: &mut World, name: String) {
+    let path = world.automation_path();
+    let sentence = world.automation_sentence.clone();
+    world
+        .save_automation(reqwest::Method::PUT, &path, &name, &sentence)
+        .await;
+    assert_eq!(world.reply.as_ref().map(|(status, _)| *status), Some(200));
+}
+
+#[then(expr = "the dashboard lists {string} doing {string}")]
+async fn listed_named_automation(world: &mut World, name: String, sentence: String) {
+    while !world
+        .automations_shown()
+        .contains(&(name.clone(), sentence.clone()))
+    {
+        world.next_update().await;
+    }
 }
 
 #[when("I delete it")]
@@ -467,7 +513,7 @@ async fn delete_automation(world: &mut World) {
 
 #[then(expr = "the dashboard lists the automation {string}")]
 async fn listed_automation(world: &mut World, sentence: String) {
-    while !world.automations_shown().contains(&sentence) {
+    while !world.sentences_shown().contains(&sentence) {
         world.next_update().await;
     }
 }
