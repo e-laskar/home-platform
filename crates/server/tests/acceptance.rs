@@ -237,6 +237,37 @@ impl World {
         (host, origin)
     }
 
+    async fn history_shown(&self, device: Option<&str>) -> Vec<Vec<String>> {
+        let query = device.map(|name| format!("?device={}", id(name)));
+        let path = format!("/api/history{}", query.unwrap_or_default());
+        let (status, history) = self.send(reqwest::Method::GET, &path, Value::Null).await;
+        assert_eq!(status, 200, "{history}");
+        let entries = history["entries"].as_array().expect("entries are listed");
+        entries.iter().map(|entry| self.told(entry)).collect()
+    }
+
+    fn told(&self, entry: &Value) -> Vec<String> {
+        let devices = self.shown["devices"].as_array().unwrap();
+        let device = devices
+            .iter()
+            .find(|device| device["id"] == entry["device"])
+            .expect("the device of an entry is listed");
+        let change = &entry["change"];
+        let what = match change["type"].as_str().unwrap() {
+            "press" => format!("{} press", change["press"].as_str().unwrap()),
+            _ if change["on"] == json!(false) => "off".to_owned(),
+            _ if change["brightness"].is_null() => "on".to_owned(),
+            _ => format!("on at {}%", change["brightness"]),
+        };
+        let cause = &entry["cause"];
+        let cause = match cause["type"].as_str().unwrap() {
+            "dashboard" => "the dashboard".to_owned(),
+            "device" => "the device".to_owned(),
+            _ => format!("automation {}", cause["name"].as_str().unwrap()),
+        };
+        vec![device["name"].as_str().unwrap().to_owned(), what, cause]
+    }
+
     async fn simulate(&self, name: &str, action: Value) {
         let path = format!("/api/simulator/{}", id(name));
         assert_eq!(self.post(&path, action).await.0, 204);
@@ -333,6 +364,12 @@ async fn turn_on(world: &mut World, name: String) {
 #[when(expr = "{string} is switched on at the wall")]
 async fn switched_on_at_the_wall(world: &mut World, name: String) {
     let action = json!({ "type": "switch_at_wall", "on": true });
+    world.simulate(&name, action).await;
+}
+
+#[when(expr = "{string} is switched off at the wall")]
+async fn switched_off_at_the_wall(world: &mut World, name: String) {
+    let action = json!({ "type": "switch_at_wall", "on": false });
     world.simulate(&name, action).await;
 }
 
@@ -655,6 +692,44 @@ async fn clock_runs(world: &mut World, from: String, to: String, date: String) {
     let body = json!({ "date": date, "from": from, "to": to });
     let (status, _) = world.post("/api/simulator/clock", body).await;
     assert_eq!(status, 204);
+}
+
+#[then(expr = "the history shows, newest first:")]
+async fn history_shows(world: &mut World, step: &cucumber::gherkin::Step) {
+    assert_eq!(world.history_shown(None).await, rows_of(step));
+}
+
+#[then(expr = "the history of {string} shows, newest first:")]
+async fn history_of_shows(world: &mut World, name: String, step: &cucumber::gherkin::Step) {
+    assert_eq!(world.history_shown(Some(&name)).await, rows_of(step));
+}
+
+#[then("the history is empty")]
+async fn history_is_empty(world: &mut World) {
+    assert_eq!(world.history_shown(None).await, Vec::<Vec<String>>::new());
+}
+
+fn rows_of(step: &cucumber::gherkin::Step) -> Vec<Vec<String>> {
+    step.table
+        .as_ref()
+        .expect("a table of entries")
+        .rows
+        .clone()
+}
+
+#[when(expr = "{int} days have passed")]
+async fn days_have_passed(world: &mut World, days: i64) {
+    let date = jiff::ZonedDateTime::now()
+        .date()
+        .checked_add(jiff::Span::new().days(days))
+        .unwrap();
+    clock_runs(
+        world,
+        "12:00".to_owned(),
+        "12:00".to_owned(),
+        date.to_string(),
+    )
+    .await;
 }
 
 #[tokio::main]
