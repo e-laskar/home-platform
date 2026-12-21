@@ -6,7 +6,7 @@ Each step ends with something a user can try from the dashboard. Steps are done 
 |---|---|---|
 | 1 | Control a simulated light from the dashboard | Done |
 | 2 | Brightness, storage, device names | In progress |
-| 3 | Automations | Planned |
+| 3 | Switches and automations | Planned |
 | 4 | History | Planned |
 | 5 | Integrations as separate programs | Planned |
 | 6 | A first real integration, on a Raspberry Pi | Planned |
@@ -23,9 +23,10 @@ One simulated light, turned on and off from the dashboard, which shows only the 
 2. Remember devices and their last confirmed state across restarts, in SQLite ([ADR 0007](adr/0007-sqlite-storage.md)). Done.
 3. Rename a device from the dashboard.
 
-## 3. Automations
+## 3. Switches and automations
 
-An automation is a trigger, conditions and actions ([glossary](glossary.md)). Triggers are device events and times of day; actions are commands. Automations are stored, and created and changed from the dashboard.
+1. Switches and buttons: simulated devices of their own, separate from the lights, that report when they are pressed or flipped. A press is an event, so it can trigger an automation.
+2. Automations: a trigger, conditions and actions ([glossary](glossary.md)). Triggers are device events, such as a switch being pressed, and times of day; actions are commands. Automations are stored, and created and changed from the dashboard.
 
 ## 4. History
 
