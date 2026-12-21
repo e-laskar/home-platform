@@ -27,6 +27,7 @@ struct World {
     website_status: Option<u16>,
     server: Option<JoinHandle<()>>,
     storage: Option<TempDir>,
+    automation: Option<u64>,
 }
 
 impl World {
@@ -86,6 +87,50 @@ impl World {
         self.device(name)["on"] == json!(value == "on")
     }
 
+    fn automations_shown(&self) -> Vec<String> {
+        let automations = self.shown["automations"]
+            .as_array()
+            .expect("automations are shown");
+        automations
+            .iter()
+            .map(|automation| self.describe(automation))
+            .collect()
+    }
+
+    fn describe(&self, automation: &Value) -> String {
+        let name_of = |id: &Value| {
+            let devices = self.shown["devices"].as_array().unwrap();
+            let device = devices.iter().find(|device| &device["id"] == id).unwrap();
+            device["name"].as_str().unwrap().to_owned()
+        };
+        let trigger = &automation["trigger"];
+        let action = &automation["action"];
+        let light = name_of(&action["device"]);
+        let command = &action["command"];
+        let then = match command["type"].as_str().unwrap() {
+            "turn_on" => format!("turn on {light}"),
+            "turn_off" => format!("turn off {light}"),
+            "set_brightness" => format!("set the brightness of {light} to {}%", command["percent"]),
+            other => panic!("unexpected command {other}"),
+        };
+        let button = name_of(&trigger["device"]);
+        let press = trigger["press"].as_str().unwrap();
+        format!("when {button} gets a {press} press, {then}")
+    }
+
+    async fn save_automation(&mut self, method: reqwest::Method, path: &str, sentence: &str) {
+        let reply = self.send(method, path, automation_from(sentence)).await;
+        if let Some(id) = reply.1["id"].as_u64() {
+            self.automation = Some(id);
+        }
+        self.reply = Some(reply);
+    }
+
+    fn automation_path(&self) -> String {
+        let id = self.automation.expect("an automation was added");
+        format!("/api/automations/{id}")
+    }
+
     fn last_press(&self, name: &str) -> Value {
         let device = self.device(name);
         assert_eq!(device["kind"], "button");
@@ -137,6 +182,29 @@ impl World {
 
 fn id(name: &str) -> String {
     name.to_lowercase().replace(' ', "-")
+}
+
+fn automation_from(sentence: &str) -> Value {
+    let rest = sentence.strip_prefix("when ").expect("starts with when");
+    let (button, rest) = rest.split_once(" gets a ").unwrap();
+    let (press, then) = rest.split_once(" press, ").unwrap();
+    let (light, command) = if let Some(light) = then.strip_prefix("turn on ") {
+        (light, json!({ "type": "turn_on" }))
+    } else if let Some(light) = then.strip_prefix("turn off ") {
+        (light, json!({ "type": "turn_off" }))
+    } else {
+        let rest = then.strip_prefix("set the brightness of ").unwrap();
+        let (light, percent) = rest.split_once(" to ").unwrap();
+        let percent: i64 = percent.trim_end_matches('%').parse().unwrap();
+        (
+            light,
+            json!({ "type": "set_brightness", "percent": percent }),
+        )
+    };
+    json!({
+        "trigger": { "device": id(button), "press": press },
+        "action": { "device": id(light), "command": command }
+    })
 }
 
 #[given(expr = "a simulated light {string} that is off")]
@@ -209,6 +277,7 @@ async fn set_brightness(world: &mut World, name: String, percent: i64) {
 }
 
 #[then(expr = "the dashboard shows {string} as on at {int}%")]
+#[then(expr = "the dashboard shows {string} as on at {int}% without a refresh")]
 async fn shown_as_on_at(world: &mut World, name: String, percent: i64) {
     while !world.shows_on_at(&name, percent) {
         world.next_update().await;
@@ -360,6 +429,60 @@ async fn shown_never_pressed(world: &mut World, name: String) {
         world.next_update().await;
     }
     assert_eq!(world.last_press(&name), Value::Null);
+}
+
+#[given(expr = "the automation {string}")]
+async fn automation_exists(world: &mut World, sentence: String) {
+    world.start_server().await;
+    world.open_dashboard().await;
+    add_automation(world, sentence.clone()).await;
+    assert_eq!(world.reply.as_ref().map(|(status, _)| *status), Some(201));
+    listed_automation(world, sentence).await;
+}
+
+#[when(expr = "I add the automation {string}")]
+async fn add_automation(world: &mut World, sentence: String) {
+    world
+        .save_automation(reqwest::Method::POST, "/api/automations", &sentence)
+        .await;
+}
+
+#[when(expr = "I change it to {string}")]
+async fn change_automation(world: &mut World, sentence: String) {
+    let path = world.automation_path();
+    world
+        .save_automation(reqwest::Method::PUT, &path, &sentence)
+        .await;
+    assert_eq!(world.reply.as_ref().map(|(status, _)| *status), Some(200));
+}
+
+#[when("I delete it")]
+async fn delete_automation(world: &mut World) {
+    let path = world.automation_path();
+    let (status, _) = world
+        .send(reqwest::Method::DELETE, &path, Value::Null)
+        .await;
+    assert_eq!(status, 204);
+}
+
+#[then(expr = "the dashboard lists the automation {string}")]
+async fn listed_automation(world: &mut World, sentence: String) {
+    while !world.automations_shown().contains(&sentence) {
+        world.next_update().await;
+    }
+}
+
+#[then("the dashboard lists no automation")]
+async fn no_automation_listed(world: &mut World) {
+    while !world.automations_shown().is_empty() {
+        world.next_update().await;
+    }
+}
+
+#[then(expr = "I am told {string}")]
+async fn told(world: &mut World, message: String) {
+    let expected = json!({ "message": message });
+    assert_eq!(world.reply, Some((422, expected)));
 }
 
 #[tokio::main]
