@@ -67,10 +67,19 @@ impl World {
         self.shown = serde_json::from_str(message.to_text().unwrap()).unwrap();
     }
 
-    fn device(&self, name: &str) -> &Value {
+    fn listed(&self, name: &str) -> Option<&Value> {
         let devices = self.shown.as_array().unwrap();
-        let device = devices.iter().find(|device| device["name"] == name);
-        device.expect("the device is listed")
+        devices.iter().find(|device| device["name"] == name)
+    }
+
+    fn device(&self, name: &str) -> &Value {
+        self.listed(name).expect("the device is listed")
+    }
+
+    async fn rename(&mut self, name: &str, new_name: &str) {
+        let path = format!("/api/devices/{}/name", id(name));
+        let body = json!({ "name": new_name });
+        self.reply = Some(self.send(reqwest::Method::PUT, &path, body).await);
     }
 
     fn shows(&self, name: &str, value: &str) -> bool {
@@ -93,8 +102,12 @@ impl World {
     }
 
     async fn post(&self, path: &str, body: Value) -> (u16, Value) {
+        self.send(reqwest::Method::POST, path, body).await
+    }
+
+    async fn send(&self, method: reqwest::Method, path: &str, body: Value) -> (u16, Value) {
         let response = reqwest::Client::new()
-            .post(format!("http://{}{path}", self.address))
+            .request(method, format!("http://{}{path}", self.address))
             .json(&body)
             .send()
             .await
@@ -261,6 +274,38 @@ async fn was_dimmed(world: &mut World, name: String, percent: i64) {
 async fn server_restarts(world: &mut World) {
     world.restart_server().await;
     world.open_dashboard().await;
+}
+
+#[when(expr = "I rename {string} to {string}")]
+async fn rename(world: &mut World, name: String, new_name: String) {
+    world.rename(&name, &new_name).await;
+}
+
+#[then(expr = "the dashboard shows {string} as off")]
+#[then(expr = "the dashboard shows {string} as off without a refresh")]
+async fn shown_as_off(world: &mut World, name: String) {
+    while world.listed(&name).is_none() {
+        world.next_update().await;
+    }
+    assert!(world.shows(&name, "off"));
+}
+
+#[then(expr = "the dashboard no longer lists {string}")]
+async fn no_longer_listed(world: &mut World, name: String) {
+    assert_eq!(world.listed(&name), None);
+}
+
+#[given(expr = "{string} was renamed to {string}")]
+async fn was_renamed(world: &mut World, name: String, new_name: String) {
+    light_is_off(world, name.clone()).await;
+    rename(world, name, new_name.clone()).await;
+    shown_as_off(world, new_name).await;
+}
+
+#[then("I am told a name must have between 1 and 40 characters")]
+async fn told_the_name_length(world: &mut World) {
+    let expected = json!({ "message": "A name must have between 1 and 40 characters" });
+    assert_eq!(world.reply, Some((422, expected)));
 }
 
 #[tokio::main]

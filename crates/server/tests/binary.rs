@@ -231,3 +231,24 @@ async fn it_stops_with_the_reason_when_the_database_cannot_be_opened() {
     let expected = format!("Storage failed: unable to open database file: {unreachable}\n");
     assert_eq!(String::from_utf8(stderr).unwrap(), expected);
 }
+
+#[tokio::test]
+async fn it_explains_a_name_it_does_not_understand() {
+    let server = Server::start().await;
+    let url = format!("{}/api/devices/kitchen/name", server.url);
+    let send = |body: &'static str| {
+        let request = reqwest::Client::new().put(&url);
+        let request = request
+            .header("content-type", "application/json")
+            .body(body);
+        async move {
+            let response = request.send().await.unwrap();
+            let status = response.status().as_u16();
+            (status, response.json::<Value>().await.ok())
+        }
+    };
+
+    let message = Some(json!({ "message": "This name is not understood" }));
+    assert_eq!(send(r#"{"name":42}"#).await, (422, message.clone()));
+    assert_eq!(send("not json").await, (400, message));
+}

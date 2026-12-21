@@ -50,3 +50,8 @@ impl From<CommandDto> for CommandRequest {
         }
     }
 }
+
+#[derive(Deserialize)]
+pub(crate) struct NameDto {
+    pub(crate) name: String,
+}

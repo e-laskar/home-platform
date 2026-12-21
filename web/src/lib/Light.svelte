@@ -4,7 +4,7 @@
 
 <script lang="ts">
 	import { onDestroy } from 'svelte';
-	import { sendCommand, type Command, type Device } from './api';
+	import { renameDevice, sendCommand, type Command, type Device } from './api';
 
 	type Props = {
 		light: Device;
@@ -48,10 +48,28 @@
 	}
 
 	onDestroy(() => clearTimeout(settling));
+
+	let renaming = $state(false);
+
+	/** The name shown here changes only when the live feed says so. */
+	async function saveName(event: SubmitEvent & { currentTarget: HTMLFormElement }) {
+		event.preventDefault();
+		onerror('');
+		const name = String(new FormData(event.currentTarget).get('name'));
+		try {
+			await renameDevice(light.id, name);
+			renaming = false;
+		} catch (reason) {
+			onerror((reason as Error).message);
+		}
+	}
 </script>
 
 <li>
 	<span id="name-{light.id}">{light.name}</span>
+	<button class="rename" aria-label="Rename {light.name}" disabled={!connected} onclick={() => (renaming = true)}>
+		Rename
+	</button>
 	<span class="state">
 		{#if !light.on}Off{:else if light.brightness === null}On{:else}On at {light.brightness}%{/if}
 	</span>
@@ -65,6 +83,13 @@
 	>
 		<span class="thumb"></span>
 	</button>
+	{#if renaming}
+		<form onsubmit={saveName}>
+			<input type="text" name="name" aria-label="New name for {light.name}" value={light.name} />
+			<button type="submit">Save</button>
+			<button type="button" onclick={() => (renaming = false)}>Cancel</button>
+		</form>
+	{/if}
 	{#if light.brightness !== null}
 		<input
 			type="range"
@@ -90,11 +115,19 @@
 	.state {
 		margin-left: auto;
 	}
-	input {
+	input[type='range'] {
 		width: 100%;
 		margin: 0.25rem 0;
 	}
-	button {
+	form {
+		display: flex;
+		gap: 0.5rem;
+		width: 100%;
+	}
+	form input {
+		flex: 1;
+	}
+	button[role='switch'] {
 		width: 3.5rem;
 		height: 2rem;
 		padding: 0.25rem;
@@ -103,10 +136,10 @@
 		background: #767676;
 		cursor: pointer;
 	}
-	button[aria-checked='true'] {
+	button[role='switch'][aria-checked='true'] {
 		background: #1a7f37;
 	}
-	button:disabled {
+	button[role='switch']:disabled {
 		opacity: 0.5;
 		cursor: default;
 	}

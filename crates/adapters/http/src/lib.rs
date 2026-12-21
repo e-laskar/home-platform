@@ -13,7 +13,7 @@ pub use live::LiveFeed;
 use application::Home;
 use axum::{
     Router,
-    routing::{get, post},
+    routing::{get, post, put},
 };
 use std::{path::Path, sync::Arc};
 use tower_http::services::ServeDir;
@@ -28,6 +28,7 @@ pub fn router(home: Arc<Home>, feed: LiveFeed, dashboard: &Path) -> Router {
     Router::new()
         .route("/api/devices", get(devices::list_devices))
         .route("/api/devices/{id}/commands", post(devices::send_command))
+        .route("/api/devices/{id}/name", put(devices::rename_device))
         .route("/api/live", get(live::live))
         .with_state(Api { home, feed })
         .fallback_service(ServeDir::new(dashboard))

@@ -278,3 +278,76 @@ test('a dimmable light that is off does not show a brightness', async () => {
 
 	expectShownAs('Off');
 });
+
+const renameButton = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Rename Kitchen' });
+const nameField = () =>
+	screen.getByRole<HTMLInputElement>('textbox', { name: 'New name for Kitchen' });
+
+async function rename(name: string) {
+	await fireEvent.click(renameButton());
+	await fireEvent.input(nameField(), { target: { value: name } });
+	await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+}
+
+test('renaming sends the new name and shows it only once the server says so', async () => {
+	const pantry = { ...light(false), name: 'Pantry' };
+	fetchMock.mockResolvedValue(new Response(JSON.stringify(pantry)));
+	render(Dashboard);
+	await serverSays(false);
+	expect(screen.queryByRole('textbox')).toBeNull();
+	await fireEvent.click(renameButton());
+	expect(nameField().value).toBe('Kitchen');
+
+	await fireEvent.input(nameField(), { target: { value: 'Pantry' } });
+	await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+	expect(fetchMock.mock.lastCall![0]).toBe('/api/devices/kitchen/name');
+	expect(fetchMock.mock.lastCall![1]!.body).toBe('{"name":"Pantry"}');
+	await vi.waitFor(() => expect(screen.queryByRole('textbox')).toBeNull());
+	expect(screen.getByText('Kitchen')).toBeTruthy();
+	FakeSocket.latest.onmessage!({ data: JSON.stringify([pantry]) });
+	await tick();
+	expect(screen.getByText('Pantry')).toBeTruthy();
+});
+
+test('a refused name is reported and the field stays open to correct it', async () => {
+	const body = '{"message":"A name must have between 1 and 40 characters"}';
+	fetchMock.mockResolvedValueOnce(new Response(body, { status: 422 }));
+	render(Dashboard);
+	await serverSays(false);
+
+	await rename('   ');
+
+	const alert = await vi.waitFor(() => screen.getByRole('alert'));
+	expect(alert.textContent).toBe('A name must have between 1 and 40 characters');
+	expect(nameField().value).toBe('   ');
+
+	fetchMock.mockResolvedValueOnce(new Response(JSON.stringify(light(false))));
+	const pageWouldReload = await fireEvent.submit(nameField().form!);
+	expect(pageWouldReload).toBe(false);
+	expect(screen.queryByRole('alert')).toBeNull();
+});
+
+test('cancelling a rename sends nothing and shows the name again', async () => {
+	render(Dashboard);
+	await serverSays(false);
+	await fireEvent.click(renameButton());
+	await fireEvent.input(nameField(), { target: { value: 'Pantry' } });
+
+	await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+	expect(fetchMock).not.toHaveBeenCalled();
+	expect(screen.queryByRole('textbox')).toBeNull();
+	expect(screen.getByText('Kitchen')).toBeTruthy();
+});
+
+test('a light cannot be renamed while disconnected', async () => {
+	render(Dashboard);
+	await serverSays(false);
+	expect(renameButton().disabled).toBe(false);
+
+	FakeSocket.latest.onclose!({ reason: '' });
+	await tick();
+
+	expect(renameButton().disabled).toBe(true);
+});

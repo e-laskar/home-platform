@@ -1,5 +1,5 @@
 use crate::{Brightness, Command, CommandRequest, Event, LightValue, Refusal};
-use std::time::SystemTime;
+use std::{fmt, time::SystemTime};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct DeviceId(String);
@@ -20,6 +20,22 @@ pub struct State {
     pub value: LightValue,
     pub reported_at: SystemTime,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidName;
+
+impl fmt::Display for InvalidName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "A name must have between 1 and {MAX_NAME_LENGTH} characters"
+        )
+    }
+}
+
+impl std::error::Error for InvalidName {}
+
+const MAX_NAME_LENGTH: usize = 40;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Device {
@@ -49,6 +65,21 @@ impl Device {
 
     pub fn state(&self) -> State {
         self.state
+    }
+
+    pub fn rename(&mut self, name: &str) -> Result<Option<Event>, InvalidName> {
+        let name = name.trim();
+        if !(1..=MAX_NAME_LENGTH).contains(&name.chars().count()) {
+            return Err(InvalidName);
+        }
+        if name == self.name {
+            return Ok(None);
+        }
+        self.name = name.to_owned();
+        Ok(Some(Event::Renamed {
+            device: self.id.clone(),
+            name: self.name.clone(),
+        }))
     }
 
     pub fn command_for(&self, request: CommandRequest) -> Result<Command, Refusal> {
@@ -81,7 +112,7 @@ impl Device {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{InvalidBrightness, OnOff};
+    use crate::{InvalidBrightness, InvalidName, OnOff};
     use std::time::Duration;
 
     fn at(seconds: u64, on_off: OnOff) -> State {
@@ -183,5 +214,45 @@ mod tests {
         assert_eq!(light.state(), at(1, OnOff::Off));
         assert_eq!(event, None);
         assert_eq!(light.command_for(dim_to(100)), Err(Refusal::NotSupported));
+    }
+
+    #[test]
+    fn a_rename_keeps_the_name_without_its_surrounding_spaces_and_produces_an_event() {
+        let mut light = kitchen();
+
+        let event = light.rename("  Pantry ");
+
+        assert_eq!(light.name(), "Pantry");
+        let renamed = Event::Renamed {
+            device: DeviceId::new("kitchen"),
+            name: "Pantry".into(),
+        };
+        assert_eq!(event, Ok(Some(renamed)));
+    }
+
+    #[test]
+    fn keeping_the_same_name_produces_no_event() {
+        let mut light = kitchen();
+
+        assert_eq!(light.rename("Kitchen "), Ok(None));
+        assert_eq!(light.name(), "Kitchen");
+    }
+
+    #[test]
+    fn a_name_has_between_1_and_40_characters() {
+        let forty = "é".repeat(40);
+        let mut light = kitchen();
+        assert!(light.rename(&forty).is_ok());
+        assert_eq!(light.name(), forty);
+
+        for refused in ["", "   ", &"é".repeat(41)] {
+            let mut light = kitchen();
+            assert_eq!(light.rename(refused), Err(InvalidName));
+            assert_eq!(light.name(), "Kitchen");
+        }
+        assert_eq!(
+            InvalidName.to_string(),
+            "A name must have between 1 and 40 characters"
+        );
     }
 }

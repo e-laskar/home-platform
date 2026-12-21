@@ -1,6 +1,6 @@
 use crate::{
     Api,
-    dto::{CommandDto, DeviceDto, snapshot},
+    dto::{CommandDto, DeviceDto, NameDto, snapshot},
 };
 use application::Error;
 use axum::{
@@ -33,10 +33,25 @@ pub(crate) async fn send_command(
     }
 }
 
+pub(crate) async fn rename_device(
+    State(api): State<Api>,
+    Path(id): Path<String>,
+    name: Result<Json<NameDto>, JsonRejection>,
+) -> Response {
+    let name = match name {
+        Ok(Json(NameDto { name })) => name,
+        Err(rejection) => return failure(rejection.status(), "This name is not understood"),
+    };
+    match api.home.rename(&DeviceId::new(id), &name) {
+        Ok(device) => Json(DeviceDto::from(device)).into_response(),
+        Err(error) => failure(status_of(&error), &error.to_string()),
+    }
+}
+
 fn status_of(error: &Error) -> StatusCode {
     match error {
         Error::UnknownDevice(_) => StatusCode::NOT_FOUND,
-        Error::NotSupported { .. } | Error::InvalidBrightness(_) => {
+        Error::NotSupported { .. } | Error::InvalidBrightness(_) | Error::InvalidName(_) => {
             StatusCode::UNPROCESSABLE_ENTITY
         }
         Error::DidNotRespond { .. } => StatusCode::GATEWAY_TIMEOUT,
@@ -74,5 +89,10 @@ mod tests {
         let turn_on = Ok(Json(CommandDto::TurnOn));
         let sent = send_command(api(), Path("kitchen".into()), turn_on).await;
         assert_eq!(status_and_body(sent).await, expected);
+        let pantry = Ok(Json(NameDto {
+            name: "Pantry".into(),
+        }));
+        let renamed = rename_device(api(), Path("kitchen".into()), pantry).await;
+        assert_eq!(status_and_body(renamed).await, expected);
     }
 }

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { followDevices, sendCommand, type Device } from './api';
+import { followDevices, renameDevice, sendCommand, type Device } from './api';
 import { FakeSocket, fetchMock, installFakes, removeFakes } from './testing';
 
 const kitchen: Device = {
@@ -42,6 +42,38 @@ describe('sending a command', () => {
 		fetchMock.mockRejectedValue(new TypeError('network'));
 
 		await expect(sendCommand('kitchen', { type: 'turn_on' })).rejects.toThrow(
+			new Error('The server cannot be reached')
+		);
+	});
+});
+
+describe('renaming a device', () => {
+	test('puts the new name to the device and returns the renamed device', async () => {
+		fetchMock.mockResolvedValue(new Response(JSON.stringify(kitchen)));
+
+		const renamed = await renameDevice('living room/1', 'Pantry');
+
+		expect(renamed).toEqual(kitchen);
+		expect(fetchMock).toHaveBeenCalledExactlyOnceWith('/api/devices/living%20room%2F1/name', {
+			method: 'PUT',
+			headers: { 'content-type': 'application/json' },
+			body: '{"name":"Pantry"}'
+		});
+	});
+
+	test.each([
+		['the reason given by the server', '{"message":"Too long"}', 'Too long'],
+		['a general message if the reason is missing', '{}', 'The rename failed']
+	])('fails with %s', async (_, body, message) => {
+		fetchMock.mockResolvedValue(new Response(body, { status: 422 }));
+
+		await expect(renameDevice('kitchen', 'Pantry')).rejects.toThrow(new Error(message));
+	});
+
+	test('says so when the server cannot be reached', async () => {
+		fetchMock.mockRejectedValue(new TypeError('network'));
+
+		await expect(renameDevice('kitchen', 'Pantry')).rejects.toThrow(
 			new Error('The server cannot be reached')
 		);
 	});
