@@ -64,7 +64,9 @@ mod tests {
             std::future::ready(())
         }));
 
-        tokio::time::sleep(Duration::from_secs(150)).await;
+        for _ in 0..1500 {
+            tokio::time::advance(Duration::from_millis(100)).await;
+        }
 
         let minutes: Vec<_> = ticks
             .lock()
