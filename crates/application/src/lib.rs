@@ -3,10 +3,13 @@
 pub mod ports;
 
 use domain::{
-    CommandRequest, Device, DeviceId, Event, InvalidBrightness, InvalidName, LightValue, Press,
-    Pressed, Refusal, State,
+    Automation, AutomationId, AutomationRefusal, CommandRequest, Device, DeviceId, Event,
+    InvalidBrightness, InvalidName, LightValue, Press, Pressed, Refusal, State,
 };
-use ports::{Clock, DeviceGateway, DeviceRepository, EventPublisher, NoResponse, StorageFailed};
+use ports::{
+    AutomationRepository, Clock, DeviceGateway, DeviceRepository, EventPublisher, NoResponse,
+    StorageFailed,
+};
 use std::{
     fmt,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -15,6 +18,8 @@ use std::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
     UnknownDevice(DeviceId),
+    UnknownAutomation(AutomationId),
+    NotAButton { name: String },
     NotSupported { name: String },
     InvalidBrightness(InvalidBrightness),
     InvalidName(InvalidName),
@@ -32,6 +37,8 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::UnknownDevice(id) => write!(f, "Unknown device {}", id.as_str()),
+            Self::UnknownAutomation(id) => write!(f, "Unknown automation {}", id.value()),
+            Self::NotAButton { name } => write!(f, "{name} is not a button"),
             Self::NotSupported { name } => write!(f, "{name} does not support this command"),
             Self::InvalidBrightness(invalid) => invalid.fmt(f),
             Self::InvalidName(invalid) => invalid.fmt(f),
@@ -47,6 +54,7 @@ impl std::error::Error for Error {}
 pub struct Home {
     gateway: Arc<dyn DeviceGateway>,
     devices: Arc<dyn DeviceRepository>,
+    automations: Arc<dyn AutomationRepository>,
     events: Arc<dyn EventPublisher>,
     clock: Arc<dyn Clock>,
     /// Keeps find + save + publish atomic, so events follow state order.
@@ -57,12 +65,14 @@ impl Home {
     pub fn new(
         gateway: Arc<dyn DeviceGateway>,
         devices: Arc<dyn DeviceRepository>,
+        automations: Arc<dyn AutomationRepository>,
         events: Arc<dyn EventPublisher>,
         clock: Arc<dyn Clock>,
     ) -> Self {
         Self {
             gateway,
             devices,
+            automations,
             events,
             clock,
             recording: Mutex::new(()),
@@ -127,6 +137,71 @@ impl Home {
         self.save_and_publish(device, Some(event))
     }
 
+    pub fn automations(&self) -> Result<Vec<(AutomationId, Automation)>, Error> {
+        Ok(self.automations.all()?)
+    }
+
+    pub fn add_automation(
+        &self,
+        automation: Automation,
+    ) -> Result<(AutomationId, Automation), Error> {
+        self.check(&automation)?;
+        let id = self.automations.add(automation.clone())?;
+        self.events.publish(Event::AutomationSaved { id });
+        Ok((id, automation))
+    }
+
+    pub fn change_automation(
+        &self,
+        id: AutomationId,
+        automation: Automation,
+    ) -> Result<(AutomationId, Automation), Error> {
+        self.check(&automation)?;
+        if !self.automations.replace(id, automation.clone())? {
+            return Err(Error::UnknownAutomation(id));
+        }
+        self.events.publish(Event::AutomationSaved { id });
+        Ok((id, automation))
+    }
+
+    pub fn remove_automation(&self, id: AutomationId) -> Result<(), Error> {
+        if !self.automations.remove(id)? {
+            return Err(Error::UnknownAutomation(id));
+        }
+        self.events.publish(Event::AutomationRemoved { id });
+        Ok(())
+    }
+
+    pub async fn run_automations(&self, button: &DeviceId, press: Press) -> Vec<Error> {
+        let automations = match self.automations.all() {
+            Ok(automations) => automations,
+            Err(failure) => return vec![failure.into()],
+        };
+        let mut failures = Vec::new();
+        for (_, automation) in automations {
+            if automation.is_triggered_by(button, press) {
+                let action = automation.action;
+                if let Err(error) = self.send_command(&action.device, action.command).await {
+                    failures.push(error);
+                }
+            }
+        }
+        failures
+    }
+
+    fn check(&self, automation: &Automation) -> Result<(), Error> {
+        let button = self.find(&automation.trigger.button)?;
+        let light = self.find(&automation.action.device)?;
+        automation
+            .check(&button, &light)
+            .map_err(|refusal| match refusal {
+                AutomationRefusal::NotAButton => Error::NotAButton {
+                    name: button.name().to_owned(),
+                },
+                AutomationRefusal::Command(refusal) => refused(&light, refusal),
+            })
+    }
+
     fn lock_recording(&self) -> MutexGuard<'_, ()> {
         self.recording
             .lock()
@@ -157,5 +232,7 @@ fn refused(device: &Device, refusal: Refusal) -> Error {
     }
 }
 
+#[cfg(test)]
+mod automation_tests;
 #[cfg(test)]
 mod tests;

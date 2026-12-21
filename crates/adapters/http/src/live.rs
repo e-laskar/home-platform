@@ -1,4 +1,4 @@
-use crate::{Api, dto::snapshot};
+use crate::{Api, dto::home_snapshot};
 use application::ports::EventPublisher;
 use axum::{
     extract::{
@@ -126,8 +126,8 @@ async fn stream_devices(mut socket: WebSocket, api: Api) {
 }
 
 fn update_for(api: &Api) -> Result<Message, CloseFrame> {
-    let devices = snapshot(&api.home).map_err(|error| error.to_string());
-    match devices.and_then(|devices| serde_json::to_string(&devices).map_err(|e| e.to_string())) {
+    let home = home_snapshot(&api.home).map_err(|error| error.to_string());
+    match home.and_then(|home| serde_json::to_string(&home).map_err(|e| e.to_string())) {
         Ok(json) => {
             api.feed.works_again();
             Ok(Message::Text(json.into()))

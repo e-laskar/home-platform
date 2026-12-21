@@ -69,7 +69,7 @@ impl World {
     }
 
     fn listed(&self, name: &str) -> Option<&Value> {
-        let devices = self.shown.as_array().unwrap();
+        let devices = self.shown["devices"].as_array().unwrap();
         devices.iter().find(|device| device["name"] == name)
     }
 

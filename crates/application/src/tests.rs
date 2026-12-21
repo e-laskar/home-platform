@@ -1,6 +1,7 @@
 use super::*;
+use domain::{Automation, AutomationId};
 use domain::{Brightness, Command, CommandRequest, Kind, OnOff, Press, Pressed};
-use ports::{BoxFuture, StorageFailed};
+use ports::{AutomationRepository, BoxFuture, StorageFailed};
 use std::{
     future::Future,
     pin::pin,
@@ -62,6 +63,23 @@ impl DeviceRepository for FailingStorage {
     }
 }
 
+struct NoAutomations;
+
+impl AutomationRepository for NoAutomations {
+    fn all(&self) -> Result<Vec<(AutomationId, Automation)>, StorageFailed> {
+        Ok(vec![])
+    }
+    fn add(&self, _: Automation) -> Result<AutomationId, StorageFailed> {
+        unreachable!("these tests add no automation")
+    }
+    fn replace(&self, _: AutomationId, _: Automation) -> Result<bool, StorageFailed> {
+        unreachable!("these tests change no automation")
+    }
+    fn remove(&self, _: AutomationId) -> Result<bool, StorageFailed> {
+        unreachable!("these tests remove no automation")
+    }
+}
+
 #[derive(Default)]
 struct Recorded(Mutex<Vec<Event>>);
 
@@ -110,6 +128,7 @@ fn home_of(device: Device, answer: Result<LightValue, NoResponse>) -> (Home, Arc
     let home = Home::new(
         Arc::new(FakeGateway(answer)),
         Arc::new(devices),
+        Arc::new(NoAutomations),
         events.clone(),
         Arc::new(FixedClock),
     );
@@ -200,6 +219,7 @@ fn a_storage_failure_is_reported_instead_of_stopping_the_home() {
     let home = Home::new(
         Arc::new(FakeGateway(Ok(ON))),
         Arc::new(FailingStorage),
+        Arc::new(NoAutomations),
         events.clone(),
         Arc::new(FixedClock),
     );
@@ -264,6 +284,7 @@ fn renaming_an_unknown_device_or_with_failing_storage_is_reported() {
     let home = Home::new(
         Arc::new(FakeGateway(Ok(ON))),
         Arc::new(FailingStorage),
+        Arc::new(NoAutomations),
         Arc::new(Recorded::default()),
         Arc::new(FixedClock),
     );

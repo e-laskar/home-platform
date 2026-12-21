@@ -253,3 +253,37 @@ async fn it_explains_a_name_it_does_not_understand() {
     assert_eq!(send(r#"{"name":42}"#).await, (422, message.clone()));
     assert_eq!(send("not json").await, (400, message));
 }
+
+#[tokio::test]
+async fn it_explains_an_automation_it_does_not_understand_or_does_not_know() {
+    let server = Server::start().await;
+    let client = reqwest::Client::new();
+    let post = |body: &'static str| {
+        let request = client
+            .post(format!("{}/api/automations", server.url))
+            .header("content-type", "application/json")
+            .body(body);
+        async move {
+            let response = request.send().await.unwrap();
+            (
+                response.status().as_u16(),
+                response.json::<Value>().await.ok(),
+            )
+        }
+    };
+
+    let not_understood = Some(json!({ "message": "This automation is not understood" }));
+    let triple_press = r#"{"trigger":{"device":"hall-button","press":"triple"},
+        "action":{"device":"kitchen","command":{"type":"turn_on"}}}"#;
+    assert_eq!(post(triple_press).await, (422, not_understood.clone()));
+    assert_eq!(post("not json").await, (400, not_understood));
+
+    let removed = client
+        .delete(format!("{}/api/automations/7", server.url))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(removed.status().as_u16(), 404);
+    let unknown = json!({ "message": "Unknown automation 7" });
+    assert_eq!(removed.json::<Value>().await.unwrap(), unknown);
+}

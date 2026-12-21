@@ -1,4 +1,8 @@
-//! Keeps devices in a SQLite file.
+//! Keeps devices and automations in a SQLite file.
+
+mod automations;
+
+pub use automations::SqliteAutomations;
 
 use application::ports::{DeviceRepository, StorageFailed};
 use domain::{Brightness, Device, DeviceId, Kind, LightValue, OnOff, Press, Pressed, State};
@@ -6,11 +10,11 @@ use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params, 
 use std::{
     fmt,
     path::Path,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-const SCHEMA_CHANGES: [&str; 2] = [
+const SCHEMA_CHANGES: [&str; 3] = [
     "CREATE TABLE devices (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -31,11 +35,19 @@ const SCHEMA_CHANGES: [&str; 2] = [
         SELECT id, name, is_on, brightness, reported_at_ms, 'light' FROM devices;
     DROP TABLE devices;
     ALTER TABLE devices_of_any_kind RENAME TO devices;",
+    "CREATE TABLE automations (
+        id INTEGER PRIMARY KEY,
+        button TEXT NOT NULL,
+        press TEXT NOT NULL,
+        device TEXT NOT NULL,
+        command TEXT NOT NULL,
+        percent INTEGER
+    ) STRICT",
 ];
 
 const COLUMNS: &str = "id, name, is_on, brightness, reported_at_ms, kind, last_press";
 
-pub struct SqliteDevices(Mutex<Connection>);
+pub struct SqliteDevices(Arc<Mutex<Connection>>);
 
 impl SqliteDevices {
     pub fn open(path: &Path) -> Result<Self, StorageFailed> {
@@ -44,12 +56,20 @@ impl SqliteDevices {
             .execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")
             .map_err(failed)?;
         apply_schema_changes(&mut connection)?;
-        Ok(Self(Mutex::new(connection)))
+        Ok(Self(Arc::new(Mutex::new(connection))))
+    }
+
+    pub fn automations(&self) -> SqliteAutomations {
+        SqliteAutomations::sharing(self.0.clone())
     }
 
     fn lock(&self) -> MutexGuard<'_, Connection> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.0)
     }
+}
+
+fn lock(connection: &Mutex<Connection>) -> MutexGuard<'_, Connection> {
+    connection.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl DeviceRepository for SqliteDevices {
@@ -141,7 +161,7 @@ fn millis_since_epoch(time: SystemTime) -> Result<i64, StorageFailed> {
     Ok(since_epoch.as_millis() as i64)
 }
 
-fn press_name(press: Press) -> &'static str {
+pub(crate) fn press_name(press: Press) -> &'static str {
     match press {
         Press::Short => "short",
         Press::Double => "double",
@@ -174,14 +194,18 @@ fn last_press_from(row: &Row) -> rusqlite::Result<Option<Pressed>> {
     let Some(press) = row.get::<_, Option<String>>(6)? else {
         return Ok(None);
     };
-    let press = match press.as_str() {
-        "short" => Press::Short,
-        "double" => Press::Double,
-        "long" => Press::Long,
-        press => return Err(unknown(6, "press", press)),
-    };
+    let press = press_from(6, &press)?;
     let at = time_from(row.get(4)?)?;
     Ok(Some(Pressed { press, at }))
+}
+
+pub(crate) fn press_from(column: usize, name: &str) -> rusqlite::Result<Press> {
+    match name {
+        "short" => Ok(Press::Short),
+        "double" => Ok(Press::Double),
+        "long" => Ok(Press::Long),
+        press => Err(unknown(column, "press", press)),
+    }
 }
 
 fn time_from(millis_since_epoch: i64) -> rusqlite::Result<SystemTime> {
@@ -210,20 +234,24 @@ impl fmt::Display for Unknown {
 
 impl std::error::Error for Unknown {}
 
-fn unknown(column: usize, what: &'static str, value: &str) -> rusqlite::Error {
+pub(crate) fn unknown(column: usize, what: &'static str, value: &str) -> rusqlite::Error {
     let value = value.to_owned();
     let error = Box::new(Unknown { what, value });
     rusqlite::Error::FromSqlConversionFailure(column, Type::Text, error)
 }
 
-fn failed(error: rusqlite::Error) -> StorageFailed {
+pub(crate) fn failed(error: rusqlite::Error) -> StorageFailed {
     StorageFailed(error.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use domain::{Brightness, LightValue, OnOff, Press, Pressed, State};
+    use application::ports::AutomationRepository;
+    use domain::{
+        Action, Automation, AutomationId, Brightness, CommandRequest, LightValue, OnOff, Press,
+        Pressed, State, Trigger,
+    };
     use std::time::{Duration, SystemTime};
     use tempfile::TempDir;
 
@@ -336,7 +364,7 @@ mod tests {
         let path = folder.path().join("home.db");
         drop(database(&folder));
         let newer = Connection::open(&path).unwrap();
-        newer.pragma_update(None, "user_version", 3).unwrap();
+        newer.pragma_update(None, "user_version", 4).unwrap();
         drop(newer);
 
         let Err(StorageFailed(reason)) = SqliteDevices::open(&path) else {
@@ -344,7 +372,7 @@ mod tests {
         };
 
         let expected =
-            "the database comes from a newer version (schema 3, this version knows up to 2)";
+            "the database comes from a newer version (schema 4, this version knows up to 3)";
         assert_eq!(reason, expected);
     }
 
@@ -416,5 +444,94 @@ mod tests {
         };
         let expected = "Conversion error from type Text at index: 5, unknown kind: speaker";
         assert_eq!(reason, expected);
+    }
+
+    fn automation(press: Press, light: &str, command: CommandRequest) -> Automation {
+        Automation {
+            trigger: Trigger {
+                button: DeviceId::new("hall-button"),
+                press,
+            },
+            action: Action {
+                device: DeviceId::new(light),
+                command,
+            },
+        }
+    }
+
+    fn three_automations() -> [Automation; 3] {
+        [
+            automation(Press::Short, "kitchen", CommandRequest::TurnOn),
+            automation(Press::Double, "kitchen", CommandRequest::TurnOff),
+            automation(
+                Press::Long,
+                "living-room",
+                CommandRequest::SetBrightness { percent: 40 },
+            ),
+        ]
+    }
+
+    #[test]
+    fn automations_are_kept_in_the_order_they_were_added() {
+        let folder = TempDir::new().unwrap();
+        let automations = database(&folder).automations();
+        let added: Vec<_> = three_automations()
+            .into_iter()
+            .map(|automation| (automations.add(automation.clone()).unwrap(), automation))
+            .collect();
+
+        let ids: Vec<_> = added.iter().map(|(id, _)| id.value()).collect();
+        assert_eq!(ids, [1, 2, 3]);
+        assert_eq!(database(&folder).automations().all(), Ok(added));
+    }
+
+    #[test]
+    fn an_automation_is_replaced_or_removed_only_if_it_exists() {
+        let folder = TempDir::new().unwrap();
+        let automations = database(&folder).automations();
+        let [first, second, third] = three_automations();
+        let id = automations.add(first).unwrap();
+        let other = automations.add(second.clone()).unwrap();
+        let unknown = AutomationId::new(9);
+
+        assert_eq!(automations.replace(id, third.clone()), Ok(true));
+        assert_eq!(automations.replace(unknown, third.clone()), Ok(false));
+        assert_eq!(automations.remove(other), Ok(true));
+        assert_eq!(automations.remove(other), Ok(false));
+
+        assert_eq!(automations.all(), Ok(vec![(id, third)]));
+    }
+
+    #[test]
+    fn an_automation_this_version_does_not_understand_is_reported() {
+        let folder = TempDir::new().unwrap();
+        let devices = database(&folder);
+        let automations = devices.automations();
+        automations.add(three_automations()[2].clone()).unwrap();
+        let corrupt = |change: &str| devices.lock().execute(change, []).unwrap();
+
+        corrupt("UPDATE automations SET command = 'blink'");
+        let Err(StorageFailed(reason)) = automations.all() else {
+            panic!("a blink command cannot be read");
+        };
+        assert_eq!(
+            reason,
+            "Conversion error from type Text at index: 4, unknown command: blink"
+        );
+
+        corrupt("UPDATE automations SET command = 'set_brightness', press = 'triple'");
+        let Err(StorageFailed(reason)) = automations.all() else {
+            panic!("a triple press cannot be read");
+        };
+        assert_eq!(
+            reason,
+            "Conversion error from type Text at index: 2, unknown press: triple"
+        );
+
+        corrupt("UPDATE automations SET press = 'long', percent = NULL");
+        let Err(StorageFailed(reason)) = automations.all() else {
+            panic!("a brightness without a percentage cannot be read");
+        };
+        assert!(reason.starts_with("Invalid column type Null at index: 5"));
     }
 }

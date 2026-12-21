@@ -1,6 +1,6 @@
 //! What the application needs from the outside world (driven ports).
 
-use domain::{Command, Device, DeviceId, Event, LightValue};
+use domain::{Automation, AutomationId, Command, Device, DeviceId, Event, LightValue};
 use std::{fmt, future::Future, pin::Pin, time::SystemTime};
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -36,6 +36,13 @@ pub trait DeviceRepository: Send + Sync {
     fn all(&self) -> Result<Vec<Device>, StorageFailed>;
     fn find(&self, id: &DeviceId) -> Result<Option<Device>, StorageFailed>;
     fn save(&self, device: Device) -> Result<(), StorageFailed>;
+}
+
+pub trait AutomationRepository: Send + Sync {
+    fn all(&self) -> Result<Vec<(AutomationId, Automation)>, StorageFailed>;
+    fn add(&self, automation: Automation) -> Result<AutomationId, StorageFailed>;
+    fn replace(&self, id: AutomationId, automation: Automation) -> Result<bool, StorageFailed>;
+    fn remove(&self, id: AutomationId) -> Result<bool, StorageFailed>;
 }
 
 pub trait EventPublisher: Send + Sync {
