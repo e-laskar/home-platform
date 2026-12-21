@@ -2,7 +2,7 @@
 
 Local-first home automation. It runs on your own server or Raspberry Pi and sends nothing to the cloud.
 
-Status: step 3 of the [roadmap](docs/roadmap.md) in progress. Two simulated lights are controlled and renamed from the dashboard, one can be dimmed, and they are remembered across restarts. A simulated button reports short, double and long presses, and automations created from the dashboard turn lights on, off or to a brightness when it is pressed, at a time of day, or before or after sunrise or sunset at the home's location. Conditions come next.
+Status: step 3 of the [roadmap](docs/roadmap.md) done; step 4, history, comes next. Two simulated lights are controlled and renamed from the dashboard, one can be dimmed, and they are remembered across restarts. A simulated button reports short, double and long presses, and automations created from the dashboard turn lights on, off or to a brightness when it is pressed, at a time of day, or before or after sunrise or sunset at the home's location. Conditions limit them to a time window, a light's state or some days of the week.
 
 ## Run
 

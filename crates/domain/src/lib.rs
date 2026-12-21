@@ -3,6 +3,7 @@
 mod automation;
 mod button;
 mod command;
+mod condition;
 mod device;
 mod event;
 mod light;
@@ -12,10 +13,11 @@ mod time;
 pub use automation::{Action, Automation, AutomationId, AutomationRefusal, Trigger};
 pub use button::{Press, Pressed};
 pub use command::{Command, CommandRequest, Refusal};
+pub use condition::{Condition, Days, InvalidWindow, NoDays, TimeWindow};
 pub use device::{Device, DeviceId, InvalidName, Kind, State};
 pub use event::Event;
 pub use light::{Brightness, InvalidBrightness, LightValue, OnOff};
 pub use sun::{
     InvalidLocation, InvalidOffset, Location, SunEvent, SunOffset, sun_time_in_utc_minutes,
 };
-pub use time::{Date, InvalidDate, InvalidTime, LocalMoment, TimeOfDay};
+pub use time::{Date, InvalidDate, InvalidTime, LocalMoment, TimeOfDay, Weekday};

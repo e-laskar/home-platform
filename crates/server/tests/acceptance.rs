@@ -139,7 +139,37 @@ impl World {
             }
             other => panic!("unexpected trigger {other}"),
         };
-        format!("{when}, {then}")
+        let mut sentence = format!("{when}, {then}");
+        for condition in automation["conditions"].as_array().unwrap() {
+            let only = match condition["type"].as_str().unwrap() {
+                "between" => format!(
+                    "only between {} and {}",
+                    condition["from"].as_str().unwrap(),
+                    condition["to"].as_str().unwrap()
+                ),
+                "light" => {
+                    let light = name_of(&condition["device"]);
+                    let state = if condition["on"].as_bool().unwrap() {
+                        "on"
+                    } else {
+                        "off"
+                    };
+                    format!("only if {light} is {state}")
+                }
+                "days" => {
+                    let days: Vec<_> = condition["days"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|day| day.as_str().unwrap())
+                        .collect();
+                    format!("only on {}", days.join(" and "))
+                }
+                other => panic!("unexpected condition {other}"),
+            };
+            sentence = format!("{sentence}, {only}");
+        }
+        sentence
     }
 
     async fn save_automation(
@@ -240,8 +270,25 @@ fn trigger_from(when: &str) -> Value {
     json!({ "type": "sun", "event": event, "offsetMinutes": offset })
 }
 
+fn condition_from(only: &str) -> Value {
+    if let Some(window) = only.strip_prefix("only between ") {
+        let (from, to) = window.split_once(" and ").unwrap();
+        return json!({ "type": "between", "from": from, "to": to });
+    }
+    if let Some(light) = only.strip_prefix("only if ") {
+        let (light, state) = light.rsplit_once(" is ").unwrap();
+        return json!({ "type": "light", "device": id(light), "on": state == "on" });
+    }
+    let days = only.strip_prefix("only on ").unwrap();
+    let days: Vec<_> = days.split(" and ").collect();
+    json!({ "type": "days", "days": days })
+}
+
 fn automation_from(name: &str, sentence: &str) -> Value {
-    let (when, then) = sentence.split_once(", ").unwrap();
+    let mut parts = sentence.split(", ");
+    let when = parts.next().unwrap();
+    let then = parts.next().unwrap();
+    let conditions: Vec<_> = parts.map(condition_from).collect();
     let (light, command) = if let Some(light) = then.strip_prefix("turn on ") {
         (light, json!({ "type": "turn_on" }))
     } else if let Some(light) = then.strip_prefix("turn off ") {
@@ -258,7 +305,8 @@ fn automation_from(name: &str, sentence: &str) -> Value {
     json!({
         "name": name,
         "trigger": trigger_from(when),
-        "action": { "device": id(light), "command": command }
+        "action": { "device": id(light), "command": command },
+        "conditions": conditions
     })
 }
 

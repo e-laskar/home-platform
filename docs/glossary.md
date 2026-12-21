@@ -12,6 +12,7 @@ Code, scenarios and the dashboard use these words with exactly these meanings.
 | **Automation** | Trigger + conditions + actions |
 | **Trigger** | What starts an automation: a button getting a given press, a time of day such as 07:30, or sunrise or sunset moved by an offset such as "15 minutes after sunset" |
 | **Location** | Where the home is: a latitude, a longitude and a time zone. Times of day are in its time zone, and sunrise and sunset are computed from it |
+| **Condition** | What must hold for an automation to act, checked in the home's local time: a time window such as "only between 22:00 and 06:00", which can cross midnight, the state of a light such as "only if Kitchen is off", or days of the week such as "only on Saturday and Sunday" |
 | **Action** | A command an automation sends, such as "turn on Kitchen" |
 | **Integration** | Translator to an outside system |
 

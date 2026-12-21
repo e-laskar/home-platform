@@ -53,6 +53,7 @@ pub(crate) fn status_of(error: &Error) -> StatusCode {
         Error::UnknownDevice(_) | Error::UnknownAutomation(_) => StatusCode::NOT_FOUND,
         Error::NotSupported { .. }
         | Error::NotAButton { .. }
+        | Error::NotALight { .. }
         | Error::InvalidBrightness(_)
         | Error::InvalidName(_)
         | Error::UnknownTimeZone(_)

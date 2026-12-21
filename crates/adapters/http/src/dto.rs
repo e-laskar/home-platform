@@ -1,7 +1,8 @@
 use application::{Error, Home, Place};
 use domain::{
-    Action, Automation, AutomationId, Brightness, CommandRequest, Device, DeviceId, InvalidOffset,
-    InvalidTime, Kind, Location, OnOff, Press, Pressed, SunEvent, SunOffset, TimeOfDay, Trigger,
+    Action, Automation, AutomationId, Brightness, CommandRequest, Condition, Days, Device,
+    DeviceId, InvalidOffset, InvalidTime, Kind, Location, OnOff, Press, Pressed, SunEvent,
+    SunOffset, TimeOfDay, TimeWindow, Trigger, Weekday,
 };
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -131,6 +132,99 @@ pub(crate) struct AutomationDto {
     name: String,
     trigger: TriggerDto,
     action: ActionDto,
+    #[serde(default)]
+    conditions: Vec<ConditionDto>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum ConditionDto {
+    Between { from: String, to: String },
+    Light { device: String, on: bool },
+    Days { days: Vec<WeekdayDto> },
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+enum WeekdayDto {
+    Monday,
+    Tuesday,
+    Wednesday,
+    Thursday,
+    Friday,
+    Saturday,
+    Sunday,
+}
+
+const WEEKDAYS: [(WeekdayDto, Weekday); 7] = [
+    (WeekdayDto::Monday, Weekday::Monday),
+    (WeekdayDto::Tuesday, Weekday::Tuesday),
+    (WeekdayDto::Wednesday, Weekday::Wednesday),
+    (WeekdayDto::Thursday, Weekday::Thursday),
+    (WeekdayDto::Friday, Weekday::Friday),
+    (WeekdayDto::Saturday, Weekday::Saturday),
+    (WeekdayDto::Sunday, Weekday::Sunday),
+];
+
+impl TryFrom<ConditionDto> for Condition {
+    type Error = String;
+
+    fn try_from(condition: ConditionDto) -> Result<Self, String> {
+        match condition {
+            ConditionDto::Between { from, to } => {
+                let window = TimeWindow::new(time_from(&from)?, time_from(&to)?);
+                Ok(Self::Between(
+                    window.map_err(|invalid| invalid.to_string())?,
+                ))
+            }
+            ConditionDto::Light { device, on } => Ok(Self::Light {
+                device: DeviceId::new(device),
+                on_off: if on { OnOff::On } else { OnOff::Off },
+            }),
+            ConditionDto::Days { days } => {
+                let days: Vec<_> = days
+                    .into_iter()
+                    .map(|day| WEEKDAYS[day as usize].1)
+                    .collect();
+                let days = Days::new(&days).map_err(|invalid| invalid.to_string())?;
+                Ok(Self::Days(days))
+            }
+        }
+    }
+}
+
+impl From<Condition> for ConditionDto {
+    fn from(condition: Condition) -> Self {
+        match condition {
+            Condition::Between(window) => Self::Between {
+                from: shown(window.from()),
+                to: shown(window.to()),
+            },
+            Condition::Light { device, on_off } => Self::Light {
+                device: device.as_str().to_owned(),
+                on: on_off == OnOff::On,
+            },
+            Condition::Days(days) => Self::Days {
+                days: days
+                    .list()
+                    .into_iter()
+                    .map(|day| WEEKDAYS[day as usize].0)
+                    .collect(),
+            },
+        }
+    }
+}
+
+fn time_from(text: &str) -> Result<TimeOfDay, String> {
+    text.split_once(':')
+        .and_then(|(hour, minute)| Some((hour.parse().ok()?, minute.parse().ok()?)))
+        .ok_or(InvalidTime)
+        .and_then(|(hour, minute)| TimeOfDay::new(hour, minute))
+        .map_err(|invalid| invalid.to_string())
+}
+
+fn shown(time: TimeOfDay) -> String {
+    format!("{:02}:{:02}", time.hour(), time.minute())
 }
 
 #[derive(Serialize, Deserialize)]
@@ -169,14 +263,7 @@ impl TryFrom<TriggerDto> for Trigger {
                 button: DeviceId::new(device),
                 press: press.into(),
             }),
-            TriggerDto::Time { at } => {
-                let time = at
-                    .split_once(':')
-                    .and_then(|(hour, minute)| Some((hour.parse().ok()?, minute.parse().ok()?)))
-                    .ok_or(InvalidTime)
-                    .and_then(|(hour, minute)| TimeOfDay::new(hour, minute));
-                time.map(Self::At).map_err(|invalid| invalid.to_string())
-            }
+            TriggerDto::Time { at } => Ok(Self::At(time_from(&at)?)),
             TriggerDto::Sun {
                 event,
                 offset_minutes,
@@ -200,9 +287,7 @@ impl From<Trigger> for TriggerDto {
                 device: button.as_str().to_owned(),
                 press: press.into(),
             },
-            Trigger::At(time) => Self::Time {
-                at: format!("{:02}:{:02}", time.hour(), time.minute()),
-            },
+            Trigger::At(time) => Self::Time { at: shown(time) },
             Trigger::Sun { event, offset } => Self::Sun {
                 event: match event {
                     SunEvent::Sunrise => SunEventDto::Sunrise,
@@ -266,13 +351,20 @@ impl TryFrom<AutomationDto> for Automation {
             name,
             trigger,
             action,
+            conditions,
         } = automation;
         let trigger = Trigger::try_from(trigger)?;
         let action = Action {
             device: DeviceId::new(action.device),
             command: action.command.into(),
         };
-        Self::new(&name, trigger, action).map_err(|invalid| invalid.to_string())
+        let conditions = conditions
+            .into_iter()
+            .map(Condition::try_from)
+            .collect::<Result<_, _>>()?;
+        let automation =
+            Self::new(&name, trigger, action).map_err(|invalid| invalid.to_string())?;
+        Ok(automation.only_when(conditions))
     }
 }
 
@@ -280,7 +372,10 @@ impl From<(AutomationId, Automation)> for SavedAutomationDto {
     fn from((id, automation): (AutomationId, Automation)) -> Self {
         let name = automation.name().to_owned();
         let Automation {
-            trigger, action, ..
+            trigger,
+            action,
+            conditions,
+            ..
         } = automation;
         let automation = AutomationDto {
             name,
@@ -289,6 +384,7 @@ impl From<(AutomationId, Automation)> for SavedAutomationDto {
                 device: action.device.as_str().to_owned(),
                 command: action.command.into(),
             },
+            conditions: conditions.into_iter().map(ConditionDto::from).collect(),
         };
         Self {
             id: id.value(),

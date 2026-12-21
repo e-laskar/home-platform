@@ -1,7 +1,8 @@
 use super::*;
 use domain::{
-    Action, Automation, AutomationId, Brightness, Command, CommandRequest, Date, Kind, LocalMoment,
-    Location, OnOff, Press, SunEvent, SunOffset, TimeOfDay, Trigger, sun_time_in_utc_minutes,
+    Action, Automation, AutomationId, Brightness, Command, CommandRequest, Condition, Date, Days,
+    Kind, LocalMoment, Location, OnOff, Press, SunEvent, SunOffset, TimeOfDay, TimeWindow, Trigger,
+    Weekday, sun_time_in_utc_minutes,
 };
 use ports::{AutomationRepository, BoxFuture, Calendar, PlaceRepository};
 use std::{
@@ -657,4 +658,123 @@ fn a_storage_failure_is_reported_instead_of_running_timed_automations() {
     );
     assert!(sent_by(&fixture).is_empty());
     assert!(events_of(&fixture).is_empty());
+}
+
+fn living_room_is(on_off: OnOff) -> Condition {
+    Condition::Light {
+        device: DeviceId::new("living-room"),
+        on_off,
+    }
+}
+
+#[test]
+fn a_press_acts_only_if_the_lights_its_automation_checks_are_as_expected() {
+    let fixture = fixture();
+    let only_if_living_room_is_on = when(
+        "hall-button",
+        Press::Short,
+        "kitchen",
+        CommandRequest::TurnOn,
+    )
+    .only_when(vec![living_room_is(OnOff::On)]);
+    fixture
+        .home
+        .add_automation(only_if_living_room_is_on)
+        .unwrap();
+    let hall = DeviceId::new("hall-button");
+
+    assert!(run(fixture.home.run_automations(&hall, Press::Short)).is_empty());
+    assert!(sent_by(&fixture).is_empty());
+
+    let living_room = DeviceId::new("living-room");
+    run(fixture
+        .home
+        .send_command(&living_room, CommandRequest::TurnOn))
+    .unwrap();
+    run(fixture.home.run_automations(&hall, Press::Short));
+
+    let kitchen_on = (DeviceId::new("kitchen"), Command::TurnOn);
+    assert_eq!(
+        sent_by(&fixture),
+        [(living_room, Command::TurnOn), kitchen_on]
+    );
+}
+
+#[test]
+fn a_timed_automation_acts_only_within_its_window_and_on_its_days() {
+    let fixture = fixture();
+    let night = TimeWindow::new(
+        TimeOfDay::new(22, 0).unwrap(),
+        TimeOfDay::new(6, 0).unwrap(),
+    );
+    let mondays = Days::new(&[Weekday::Monday]).unwrap();
+    let sundays = Days::new(&[Weekday::Sunday]).unwrap();
+    for (light, days) in [("kitchen", mondays), ("living-room", sundays)] {
+        let automation = timed(at(23, 0), light, CommandRequest::TurnOn).only_when(vec![
+            Condition::Between(night.unwrap()),
+            Condition::Days(days),
+        ]);
+        fixture.home.add_automation(automation).unwrap();
+    }
+    let at_seven = timed(at(7, 0), "attic", CommandRequest::TurnOn)
+        .only_when(vec![Condition::Between(night.unwrap())]);
+    fixture.home.add_automation(at_seven).unwrap();
+
+    run(fixture.home.run_due_automations(utc(7, 0)));
+    run(fixture.home.run_due_automations(utc(23, 0)));
+
+    assert_eq!(
+        sent_by(&fixture),
+        [(DeviceId::new("kitchen"), Command::TurnOn)]
+    );
+}
+
+#[test]
+fn only_a_light_known_to_the_home_can_be_checked() {
+    let fixture = fixture();
+    let checking = |device: &str| {
+        timed(at(7, 0), "kitchen", CommandRequest::TurnOn).only_when(vec![Condition::Light {
+            device: DeviceId::new(device),
+            on_off: OnOff::On,
+        }])
+    };
+
+    let refused = fixture.home.add_automation(checking("hall-button"));
+    assert_eq!(
+        refused,
+        Err(Error::NotALight {
+            name: "Hall button".into()
+        })
+    );
+    assert_eq!(
+        refused.unwrap_err().to_string(),
+        "Hall button is not a light"
+    );
+    assert_eq!(
+        fixture.home.add_automation(checking("cellar")),
+        Err(Error::UnknownDevice(DeviceId::new("cellar")))
+    );
+    assert!(fixture.home.add_automation(checking("living-room")).is_ok());
+    assert_eq!(fixture.home.automations().unwrap().len(), 1);
+}
+
+#[test]
+fn a_press_is_seen_in_the_time_zone_of_the_home() {
+    let fixture = fixture();
+    fixture.home.set_place(paris()).unwrap();
+    let before_one = TimeWindow::new(TimeOfDay::new(0, 0).unwrap(), TimeOfDay::new(1, 0).unwrap());
+    let only_before_one = when(
+        "hall-button",
+        Press::Short,
+        "kitchen",
+        CommandRequest::TurnOn,
+    )
+    .only_when(vec![Condition::Between(before_one.unwrap())]);
+    fixture.home.add_automation(only_before_one).unwrap();
+
+    run(fixture
+        .home
+        .run_automations(&DeviceId::new("hall-button"), Press::Short));
+
+    assert!(sent_by(&fixture).is_empty());
 }

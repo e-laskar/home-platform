@@ -83,8 +83,8 @@ mod tests {
     use crate::testing::api_whose_storage_fails_with;
     use axum::body::to_bytes;
     use domain::{
-        Action, Automation, AutomationId, CommandRequest, DeviceId, Press, SunEvent, SunOffset,
-        TimeOfDay, Trigger,
+        Action, Automation, AutomationId, CommandRequest, Condition, Days, DeviceId, OnOff, Press,
+        SunEvent, SunOffset, TimeOfDay, TimeWindow, Trigger, Weekday,
     };
     use serde_json::{Value, json};
 
@@ -107,7 +107,8 @@ mod tests {
             "action": {
                 "device": "living-room",
                 "command": { "type": "set_brightness", "percent": 40 }
-            }
+            },
+            "conditions": []
         })
     }
 
@@ -179,6 +180,51 @@ mod tests {
             let shown = SavedAutomationDto::from((AutomationId::new(7), automation));
             assert_eq!(serde_json::to_value(shown).unwrap()["trigger"], json);
         }
+    }
+
+    #[test]
+    fn conditions_are_read_from_and_shown_as_json_in_their_order() {
+        let at = |hour, minute| TimeOfDay::new(hour, minute).unwrap();
+        let conditions = vec![
+            Condition::Between(TimeWindow::new(at(22, 0), at(6, 5)).unwrap()),
+            Condition::Light {
+                device: DeviceId::new("kitchen"),
+                on_off: OnOff::Off,
+            },
+            Condition::Light {
+                device: DeviceId::new("attic"),
+                on_off: OnOff::On,
+            },
+            Condition::Days(Days::new(&Weekday::ALL).unwrap()),
+        ];
+        let json = json!([
+            { "type": "between", "from": "22:00", "to": "06:05" },
+            { "type": "light", "device": "kitchen", "on": false },
+            { "type": "light", "device": "attic", "on": true },
+            {
+                "type": "days",
+                "days": ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+            }
+        ]);
+        let automation = dim_living_room_on_long_press().only_when(conditions);
+        let mut read = dim_living_room_json();
+        read["conditions"] = json.clone();
+
+        let read: AutomationDto = serde_json::from_value(read).unwrap();
+        assert_eq!(Automation::try_from(read), Ok(automation.clone()));
+        let shown = SavedAutomationDto::from((AutomationId::new(7), automation));
+        assert_eq!(serde_json::to_value(shown).unwrap()["conditions"], json);
+
+        let mut without_conditions = dim_living_room_json();
+        without_conditions
+            .as_object_mut()
+            .unwrap()
+            .remove("conditions");
+        let read: AutomationDto = serde_json::from_value(without_conditions).unwrap();
+        assert_eq!(
+            Automation::try_from(read),
+            Ok(dim_living_room_on_long_press())
+        );
     }
 
     async fn status_and_body(response: Response) -> (StatusCode, Value) {
@@ -264,6 +310,43 @@ mod tests {
             assert_eq!(status_and_body(added).await, expected);
             let changed = change_automation(api(), Path(1), read()).await;
             assert_eq!(status_and_body(changed).await, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_condition_out_of_range_is_refused_before_anything_is_stored() {
+        let api = || State(api_whose_storage_fails_with("disk is full"));
+        let out_of_range = [
+            (
+                json!({ "type": "between", "from": "22:00", "to": "22:00" }),
+                "A time window must end at another time than it starts",
+            ),
+            (
+                json!({ "type": "between", "from": "22:00", "to": "24:00" }),
+                "A time must be between 00:00 and 23:59",
+            ),
+            (
+                json!({ "type": "between", "from": "noon", "to": "06:00" }),
+                "A time must be between 00:00 and 23:59",
+            ),
+            (
+                json!({ "type": "days", "days": [] }),
+                "Choose at least one day",
+            ),
+        ];
+
+        for (condition, message) in out_of_range {
+            let read = || {
+                let mut automation = dim_living_room_json();
+                automation["conditions"] = json!([condition.clone()]);
+                Ok(Json(serde_json::from_value(automation).unwrap()))
+            };
+            let expected = (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                json!({ "message": message }),
+            );
+            let added = add_automation(api(), read()).await;
+            assert_eq!(status_and_body(added).await, expected);
         }
     }
 }

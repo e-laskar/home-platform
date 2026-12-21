@@ -28,7 +28,7 @@ One simulated light, turned on and off from the dashboard, which shows only the 
 1. Buttons, such as wall switches and remotes: simulated devices of their own, separate from the lights, that report a short, double or long press. Each press is an event, even the same press twice, so it can trigger an automation. Done.
 2. Automations triggered by a button: when a button gets a given press, send a command to a light. They are stored, and created, changed and deleted from the dashboard. Done.
 3. Times of day as triggers: a time, or sunrise or sunset moved by up to twelve hours, in the home's time zone. Sunrise and sunset are computed from the home's location, set from the dashboard. Done.
-4. Conditions ([glossary](glossary.md)) an automation checks before it acts: a time window such as "only between 22:00 and 06:00", the state of a light such as "only if Kitchen is off", and days of the week such as "only on weekends".
+4. Conditions ([glossary](glossary.md)) an automation checks before it acts: a time window such as "only between 22:00 and 06:00", the state of a light such as "only if Kitchen is off", and days of the week such as "only on Saturday and Sunday". An automation acts only when all its conditions hold. Done.
 
 ## 4. History
 

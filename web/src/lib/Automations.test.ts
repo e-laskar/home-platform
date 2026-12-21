@@ -30,11 +30,13 @@ const turnOnKitchen = {
 	id: 1,
 	name: 'Night light',
 	trigger: { type: 'press', device: 'hall-button', press: 'double' },
-	action: { device: 'kitchen', command: { type: 'turn_on' } }
+	action: { device: 'kitchen', command: { type: 'turn_on' } },
+	conditions: []
 };
 
 async function serverShows(automations: object[]) {
-	FakeSocket.latest.onmessage!({ data: JSON.stringify({ devices, automations }) });
+	const sent = automations.map((automation) => ({ conditions: [], ...automation }));
+	FakeSocket.latest.onmessage!({ data: JSON.stringify({ devices, automations: sent }) });
 	await tick();
 }
 
@@ -43,6 +45,8 @@ const nameField = () => section().getByRole<HTMLInputElement>('textbox', { name:
 const choose = (label: string) => section().getByRole<HTMLSelectElement>('combobox', { name: label });
 const timeField = () => section().getByLabelText<HTMLInputElement>('Time');
 const offset = () => section().getByRole<HTMLInputElement>('spinbutton', { name: 'Minutes after (negative: before)' });
+const check = (name: string) => section().getByRole<HTMLInputElement>('checkbox', { name });
+const field = (label: string) => section().getByLabelText<HTMLInputElement>(label);
 const brightness = () => section().queryByRole<HTMLInputElement>('spinbutton', { name: 'Brightness' });
 const button = (name: string) => section().getByRole<HTMLButtonElement>('button', { name });
 const sentAutomation = () => JSON.parse(String(fetchMock.mock.lastCall![1]!.body));
@@ -95,6 +99,19 @@ test('automations are listed as sentences', async () => {
 			name: 'Night',
 			trigger: { type: 'sun', event: 'sunset', offsetMinutes: 0 },
 			action: { device: 'kitchen', command: { type: 'turn_off' } }
+		},
+		{
+			id: 9,
+			name: 'Late',
+			trigger: { type: 'time', at: '23:30' },
+			action: { device: 'kitchen', command: { type: 'turn_on' } },
+			conditions: [
+				{ type: 'between', from: '22:00', to: '06:00' },
+				{ type: 'light', device: 'living-room', on: false },
+				{ type: 'light', device: 'kitchen', on: true },
+				{ type: 'days', days: ['monday', 'friday'] },
+				{ type: 'days', days: ['sunday'] }
+			]
 		}
 	]);
 
@@ -109,7 +126,12 @@ test('automations are listed as sentences', async () => {
 		['Wake up', 'At 07:30, turn on Kitchen'],
 		['Dusk', '15 minutes after sunset, turn on Kitchen'],
 		['Dawn', '30 minutes before sunrise, set Living room to 40%'],
-		['Night', 'At sunset, turn off Kitchen']
+		['Night', 'At sunset, turn off Kitchen'],
+		[
+			'Late',
+			'At 23:30, turn on Kitchen, only between 22:00 and 06:00, only if Living room is off, ' +
+				'only if Kitchen is on, only on Monday and Friday, only on Sunday'
+		]
 	]);
 	expect(section().queryByText('No automations yet.')).toBeNull();
 });
@@ -141,7 +163,8 @@ test('a new automation is sent, and listed only once the server says so', async 
 	expect(sentAutomation()).toEqual({
 		name: 'Night light',
 		trigger: { type: 'press', device: 'hall-button', press: 'double' },
-		action: { device: 'kitchen', command: { type: 'turn_on' } }
+		action: { device: 'kitchen', command: { type: 'turn_on' } },
+		conditions: []
 	});
 	await vi.waitFor(() => expect(section().queryByRole('combobox')).toBeNull());
 	expect(section().getByText('No automations yet.')).toBeTruthy();
@@ -322,4 +345,81 @@ test('automations cannot be changed while disconnected', async () => {
 	expect(button('Save automation').disabled).toBe(true);
 	expect(button('Edit Night light').disabled).toBe(true);
 	expect(button('Delete Night light').disabled).toBe(true);
+});
+
+test('an automation can act only in a time window, when a light is on or off, and on some days', async () => {
+	fetchMock.mockResolvedValue(new Response(JSON.stringify(turnOnKitchen), { status: 201 }));
+	render(Dashboard);
+	await serverShows([]);
+	await fireEvent.click(button('Add an automation'));
+	expect(check('Only between').checked).toBe(false);
+	expect(section().queryByLabelText('From')).toBeNull();
+	expect(section().queryByRole('combobox', { name: 'Checked light' })).toBeNull();
+	expect(section().queryByRole('checkbox', { name: 'Monday' })).toBeNull();
+
+	await fireEvent.click(check('Only between'));
+	await fireEvent.input(field('From'), { target: { value: '22:00' } });
+	await fireEvent.input(field('To'), { target: { value: '06:00' } });
+	await fireEvent.click(check('Only if a light is'));
+	expect(choose('Checked light').value).toBe('kitchen');
+	expect(choose('State').value).toBe('on');
+	await fireEvent.change(choose('Checked light'), { target: { value: 'living-room' } });
+	await fireEvent.change(choose('State'), { target: { value: 'off' } });
+	await fireEvent.click(check('Only on'));
+	expect(check('Monday').checked).toBe(false);
+	await fireEvent.click(check('Saturday'));
+	await fireEvent.click(check('Sunday'));
+	await fireEvent.click(button('Save automation'));
+
+	expect(sentAutomation().conditions).toEqual([
+		{ type: 'between', from: '22:00', to: '06:00' },
+		{ type: 'light', device: 'living-room', on: false },
+		{ type: 'days', days: ['saturday', 'sunday'] }
+	]);
+});
+
+test('changing an automation starts from its conditions, which can be dropped', async () => {
+	fetchMock.mockResolvedValue(new Response(JSON.stringify(turnOnKitchen)));
+	render(Dashboard);
+	await serverShows([
+		{
+			...turnOnKitchen,
+			conditions: [
+				{ type: 'between', from: '21:15', to: '23:45' },
+				{ type: 'light', device: 'living-room', on: true },
+				{ type: 'days', days: ['tuesday', 'thursday'] }
+			]
+		}
+	]);
+
+	await fireEvent.click(button('Edit Night light'));
+	expect(check('Only between').checked).toBe(true);
+	expect(field('From').value).toBe('21:15');
+	expect(field('To').value).toBe('23:45');
+	expect(check('Only if a light is').checked).toBe(true);
+	expect(choose('Checked light').value).toBe('living-room');
+	expect(choose('State').value).toBe('on');
+	expect(check('Only on').checked).toBe(true);
+	const checkedDays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].filter(
+		(day) => check(day).checked
+	);
+	expect(checkedDays).toEqual(['Tuesday', 'Thursday']);
+
+	await fireEvent.click(check('Only between'));
+	await fireEvent.click(check('Only on'));
+	await fireEvent.click(button('Save automation'));
+
+	expect(sentAutomation().conditions).toEqual([{ type: 'light', device: 'living-room', on: true }]);
+});
+
+test('a light condition can expect the light off', async () => {
+	render(Dashboard);
+	await serverShows([{ ...turnOnKitchen, conditions: [{ type: 'light', device: 'kitchen', on: false }] }]);
+
+	await fireEvent.click(button('Edit Night light'));
+
+	expect(choose('Checked light').value).toBe('kitchen');
+	expect(choose('State').value).toBe('off');
+	expect(check('Only between').checked).toBe(false);
+	expect(check('Only on').checked).toBe(false);
 });
