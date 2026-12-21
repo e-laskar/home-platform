@@ -9,15 +9,25 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use domain::Event;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::{
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant},
+};
 use tokio::sync::broadcast::{self, error::RecvError};
 
 /// Tells open dashboards that something changed.
 #[derive(Clone)]
 pub struct LiveFeed {
     changes: broadcast::Sender<()>,
-    last_failure: Arc<Mutex<Option<String>>>,
+    last_failure: Arc<Mutex<Option<LoggedFailure>>>,
 }
+
+struct LoggedFailure {
+    reason: String,
+    at: Instant,
+}
+
+const LOG_A_LASTING_FAILURE_EVERY: Duration = Duration::from_secs(10 * 60);
 
 impl Default for LiveFeed {
     fn default() -> Self {
@@ -29,18 +39,25 @@ impl Default for LiveFeed {
 }
 
 impl LiveFeed {
-    fn failure_is_new(&self, reason: &str) -> bool {
+    fn failure_is_worth_logging(&self, reason: &str, now: Instant) -> bool {
         let mut last = self.last_failure();
-        let is_new = last.as_deref() != Some(reason);
-        *last = Some(reason.to_owned());
-        is_new
+        let already_logged = last.as_ref().is_some_and(|logged| {
+            logged.reason == reason && now.duration_since(logged.at) < LOG_A_LASTING_FAILURE_EVERY
+        });
+        if !already_logged {
+            *last = Some(LoggedFailure {
+                reason: reason.to_owned(),
+                at: now,
+            });
+        }
+        !already_logged
     }
 
     fn works_again(&self) {
         *self.last_failure() = None;
     }
 
-    fn last_failure(&self) -> MutexGuard<'_, Option<String>> {
+    fn last_failure(&self) -> MutexGuard<'_, Option<LoggedFailure>> {
         self.last_failure
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -110,7 +127,7 @@ fn update_for(api: &Api) -> Message {
             Message::Text(json.into())
         }
         Err(reason) => {
-            if api.feed.failure_is_new(&reason) {
+            if api.feed.failure_is_worth_logging(&reason, Instant::now()) {
                 eprintln!("closing live feeds until this is fixed: {reason}");
             }
             Message::Close(Some(CloseFrame {
@@ -152,14 +169,17 @@ mod tests {
     }
 
     #[test]
-    fn a_failure_is_worth_logging_once_until_it_changes_or_the_feed_works_again() {
+    fn a_failure_is_logged_again_when_it_changes_lasts_or_comes_back() {
         let feed = LiveFeed::default();
+        let start = Instant::now();
+        let later = |minutes: u64| start + Duration::from_secs(60 * minutes);
 
-        assert!(feed.failure_is_new("disk is full"));
-        assert!(!feed.failure_is_new("disk is full"));
-        assert!(feed.failure_is_new("database is locked"));
+        assert!(feed.failure_is_worth_logging("disk is full", start));
+        assert!(!feed.failure_is_worth_logging("disk is full", later(9)));
+        assert!(feed.failure_is_worth_logging("disk is full", later(10)));
+        assert!(feed.failure_is_worth_logging("database is locked", later(11)));
         feed.works_again();
-        assert!(feed.failure_is_new("database is locked"));
+        assert!(feed.failure_is_worth_logging("database is locked", later(12)));
     }
 
     #[test]
