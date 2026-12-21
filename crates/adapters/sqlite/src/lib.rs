@@ -2,9 +2,11 @@
 
 mod automations;
 mod conditions;
+mod history;
 mod place;
 
 pub use automations::SqliteAutomations;
+pub use history::SqliteHistory;
 pub use place::SqlitePlace;
 
 use application::ports::{DeviceRepository, StorageFailed};
@@ -17,7 +19,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-const SCHEMA_CHANGES: [&str; 5] = [
+const SCHEMA_CHANGES: [&str; 6] = [
     "CREATE TABLE devices (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -82,6 +84,20 @@ const SCHEMA_CHANGES: [&str; 5] = [
         days INTEGER,
         PRIMARY KEY (automation, position)
     ) STRICT",
+    "CREATE TABLE history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        device TEXT NOT NULL,
+        at_ms INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        is_on INTEGER,
+        brightness INTEGER,
+        press TEXT,
+        cause TEXT NOT NULL,
+        automation INTEGER,
+        automation_name TEXT
+    ) STRICT;
+    CREATE INDEX history_of_a_device ON history (device, id);
+    CREATE INDEX history_by_age ON history (at_ms);",
 ];
 
 const COLUMNS: &str = "id, name, is_on, brightness, reported_at_ms, kind, last_press";
@@ -104,6 +120,10 @@ impl SqliteDevices {
 
     pub fn place(&self) -> SqlitePlace {
         SqlitePlace::sharing(self.0.clone())
+    }
+
+    pub fn history(&self) -> SqliteHistory {
+        SqliteHistory::sharing(self.0.clone())
     }
 
     fn lock(&self) -> MutexGuard<'_, Connection> {
@@ -197,7 +217,7 @@ fn apply_schema_changes(connection: &mut Connection) -> Result<(), StorageFailed
     transaction.commit().map_err(failed)
 }
 
-fn millis_since_epoch(time: SystemTime) -> Result<i64, StorageFailed> {
+pub(crate) fn millis_since_epoch(time: SystemTime) -> Result<i64, StorageFailed> {
     let since_epoch = time
         .duration_since(UNIX_EPOCH)
         .map_err(|_| StorageFailed("the report time is before 1970: is the clock right?".into()))?;
@@ -229,7 +249,7 @@ fn light_state_from(row: &Row) -> rusqlite::Result<State> {
     };
     let on_off = if row.get(2)? { OnOff::On } else { OnOff::Off };
     let value = LightValue { on_off, brightness };
-    let reported_at = time_from(row.get(4)?)?;
+    let reported_at = time_from(4, row.get(4)?)?;
     Ok(State { value, reported_at })
 }
 
@@ -238,7 +258,7 @@ fn last_press_from(row: &Row) -> rusqlite::Result<Option<Pressed>> {
         return Ok(None);
     };
     let press = press_from(6, &press)?;
-    let at = time_from(row.get(4)?)?;
+    let at = time_from(4, row.get(4)?)?;
     Ok(Some(Pressed { press, at }))
 }
 
@@ -251,8 +271,8 @@ pub(crate) fn press_from(column: usize, name: &str) -> rusqlite::Result<Press> {
     }
 }
 
-fn time_from(millis_since_epoch: i64) -> rusqlite::Result<SystemTime> {
-    let millis = u64::try_from(millis_since_epoch).map_err(|error| unreadable(4, error))?;
+pub(crate) fn time_from(column: usize, millis_since_epoch: i64) -> rusqlite::Result<SystemTime> {
+    let millis = u64::try_from(millis_since_epoch).map_err(|error| unreadable(column, error))?;
     Ok(UNIX_EPOCH + Duration::from_millis(millis))
 }
 
@@ -409,7 +429,7 @@ mod tests {
         let path = folder.path().join("home.db");
         drop(database(&folder));
         let newer = Connection::open(&path).unwrap();
-        newer.pragma_update(None, "user_version", 6).unwrap();
+        newer.pragma_update(None, "user_version", 7).unwrap();
         drop(newer);
 
         let Err(StorageFailed(reason)) = SqliteDevices::open(&path) else {
@@ -417,7 +437,7 @@ mod tests {
         };
 
         let expected =
-            "the database comes from a newer version (schema 6, this version knows up to 5)";
+            "the database comes from a newer version (schema 7, this version knows up to 6)";
         assert_eq!(reason, expected);
     }
 
