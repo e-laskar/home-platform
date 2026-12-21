@@ -26,7 +26,8 @@ One simulated light, turned on and off from the dashboard, which shows only the 
 ## 3. Switches and automations
 
 1. Buttons, such as wall switches and remotes: simulated devices of their own, separate from the lights, that report a short, double or long press. Each press is an event, even the same press twice, so it can trigger an automation. Done.
-2. Automations: a trigger, conditions and actions ([glossary](glossary.md)). Triggers are device events, such as a switch being pressed, and times of day; actions are commands. Automations are stored, and created and changed from the dashboard.
+2. Automations triggered by a button: when a button gets a given press, send a command to a light. They are stored, and created, changed and deleted from the dashboard. Done.
+3. Times of day as triggers, and conditions ([glossary](glossary.md)), such as "only after sunset".
 
 ## 4. History
 
