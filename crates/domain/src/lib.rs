@@ -6,6 +6,7 @@ mod command;
 mod condition;
 mod device;
 mod event;
+mod history;
 mod light;
 mod sun;
 mod time;
@@ -16,6 +17,7 @@ pub use command::{Command, CommandRequest, Refusal};
 pub use condition::{Condition, Days, InvalidWindow, NoDays, TimeWindow};
 pub use device::{Device, DeviceId, InvalidName, Kind, State};
 pub use event::Event;
+pub use history::{Cause, Change, Entry, InvalidRetention, Retention};
 pub use light::{Brightness, InvalidBrightness, LightValue, OnOff};
 pub use sun::{
     InvalidLocation, InvalidOffset, Location, SunEvent, SunOffset, sun_time_in_utc_minutes,
