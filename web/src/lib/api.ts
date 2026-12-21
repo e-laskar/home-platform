@@ -26,10 +26,16 @@ export type Trigger =
 	| { type: 'press'; device: string; press: Press }
 	| { type: 'time'; at: string }
 	| { type: 'sun'; event: SunEvent; offsetMinutes: number };
+export type Weekday = 'monday' | 'tuesday' | 'wednesday' | 'thursday' | 'friday' | 'saturday' | 'sunday';
+export type Condition =
+	| { type: 'between'; from: string; to: string }
+	| { type: 'light'; device: string; on: boolean }
+	| { type: 'days'; days: Weekday[] };
 export type Automation = {
 	name: string;
 	trigger: Trigger;
 	action: { device: string; command: Command };
+	conditions: Condition[];
 };
 
 export type SavedAutomation = Automation & { id: number };

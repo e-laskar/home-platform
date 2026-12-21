@@ -123,7 +123,8 @@ describe('managing automations', () => {
 	const automation: Automation = {
 		name: 'Night light',
 		trigger: { type: 'press', device: 'hall-button', press: 'double' },
-		action: { device: 'kitchen', command: { type: 'turn_on' } }
+		action: { device: 'kitchen', command: { type: 'turn_on' } },
+		conditions: []
 	};
 	const saved = { id: 3, ...automation };
 	const json = {
