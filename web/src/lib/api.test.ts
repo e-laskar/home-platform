@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { followDevices, renameDevice, sendCommand, type Device } from './api';
+import { followDevices, pressButton, renameDevice, sendCommand, type Light } from './api';
 import { FakeSocket, fetchMock, installFakes, removeFakes } from './testing';
 
-const kitchen: Device = {
+const kitchen: Light = {
 	id: 'kitchen',
 	name: 'Kitchen',
+	kind: 'light',
 	on: true,
 	brightness: null,
 	reportedAt: 1
@@ -74,6 +75,34 @@ describe('renaming a device', () => {
 		fetchMock.mockRejectedValue(new TypeError('network'));
 
 		await expect(renameDevice('kitchen', 'Pantry')).rejects.toThrow(
+			new Error('The server cannot be reached')
+		);
+	});
+});
+
+describe('pressing a simulated button', () => {
+	test('asks the simulator to press it', async () => {
+		fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
+
+		await expect(pressButton('hall button/1', 'double')).resolves.toBeUndefined();
+
+		expect(fetchMock).toHaveBeenCalledExactlyOnceWith('/api/simulator/hall%20button%2F1', {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: '{"type":"press","press":"double"}'
+		});
+	});
+
+	test('fails with a general message, since the simulator gives no reason', async () => {
+		fetchMock.mockResolvedValue(new Response(null, { status: 404 }));
+
+		await expect(pressButton('attic', 'short')).rejects.toThrow(new Error('The press failed'));
+	});
+
+	test('says so when the server cannot be reached', async () => {
+		fetchMock.mockRejectedValue(new TypeError('network'));
+
+		await expect(pressButton('hall-button', 'long')).rejects.toThrow(
 			new Error('The server cannot be reached')
 		);
 	});

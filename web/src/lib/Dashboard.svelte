@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { followDevices, type Device } from './api';
+	import Button from './Button.svelte';
 	import Light from './Light.svelte';
 
 	let devices = $state<Device[]>();
@@ -41,7 +42,11 @@
 		{/if}
 		<ul>
 			{#each devices as device (device.id)}
-				<Light light={device} {connected} onerror={(message) => (error = message)} />
+				{#if device.kind === 'light'}
+					<Light light={device} {connected} onerror={(message) => (error = message)} />
+				{:else}
+					<Button button={device} {connected} onerror={(message) => (error = message)} />
+				{/if}
 			{:else}
 				<li>No devices yet.</li>
 			{/each}
