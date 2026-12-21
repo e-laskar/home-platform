@@ -122,9 +122,24 @@ impl World {
             "set_brightness" => format!("set the brightness of {light} to {}%", command["percent"]),
             other => panic!("unexpected command {other}"),
         };
-        let button = name_of(&trigger["device"]);
-        let press = trigger["press"].as_str().unwrap();
-        format!("when {button} gets a {press} press, {then}")
+        let when = match trigger["type"].as_str().unwrap() {
+            "press" => {
+                let button = name_of(&trigger["device"]);
+                let press = trigger["press"].as_str().unwrap();
+                format!("when {button} gets a {press} press")
+            }
+            "time" => format!("at {}", trigger["at"].as_str().unwrap()),
+            "sun" => {
+                let event = trigger["event"].as_str().unwrap();
+                match trigger["offsetMinutes"].as_i64().unwrap() {
+                    0 => format!("at {event}"),
+                    before if before < 0 => format!("{} minutes before {event}", -before),
+                    after => format!("{after} minutes after {event}"),
+                }
+            }
+            other => panic!("unexpected trigger {other}"),
+        };
+        format!("{when}, {then}")
     }
 
     async fn save_automation(
@@ -202,10 +217,31 @@ fn id(name: &str) -> String {
     name.to_lowercase().replace(' ', "-")
 }
 
+fn trigger_from(when: &str) -> Value {
+    if let Some(rest) = when.strip_prefix("when ") {
+        let (button, press) = rest.split_once(" gets a ").unwrap();
+        let press = press.strip_suffix(" press").unwrap();
+        return json!({ "type": "press", "device": id(button), "press": press });
+    }
+    if let Some(event) = when.strip_prefix("at sun") {
+        return json!({ "type": "sun", "event": format!("sun{event}"), "offsetMinutes": 0 });
+    }
+    if let Some(time) = when.strip_prefix("at ") {
+        return json!({ "type": "time", "at": time });
+    }
+    let (minutes, rest) = when.split_once(" minutes ").unwrap();
+    let minutes: i64 = minutes.parse().unwrap();
+    let (direction, event) = rest.split_once(' ').unwrap();
+    let offset = if direction == "before" {
+        -minutes
+    } else {
+        minutes
+    };
+    json!({ "type": "sun", "event": event, "offsetMinutes": offset })
+}
+
 fn automation_from(name: &str, sentence: &str) -> Value {
-    let rest = sentence.strip_prefix("when ").expect("starts with when");
-    let (button, rest) = rest.split_once(" gets a ").unwrap();
-    let (press, then) = rest.split_once(" press, ").unwrap();
+    let (when, then) = sentence.split_once(", ").unwrap();
     let (light, command) = if let Some(light) = then.strip_prefix("turn on ") {
         (light, json!({ "type": "turn_on" }))
     } else if let Some(light) = then.strip_prefix("turn off ") {
@@ -221,7 +257,7 @@ fn automation_from(name: &str, sentence: &str) -> Value {
     };
     json!({
         "name": name,
-        "trigger": { "device": id(button), "press": press },
+        "trigger": trigger_from(when),
         "action": { "device": id(light), "command": command }
     })
 }
@@ -529,6 +565,48 @@ async fn no_automation_listed(world: &mut World) {
 async fn told(world: &mut World, message: String) {
     let expected = json!({ "message": message });
     assert_eq!(world.reply, Some((422, expected)));
+}
+
+fn place(latitude: f64, longitude: f64, time_zone: &str) -> Value {
+    json!({ "latitude": latitude, "longitude": longitude, "timeZone": time_zone })
+}
+
+const PARIS: (f64, f64, &str) = (48.8566, 2.3522, "Europe/Paris");
+
+#[given("the home is in Paris")]
+async fn home_in_paris(world: &mut World) {
+    world.start_server().await;
+    world.open_dashboard().await;
+    say_home_is_in_paris(world).await;
+    let (latitude, longitude, time_zone) = PARIS;
+    shown_home_at(world, latitude, longitude, time_zone.to_owned()).await;
+}
+
+#[when("I say the home is in Paris")]
+async fn say_home_is_in_paris(world: &mut World) {
+    let (latitude, longitude, time_zone) = PARIS;
+    say_home_is_at(world, latitude, longitude, time_zone.to_owned()).await;
+    assert_eq!(world.reply.as_ref().map(|(status, _)| *status), Some(200));
+}
+
+#[when(expr = "I say the home is at {float}, {float} in {string}")]
+async fn say_home_is_at(world: &mut World, latitude: f64, longitude: f64, time_zone: String) {
+    let body = place(latitude, longitude, &time_zone);
+    world.reply = Some(world.send(reqwest::Method::PUT, "/api/place", body).await);
+}
+
+#[then(expr = "the dashboard shows the home at {float}, {float} in {string}")]
+async fn shown_home_at(world: &mut World, latitude: f64, longitude: f64, time_zone: String) {
+    while world.shown["place"] != place(latitude, longitude, &time_zone) {
+        world.next_update().await;
+    }
+}
+
+#[when(expr = "the clock runs from {word} to {word} on {word}")]
+async fn clock_runs(world: &mut World, from: String, to: String, date: String) {
+    let body = json!({ "date": date, "from": from, "to": to });
+    let (status, _) = world.post("/api/simulator/clock", body).await;
+    assert_eq!(status, 204);
 }
 
 #[tokio::main]
