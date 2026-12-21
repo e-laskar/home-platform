@@ -1,0 +1,49 @@
+# Roadmap
+
+Each step ends with something a user can try from the dashboard. Steps are done in order.
+
+| Step | Goal | Status |
+|---|---|---|
+| 1 | Control a simulated light from the dashboard | Done |
+| 2 | Brightness, storage, device names | In progress |
+| 3 | Switches and automations | Planned |
+| 4 | History | Planned |
+| 5 | Integrations as separate programs | Planned |
+| 6 | A first real integration, on a Raspberry Pi | Planned |
+| 7 | Login and sandboxed integrations | Planned |
+| 8 | Sensors | Planned |
+
+## 1. A simulated light
+
+One simulated light, turned on and off from the dashboard, which shows only the state the light confirmed ([ADR 0006](adr/0006-confirmed-state.md)).
+
+## 2. Brightness, storage, device names
+
+1. Dim a light that supports it. Done.
+2. Remember devices and their last confirmed state across restarts, in SQLite ([ADR 0007](adr/0007-sqlite-storage.md)). Done.
+3. Rename a device from the dashboard.
+
+## 3. Switches and automations
+
+1. Switches and buttons: simulated devices of their own, separate from the lights, that report when they are pressed or flipped. A press is an event, so it can trigger an automation.
+2. Automations: a trigger, conditions and actions ([glossary](glossary.md)). Triggers are device events, such as a switch being pressed, and times of day; actions are commands. Automations are stored, and created and changed from the dashboard.
+
+## 4. History
+
+Device events are kept in SQLite and shown per device in the dashboard, with a limit on how long they are kept so the SD card does not fill up.
+
+## 5. Integrations as separate programs
+
+Integrations run as separate processes and speak a documented JSON protocol ([ADR 0004](adr/0004-integrations-as-processes.md)). When an integration starts, it reports the actual state of its devices, which replaces the stored one. The simulated lights become the first integration.
+
+## 6. A first real integration, on a Raspberry Pi
+
+One integration with real hardware, such as Zigbee or MQTT, built on the protocol from step 5. The platform installs and runs on a Raspberry Pi.
+
+## 7. Login and sandboxed integrations
+
+The dashboard and the API ask for a login, so the server can listen on the local network. Integrations are sandboxed by the operating system, so they cannot reach the internet unless allowed ([ADR 0004](adr/0004-integrations-as-processes.md)).
+
+## 8. Sensors
+
+Devices that only report, such as contact and temperature sensors. Their reports can trigger automations and are kept in the history.
