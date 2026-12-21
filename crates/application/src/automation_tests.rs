@@ -1,10 +1,12 @@
 use super::*;
+use crate::history_fake::{FailingHistory, MemoryHistory};
 use domain::{
     Action, Automation, AutomationId, Brightness, Command, CommandRequest, Condition, Date, Days,
     Kind, LocalMoment, Location, OnOff, Press, SunEvent, SunOffset, TimeOfDay, TimeWindow, Trigger,
     Weekday, sun_time_in_utc_minutes,
 };
-use ports::{AutomationRepository, BoxFuture, Calendar, PlaceRepository};
+use domain::{Cause, Change, Entry, Retention};
+use ports::{AutomationRepository, BoxFuture, Calendar, History, HistoryQuery, PlaceRepository};
 use std::{
     future::Future,
     pin::pin,
@@ -199,6 +201,7 @@ struct Fixture {
     home: Home,
     lights: Arc<Lights>,
     events: Arc<Recorded>,
+    history: Arc<MemoryHistory>,
 }
 
 fn fixture_with(automations: Arc<dyn AutomationRepository>) -> Fixture {
@@ -208,6 +211,17 @@ fn fixture_with(automations: Arc<dyn AutomationRepository>) -> Fixture {
 fn fixture_of(
     automations: Arc<dyn AutomationRepository>,
     place: Arc<dyn PlaceRepository>,
+) -> Fixture {
+    let history = Arc::new(MemoryHistory::default());
+    let mut fixture = fixture_keeping(automations, place, history.clone());
+    fixture.history = history;
+    fixture
+}
+
+fn fixture_keeping(
+    automations: Arc<dyn AutomationRepository>,
+    place: Arc<dyn PlaceRepository>,
+    history: Arc<dyn History>,
 ) -> Fixture {
     let lights = Arc::new(Lights {
         sent: Mutex::default(),
@@ -219,6 +233,7 @@ fn fixture_of(
             devices: Arc::new(Devices(Mutex::new(devices()))),
             automations,
             place,
+            history,
         },
         events.clone(),
         Arc::new(FixedClock),
@@ -228,6 +243,7 @@ fn fixture_of(
         home,
         lights,
         events,
+        history: Arc::default(),
     }
 }
 
@@ -689,7 +705,7 @@ fn a_press_acts_only_if_the_lights_its_automation_checks_are_as_expected() {
     let living_room = DeviceId::new("living-room");
     run(fixture
         .home
-        .send_command(&living_room, CommandRequest::TurnOn))
+        .send_command(&living_room, CommandRequest::TurnOn, Cause::Dashboard))
     .unwrap();
     run(fixture.home.run_automations(&hall, Press::Short));
 
@@ -777,4 +793,175 @@ fn a_press_is_seen_in_the_time_zone_of_the_home() {
         .run_automations(&DeviceId::new("hall-button"), Press::Short));
 
     assert!(sent_by(&fixture).is_empty());
+}
+
+fn everything(limit: usize) -> HistoryQuery {
+    HistoryQuery {
+        device: None,
+        before: None,
+        limit,
+    }
+}
+
+fn entry(device: &str, change: Change, cause: Cause) -> Entry {
+    Entry {
+        device: DeviceId::new(device),
+        at: FixedClock.now(),
+        change,
+        cause,
+    }
+}
+
+fn kept(fixture: &Fixture, query: &HistoryQuery) -> Vec<Entry> {
+    let latest = fixture.home.history(query).unwrap();
+    latest.into_iter().map(|(_, entry)| entry).collect()
+}
+
+#[test]
+fn each_change_of_a_device_is_kept_with_what_caused_it() {
+    let fixture = fixture();
+    let hall_light = when(
+        "hall-button",
+        Press::Short,
+        "kitchen",
+        CommandRequest::TurnOn,
+    );
+    let (id, _) = fixture.home.add_automation(hall_light).unwrap();
+    let living_room = DeviceId::new("living-room");
+    let hall_button = DeviceId::new("hall-button");
+
+    let turned_on =
+        fixture
+            .home
+            .send_command(&living_room, CommandRequest::TurnOn, Cause::Dashboard);
+    run(turned_on).unwrap();
+    let off = LightValue {
+        on_off: OnOff::Off,
+        brightness: None,
+    };
+    fixture.home.record_state(&living_room, off).unwrap();
+    fixture
+        .home
+        .record_press(&hall_button, Press::Short)
+        .unwrap();
+    assert_eq!(
+        run(fixture.home.run_automations(&hall_button, Press::Short)),
+        []
+    );
+
+    let by_hall_light = Cause::Automation {
+        id,
+        name: "Hall light".into(),
+    };
+    let living_room_off = LightValue {
+        on_off: OnOff::Off,
+        brightness: Some(Brightness::FULL),
+    };
+    assert_eq!(
+        kept(&fixture, &everything(10)),
+        [
+            entry("kitchen", Change::Light(on_at(None)), by_hall_light),
+            entry("hall-button", Change::Press(Press::Short), Cause::Device),
+            entry("living-room", Change::Light(living_room_off), Cause::Device),
+            entry(
+                "living-room",
+                Change::Light(on_at(Some(Brightness::FULL))),
+                Cause::Dashboard
+            ),
+        ]
+    );
+    assert_eq!(kept(&fixture, &everything(1)).len(), 1);
+}
+
+#[test]
+fn what_does_not_change_a_light_and_renames_are_not_kept() {
+    let fixture = fixture();
+    let kitchen = DeviceId::new("kitchen");
+
+    for _ in 0..2 {
+        let turned_on =
+            fixture
+                .home
+                .send_command(&kitchen, CommandRequest::TurnOn, Cause::Dashboard);
+        run(turned_on).unwrap();
+    }
+    fixture.home.rename(&kitchen, "Pantry").unwrap();
+
+    assert_eq!(
+        kept(&fixture, &everything(10)),
+        [entry(
+            "kitchen",
+            Change::Light(on_at(None)),
+            Cause::Dashboard
+        )]
+    );
+}
+
+#[test]
+fn the_history_of_one_device_is_asked_only_of_a_device_the_home_knows() {
+    let fixture = fixture();
+    let hall_button = DeviceId::new("hall-button");
+    fixture
+        .home
+        .record_press(&hall_button, Press::Long)
+        .unwrap();
+    fixture
+        .home
+        .record_state(&DeviceId::new("kitchen"), on_at(None))
+        .unwrap();
+
+    let of_the_button = HistoryQuery {
+        device: Some(hall_button),
+        ..everything(10)
+    };
+    assert_eq!(
+        kept(&fixture, &of_the_button),
+        [entry(
+            "hall-button",
+            Change::Press(Press::Long),
+            Cause::Device
+        )]
+    );
+    let attic = HistoryQuery {
+        device: Some(DeviceId::new("cellar")),
+        ..everything(10)
+    };
+    assert_eq!(
+        fixture.home.history(&attic),
+        Err(Error::UnknownDevice(DeviceId::new("cellar")))
+    );
+}
+
+#[test]
+fn history_older_than_what_is_kept_is_forgotten() {
+    let fixture = fixture();
+    let retention = Retention::new(2).unwrap();
+    let at = utc(12, 0) + Duration::from_secs(10 * 24 * 60 * 60);
+
+    fixture.home.forget_history(at, retention).unwrap();
+
+    let forgotten_before = *fixture.history.forgotten_before.lock().unwrap();
+    assert_eq!(forgotten_before, Some(retention.oldest_kept(at)));
+}
+
+#[test]
+fn a_history_that_cannot_be_kept_is_reported() {
+    let fixture = fixture_keeping(
+        Arc::new(InMemoryAutomations::default()),
+        Arc::new(InMemoryPlace::default()),
+        Arc::new(FailingHistory),
+    );
+    let failed = Err(Error::StorageFailed(StorageFailed(
+        "history is full".into(),
+    )));
+
+    let kitchen = DeviceId::new("kitchen");
+    assert_eq!(
+        fixture.home.record_state(&kitchen, on_at(None)).map(|_| ()),
+        failed
+    );
+    assert_eq!(fixture.home.history(&everything(10)).map(|_| ()), failed);
+    let forgotten = fixture.home.forget_history(utc(0, 0), Retention::DEFAULT);
+    assert_eq!(forgotten, failed);
+    assert_eq!(events_of(&fixture), []);
 }

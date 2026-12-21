@@ -1,7 +1,9 @@
 //! What the application needs from the outside world (driven ports).
 
 use crate::Place;
-use domain::{Automation, AutomationId, Command, Device, DeviceId, Event, LightValue, LocalMoment};
+use domain::{
+    Automation, AutomationId, Command, Device, DeviceId, Entry, Event, LightValue, LocalMoment,
+};
 use std::{fmt, future::Future, pin::Pin, time::SystemTime};
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -44,6 +46,19 @@ pub trait AutomationRepository: Send + Sync {
     fn add(&self, automation: Automation) -> Result<AutomationId, StorageFailed>;
     fn replace(&self, id: AutomationId, automation: Automation) -> Result<bool, StorageFailed>;
     fn remove(&self, id: AutomationId) -> Result<bool, StorageFailed>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryQuery {
+    pub device: Option<DeviceId>,
+    pub before: Option<u64>,
+    pub limit: usize,
+}
+
+pub trait History: Send + Sync {
+    fn record(&self, entry: Entry) -> Result<(), StorageFailed>;
+    fn latest(&self, query: &HistoryQuery) -> Result<Vec<(u64, Entry)>, StorageFailed>;
+    fn forget_before(&self, at: SystemTime) -> Result<(), StorageFailed>;
 }
 
 pub trait EventPublisher: Send + Sync {

@@ -151,6 +151,7 @@ fn home_of(device: Device, answer: Result<LightValue, NoResponse>) -> (Home, Arc
             devices: Arc::new(devices),
             automations: Arc::new(NoAutomations),
             place: Arc::new(NoPlace),
+            history: Arc::new(crate::history_fake::MemoryHistory::default()),
         },
         events.clone(),
         Arc::new(FixedClock),
@@ -171,7 +172,8 @@ fn run<T>(future: impl Future<Output = T>) -> T {
 fn a_confirmed_command_updates_state_and_publishes_an_event() {
     let (home, events) = home(Ok(ON));
 
-    let device = run(home.send_command(&kitchen(), CommandRequest::TurnOn)).unwrap();
+    let device =
+        run(home.send_command(&kitchen(), CommandRequest::TurnOn, Cause::Dashboard)).unwrap();
 
     assert_eq!(light_state(&device).value, ON);
     assert_eq!(light_state(&device).reported_at, FixedClock.now());
@@ -183,7 +185,8 @@ fn a_confirmed_command_updates_state_and_publishes_an_event() {
 fn an_unconfirmed_command_fails_and_leaves_state_untouched() {
     let (home, events) = home(Err(NoResponse));
 
-    let error = run(home.send_command(&kitchen(), CommandRequest::TurnOn)).unwrap_err();
+    let error =
+        run(home.send_command(&kitchen(), CommandRequest::TurnOn, Cause::Dashboard)).unwrap_err();
 
     assert_eq!(error.to_string(), "Kitchen did not respond");
     assert_eq!(light_state(&home.devices().unwrap()[0]).value, OFF);
@@ -206,7 +209,7 @@ fn an_unknown_device_is_rejected() {
     let attic = DeviceId::new("attic");
 
     assert_eq!(
-        run(home.send_command(&attic, DIM_TO_150)),
+        run(home.send_command(&attic, DIM_TO_150, Cause::Dashboard)),
         Err(Error::UnknownDevice(attic))
     );
 }
@@ -215,7 +218,7 @@ fn an_unknown_device_is_rejected() {
 fn a_command_the_device_does_not_support_is_not_sent() {
     let (home, events) = home(Ok(ON));
 
-    let error = run(home.send_command(&kitchen(), DIM_TO_150)).unwrap_err();
+    let error = run(home.send_command(&kitchen(), DIM_TO_150, Cause::Dashboard)).unwrap_err();
 
     assert_eq!(error.to_string(), "Kitchen does not support this command");
     assert_eq!(light_state(&home.devices().unwrap()[0]).value, OFF);
@@ -230,7 +233,7 @@ fn a_brightness_out_of_range_is_not_sent() {
     };
     let (home, events) = home_with(dimmable_off, Ok(ON));
 
-    let error = run(home.send_command(&kitchen(), DIM_TO_150)).unwrap_err();
+    let error = run(home.send_command(&kitchen(), DIM_TO_150, Cause::Dashboard)).unwrap_err();
 
     assert_eq!(error.to_string(), "Brightness must be between 1% and 100%");
     assert_eq!(light_state(&home.devices().unwrap()[0]).value, dimmable_off);
@@ -246,6 +249,7 @@ fn a_storage_failure_is_reported_instead_of_stopping_the_home() {
             devices: Arc::new(FailingStorage),
             automations: Arc::new(NoAutomations),
             place: Arc::new(NoPlace),
+            history: Arc::new(crate::history_fake::MemoryHistory::default()),
         },
         events.clone(),
         Arc::new(FixedClock),
@@ -254,7 +258,7 @@ fn a_storage_failure_is_reported_instead_of_stopping_the_home() {
     let failed = "Storage failed: disk is full";
 
     assert_eq!(home.devices().unwrap_err().to_string(), failed);
-    let sent = run(home.send_command(&kitchen(), CommandRequest::TurnOn));
+    let sent = run(home.send_command(&kitchen(), CommandRequest::TurnOn, Cause::Dashboard));
     assert_eq!(sent.unwrap_err().to_string(), failed);
     let reported = home.record_state(&kitchen(), ON);
     assert_eq!(reported.unwrap_err().to_string(), failed);
@@ -315,6 +319,7 @@ fn renaming_an_unknown_device_or_with_failing_storage_is_reported() {
             devices: Arc::new(FailingStorage),
             automations: Arc::new(NoAutomations),
             place: Arc::new(NoPlace),
+            history: Arc::new(crate::history_fake::MemoryHistory::default()),
         },
         Arc::new(Recorded::default()),
         Arc::new(FixedClock),

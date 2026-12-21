@@ -3,13 +3,13 @@
 pub mod ports;
 
 use domain::{
-    Automation, AutomationId, AutomationRefusal, CommandRequest, Condition, Device, DeviceId,
-    Event, InvalidBrightness, InvalidName, Kind, LightValue, LocalMoment, Location, Press, Pressed,
-    Refusal, State, Trigger,
+    Automation, AutomationId, AutomationRefusal, Cause, CommandRequest, Condition, Device,
+    DeviceId, Entry, Event, InvalidBrightness, InvalidName, Kind, LightValue, LocalMoment,
+    Location, Press, Pressed, Refusal, Retention, State, Trigger,
 };
 use ports::{
     AutomationRepository, Calendar, Clock, DeviceGateway, DeviceRepository, EventPublisher,
-    NoResponse, PlaceRepository, StorageFailed,
+    History, HistoryQuery, NoResponse, PlaceRepository, StorageFailed,
 };
 use std::{
     fmt,
@@ -34,6 +34,7 @@ pub struct Storage {
     pub devices: Arc<dyn DeviceRepository>,
     pub automations: Arc<dyn AutomationRepository>,
     pub place: Arc<dyn PlaceRepository>,
+    pub history: Arc<dyn History>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,6 +84,7 @@ pub struct Home {
     devices: Arc<dyn DeviceRepository>,
     automations: Arc<dyn AutomationRepository>,
     place: Arc<dyn PlaceRepository>,
+    history: Arc<dyn History>,
     events: Arc<dyn EventPublisher>,
     clock: Arc<dyn Clock>,
     calendar: Arc<dyn Calendar>,
@@ -103,6 +105,7 @@ impl Home {
             devices: storage.devices,
             automations: storage.automations,
             place: storage.place,
+            history: storage.history,
             events,
             clock,
             calendar,
@@ -119,6 +122,7 @@ impl Home {
         &self,
         id: &DeviceId,
         request: CommandRequest,
+        cause: Cause,
     ) -> Result<Device, Error> {
         let device = self.find(id)?;
         let command = device
@@ -131,18 +135,27 @@ impl Home {
                 .map_err(|NoResponse| Error::DidNotRespond {
                     name: device.name().to_owned(),
                 })?;
-        self.record_state(id, confirmed)
+        self.record_value(id, confirmed, cause)
     }
 
     pub fn rename(&self, id: &DeviceId, name: &str) -> Result<Device, Error> {
         let _guard = self.lock_recording();
         let mut device = self.find(id)?;
         let event = device.rename(name).map_err(Error::InvalidName)?;
-        self.save_and_publish(device, event)
+        self.save_and_publish(device, event, Cause::Dashboard)
     }
 
     /// Records a value reported by a device, whatever caused the change.
     pub fn record_state(&self, id: &DeviceId, value: LightValue) -> Result<Device, Error> {
+        self.record_value(id, value, Cause::Device)
+    }
+
+    fn record_value(
+        &self,
+        id: &DeviceId,
+        value: LightValue,
+        cause: Cause,
+    ) -> Result<Device, Error> {
         let _guard = self.lock_recording();
         let mut device = self.find(id)?;
         let reported = State {
@@ -152,7 +165,7 @@ impl Home {
         let event = device
             .record(reported)
             .map_err(|refusal| refused(&device, refusal))?;
-        self.save_and_publish(device, event)
+        self.save_and_publish(device, event, cause)
     }
 
     pub fn record_press(&self, id: &DeviceId, press: Press) -> Result<Device, Error> {
@@ -165,7 +178,18 @@ impl Home {
         let event = device
             .record_press(pressed)
             .map_err(|refusal| refused(&device, refusal))?;
-        self.save_and_publish(device, Some(event))
+        self.save_and_publish(device, Some(event), Cause::Device)
+    }
+
+    pub fn history(&self, query: &HistoryQuery) -> Result<Vec<(u64, Entry)>, Error> {
+        if let Some(device) = &query.device {
+            self.find(device)?;
+        }
+        Ok(self.history.latest(query)?)
+    }
+
+    pub fn forget_history(&self, at: SystemTime, retention: Retention) -> Result<(), Error> {
+        Ok(self.history.forget_before(retention.oldest_kept(at))?)
     }
 
     pub fn automations(&self) -> Result<Vec<(AutomationId, Automation)>, Error> {
@@ -259,11 +283,16 @@ impl Home {
                 })
         };
         let mut failures = Vec::new();
-        for (_, automation) in automations {
+        for (id, automation) in automations {
             if due(&automation, &moment, location) && automation.conditions_hold(&moment, state_of)
             {
+                let cause = Cause::Automation {
+                    id,
+                    name: automation.name().to_owned(),
+                };
                 let action = automation.action;
-                if let Err(error) = self.send_command(&action.device, action.command).await {
+                let sent = self.send_command(&action.device, action.command, cause);
+                if let Err(error) = sent.await {
                     failures.push(error);
                 }
             }
@@ -321,9 +350,17 @@ impl Home {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn save_and_publish(&self, device: Device, event: Option<Event>) -> Result<Device, Error> {
+    fn save_and_publish(
+        &self,
+        device: Device,
+        event: Option<Event>,
+        cause: Cause,
+    ) -> Result<Device, Error> {
         self.devices.save(device.clone())?;
         if let Some(event) = event {
+            if let Some(entry) = Entry::of(&event, cause) {
+                self.history.record(entry)?;
+            }
             self.events.publish(event);
         }
         Ok(device)
@@ -347,5 +384,7 @@ fn refused(device: &Device, refusal: Refusal) -> Error {
 
 #[cfg(test)]
 mod automation_tests;
+#[cfg(test)]
+mod history_fake;
 #[cfg(test)]
 mod tests;
