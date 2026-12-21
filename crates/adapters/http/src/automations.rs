@@ -67,9 +67,9 @@ pub(crate) async fn remove_automation(State(api): State<Api>, Path(id): Path<u64
 fn understood(
     automation: Result<Json<AutomationDto>, JsonRejection>,
 ) -> Result<Automation, Response> {
-    automation
-        .map(|Json(automation)| automation.into())
-        .map_err(|rejection| failure(rejection.status(), "This automation is not understood"))
+    let Json(automation) = automation
+        .map_err(|rejection| failure(rejection.status(), "This automation is not understood"))?;
+    Automation::try_from(automation).map_err(|invalid| refused(&Error::InvalidName(invalid)))
 }
 
 fn refused(error: &Error) -> Response {
@@ -85,20 +85,20 @@ mod tests {
     use serde_json::{Value, json};
 
     fn dim_living_room_on_long_press() -> Automation {
-        Automation {
-            trigger: Trigger {
-                button: DeviceId::new("hall-button"),
-                press: Press::Long,
-            },
-            action: Action {
-                device: DeviceId::new("living-room"),
-                command: CommandRequest::SetBrightness { percent: 40 },
-            },
-        }
+        let trigger = Trigger {
+            button: DeviceId::new("hall-button"),
+            press: Press::Long,
+        };
+        let action = Action {
+            device: DeviceId::new("living-room"),
+            command: CommandRequest::SetBrightness { percent: 40 },
+        };
+        Automation::new("Reading light", trigger, action).unwrap()
     }
 
     fn dim_living_room_json() -> Value {
         json!({
+            "name": "Reading light",
             "trigger": { "device": "hall-button", "press": "long" },
             "action": {
                 "device": "living-room",
@@ -110,7 +110,10 @@ mod tests {
     #[test]
     fn an_automation_is_read_from_and_shown_as_json_with_its_id() {
         let read: AutomationDto = serde_json::from_value(dim_living_room_json()).unwrap();
-        assert_eq!(Automation::from(read), dim_living_room_on_long_press());
+        assert_eq!(
+            Automation::try_from(read),
+            Ok(dim_living_room_on_long_press())
+        );
 
         let id = AutomationId::new(7);
         let shown = SavedAutomationDto::from((id, dim_living_room_on_long_press()));
@@ -160,5 +163,24 @@ mod tests {
         assert_eq!(status_and_body(changed).await, expected);
         let removed = remove_automation(api(), Path(1)).await;
         assert_eq!(status_and_body(removed).await, expected);
+    }
+
+    #[tokio::test]
+    async fn a_blank_name_is_refused_before_anything_is_stored() {
+        let api = || State(api_whose_storage_fails_with("disk is full"));
+        let unnamed = || {
+            let mut automation = dim_living_room_json();
+            automation["name"] = json!("  ");
+            Ok(Json(serde_json::from_value(automation).unwrap()))
+        };
+        let expected = (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            json!({ "message": "A name must have between 1 and 40 characters" }),
+        );
+
+        let added = add_automation(api(), unnamed()).await;
+        assert_eq!(status_and_body(added).await, expected);
+        let changed = change_automation(api(), Path(1), unnamed()).await;
+        assert_eq!(status_and_body(changed).await, expected);
     }
 }

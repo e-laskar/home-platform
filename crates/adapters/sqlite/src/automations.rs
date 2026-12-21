@@ -1,7 +1,7 @@
 use crate::{failed, lock, press_from, press_name, unknown};
 use application::ports::{AutomationRepository, StorageFailed};
 use domain::{Action, Automation, AutomationId, CommandRequest, DeviceId, Trigger};
-use rusqlite::{Connection, Row, params};
+use rusqlite::{Connection, Row, params, types::Type};
 use std::sync::{Arc, Mutex};
 
 pub struct SqliteAutomations(Arc<Mutex<Connection>>);
@@ -17,7 +17,7 @@ impl AutomationRepository for SqliteAutomations {
         let connection = lock(&self.0);
         let mut statement = connection
             .prepare(
-                "SELECT id, button, press, device, command, percent
+                "SELECT id, name, button, press, device, command, percent
                  FROM automations ORDER BY id",
             )
             .map_err(failed)?;
@@ -30,9 +30,10 @@ impl AutomationRepository for SqliteAutomations {
         let (command, percent) = command_columns(automation.action.command);
         connection
             .execute(
-                "INSERT INTO automations (button, press, device, command, percent)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT INTO automations (name, button, press, device, command, percent)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 params![
+                    automation.name(),
                     automation.trigger.button.as_str(),
                     press_name(automation.trigger.press),
                     automation.action.device.as_str(),
@@ -49,10 +50,11 @@ impl AutomationRepository for SqliteAutomations {
         let changed = lock(&self.0)
             .execute(
                 "UPDATE automations
-                 SET button = ?2, press = ?3, device = ?4, command = ?5, percent = ?6
+                 SET name = ?2, button = ?3, press = ?4, device = ?5, command = ?6, percent = ?7
                  WHERE id = ?1",
                 params![
                     id.value() as i64,
+                    automation.name(),
                     automation.trigger.button.as_str(),
                     press_name(automation.trigger.press),
                     automation.action.device.as_str(),
@@ -83,20 +85,24 @@ fn command_columns(command: CommandRequest) -> (&'static str, Option<i64>) {
 fn automation_from(row: &Row) -> rusqlite::Result<(AutomationId, Automation)> {
     let id = AutomationId::new(row.get::<_, i64>(0)? as u64);
     let trigger = Trigger {
-        button: DeviceId::new(row.get::<_, String>(1)?),
-        press: press_from(2, &row.get::<_, String>(2)?)?,
+        button: DeviceId::new(row.get::<_, String>(2)?),
+        press: press_from(3, &row.get::<_, String>(3)?)?,
     };
-    let command = match row.get::<_, String>(4)?.as_str() {
+    let command = match row.get::<_, String>(5)?.as_str() {
         "turn_on" => CommandRequest::TurnOn,
         "turn_off" => CommandRequest::TurnOff,
         "set_brightness" => CommandRequest::SetBrightness {
-            percent: row.get(5)?,
+            percent: row.get(6)?,
         },
-        command => return Err(unknown(4, "command", command)),
+        command => return Err(unknown(5, "command", command)),
     };
     let action = Action {
-        device: DeviceId::new(row.get::<_, String>(3)?),
+        device: DeviceId::new(row.get::<_, String>(4)?),
         command,
     };
-    Ok((id, Automation { trigger, action }))
+    let automation =
+        Automation::new(&row.get::<_, String>(1)?, trigger, action).map_err(|invalid| {
+            rusqlite::Error::FromSqlConversionFailure(1, Type::Text, Box::new(invalid))
+        })?;
+    Ok((id, automation))
 }

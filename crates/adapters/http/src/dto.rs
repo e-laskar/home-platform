@@ -1,7 +1,7 @@
 use application::{Error, Home};
 use domain::{
-    Action, Automation, AutomationId, Brightness, CommandRequest, Device, DeviceId, Kind, OnOff,
-    Press, Pressed, Trigger,
+    Action, Automation, AutomationId, Brightness, CommandRequest, Device, DeviceId, InvalidName,
+    Kind, OnOff, Press, Pressed, Trigger,
 };
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -125,6 +125,7 @@ pub(crate) fn home_snapshot(home: &Home) -> Result<HomeDto, Error> {
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct AutomationDto {
+    name: String,
     trigger: TriggerDto,
     action: ActionDto,
 }
@@ -148,24 +149,35 @@ pub(crate) struct SavedAutomationDto {
     automation: AutomationDto,
 }
 
-impl From<AutomationDto> for Automation {
-    fn from(AutomationDto { trigger, action }: AutomationDto) -> Self {
-        Self {
-            trigger: Trigger {
-                button: DeviceId::new(trigger.device),
-                press: trigger.press.into(),
-            },
-            action: Action {
-                device: DeviceId::new(action.device),
-                command: action.command.into(),
-            },
-        }
+impl TryFrom<AutomationDto> for Automation {
+    type Error = InvalidName;
+
+    fn try_from(automation: AutomationDto) -> Result<Self, InvalidName> {
+        let AutomationDto {
+            name,
+            trigger,
+            action,
+        } = automation;
+        let trigger = Trigger {
+            button: DeviceId::new(trigger.device),
+            press: trigger.press.into(),
+        };
+        let action = Action {
+            device: DeviceId::new(action.device),
+            command: action.command.into(),
+        };
+        Self::new(&name, trigger, action)
     }
 }
 
 impl From<(AutomationId, Automation)> for SavedAutomationDto {
-    fn from((id, Automation { trigger, action }): (AutomationId, Automation)) -> Self {
+    fn from((id, automation): (AutomationId, Automation)) -> Self {
+        let name = automation.name().to_owned();
+        let Automation {
+            trigger, action, ..
+        } = automation;
         let automation = AutomationDto {
+            name,
             trigger: TriggerDto {
                 device: trigger.button.as_str().to_owned(),
                 press: trigger.press.into(),

@@ -166,16 +166,15 @@ fn fixture() -> Fixture {
 }
 
 fn when(button: &str, press: Press, light: &str, command: CommandRequest) -> Automation {
-    Automation {
-        trigger: Trigger {
-            button: DeviceId::new(button),
-            press,
-        },
-        action: Action {
-            device: DeviceId::new(light),
-            command,
-        },
-    }
+    let trigger = Trigger {
+        button: DeviceId::new(button),
+        press,
+    };
+    let action = Action {
+        device: DeviceId::new(light),
+        command,
+    };
+    Automation::new("Hall light", trigger, action).unwrap()
 }
 
 fn run<T>(future: impl Future<Output = T>) -> T {

@@ -37,6 +37,7 @@ const SCHEMA_CHANGES: [&str; 3] = [
     ALTER TABLE devices_of_any_kind RENAME TO devices;",
     "CREATE TABLE automations (
         id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
         button TEXT NOT NULL,
         press TEXT NOT NULL,
         device TEXT NOT NULL,
@@ -447,16 +448,15 @@ mod tests {
     }
 
     fn automation(press: Press, light: &str, command: CommandRequest) -> Automation {
-        Automation {
-            trigger: Trigger {
-                button: DeviceId::new("hall-button"),
-                press,
-            },
-            action: Action {
-                device: DeviceId::new(light),
-                command,
-            },
-        }
+        let trigger = Trigger {
+            button: DeviceId::new("hall-button"),
+            press,
+        };
+        let action = Action {
+            device: DeviceId::new(light),
+            command,
+        };
+        Automation::new(&format!("{light} on a {press:?} press"), trigger, action).unwrap()
     }
 
     fn three_automations() -> [Automation; 3] {
@@ -516,7 +516,7 @@ mod tests {
         };
         assert_eq!(
             reason,
-            "Conversion error from type Text at index: 4, unknown command: blink"
+            "Conversion error from type Text at index: 5, unknown command: blink"
         );
 
         corrupt("UPDATE automations SET command = 'set_brightness', press = 'triple'");
@@ -525,13 +525,23 @@ mod tests {
         };
         assert_eq!(
             reason,
-            "Conversion error from type Text at index: 2, unknown press: triple"
+            "Conversion error from type Text at index: 3, unknown press: triple"
         );
 
         corrupt("UPDATE automations SET press = 'long', percent = NULL");
         let Err(StorageFailed(reason)) = automations.all() else {
             panic!("a brightness without a percentage cannot be read");
         };
-        assert!(reason.starts_with("Invalid column type Null at index: 5"));
+        assert!(reason.starts_with("Invalid column type Null at index: 6"));
+
+        corrupt("UPDATE automations SET percent = 40, name = '  '");
+        let Err(StorageFailed(reason)) = automations.all() else {
+            panic!("a blank name cannot be read");
+        };
+        assert_eq!(
+            reason,
+            "Conversion error from type Text at index: 1, \
+             A name must have between 1 and 40 characters"
+        );
     }
 }

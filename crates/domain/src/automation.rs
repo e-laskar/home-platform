@@ -1,4 +1,6 @@
-use crate::{CommandRequest, Device, DeviceId, Kind, Press, Refusal};
+use crate::{
+    CommandRequest, Device, DeviceId, InvalidName, Kind, Press, Refusal, device::checked_name,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct AutomationId(u64);
@@ -27,6 +29,7 @@ pub struct Action {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Automation {
+    name: String,
     pub trigger: Trigger,
     pub action: Action,
 }
@@ -38,6 +41,19 @@ pub enum AutomationRefusal {
 }
 
 impl Automation {
+    pub fn new(name: &str, trigger: Trigger, action: Action) -> Result<Self, InvalidName> {
+        let name = checked_name(name)?.to_owned();
+        Ok(Self {
+            name,
+            trigger,
+            action,
+        })
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
     pub fn is_triggered_by(&self, button: &DeviceId, press: Press) -> bool {
         self.trigger.button == *button && self.trigger.press == press
     }
@@ -56,7 +72,7 @@ impl Automation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{InvalidBrightness, LightValue, OnOff, State};
+    use crate::{InvalidBrightness, InvalidName, LightValue, OnOff, State};
     use std::time::SystemTime;
 
     fn hall_button() -> Device {
@@ -72,16 +88,37 @@ mod tests {
         Device::light(DeviceId::new(id), id, State { value, reported_at })
     }
 
+    fn trigger(press: Press) -> Trigger {
+        Trigger {
+            button: DeviceId::new("hall-button"),
+            press,
+        }
+    }
+
+    fn turn_on_kitchen() -> Action {
+        Action {
+            device: DeviceId::new("kitchen"),
+            command: CommandRequest::TurnOn,
+        }
+    }
+
     fn automation(press: Press, command: CommandRequest) -> Automation {
-        Automation {
-            trigger: Trigger {
-                button: DeviceId::new("hall-button"),
-                press,
-            },
-            action: Action {
-                device: DeviceId::new("kitchen"),
-                command,
-            },
+        let action = Action {
+            command,
+            ..turn_on_kitchen()
+        };
+        Automation::new("Hall light", trigger(press), action).unwrap()
+    }
+
+    #[test]
+    fn its_name_has_between_1_and_40_characters_without_surrounding_spaces() {
+        let named = |name: &str| Automation::new(name, trigger(Press::Short), turn_on_kitchen());
+
+        assert_eq!(named("  Night light ").unwrap().name(), "Night light");
+        let forty = "é".repeat(40);
+        assert_eq!(named(&forty).unwrap().name(), forty);
+        for refused in ["", "   ", &"é".repeat(41)] {
+            assert_eq!(named(refused), Err(InvalidName));
         }
     }
 
