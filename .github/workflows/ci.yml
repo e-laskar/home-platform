@@ -47,6 +47,8 @@ jobs:
           shared-key: mutants
           save-if: ${{ github.ref == 'refs/heads/main' && matrix.shard == 0 }}
       - name: Mutate the changed lines of a pull request, or everything on main
+        env:
+          CARGO_INCREMENTAL: 1
         run: |
           shard="--shard ${{ matrix.shard }}/8"
           if [ -n "$GITHUB_BASE_REF" ]; then
