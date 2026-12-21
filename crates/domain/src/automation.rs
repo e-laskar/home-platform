@@ -1,5 +1,6 @@
 use crate::{
-    CommandRequest, Device, DeviceId, InvalidName, Kind, Press, Refusal, device::checked_name,
+    CommandRequest, Device, DeviceId, InvalidName, Kind, LocalMoment, Location, Press, Refusal,
+    SunEvent, SunOffset, TimeOfDay, device::checked_name, sun_time_in_utc_minutes,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -16,9 +17,10 @@ impl AutomationId {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Trigger {
-    pub button: DeviceId,
-    pub press: Press,
+pub enum Trigger {
+    Press { button: DeviceId, press: Press },
+    At(TimeOfDay),
+    Sun { event: SunEvent, offset: SunOffset },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +35,8 @@ pub struct Automation {
     pub trigger: Trigger,
     pub action: Action,
 }
+
+const MINUTES_IN_A_DAY: i64 = 24 * 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AutomationRefusal {
@@ -55,13 +59,37 @@ impl Automation {
     }
 
     pub fn is_triggered_by(&self, button: &DeviceId, press: Press) -> bool {
-        self.trigger.button == *button && self.trigger.press == press
+        self.trigger
+            == Trigger::Press {
+                button: button.clone(),
+                press,
+            }
     }
 
-    pub fn check(&self, button: &Device, light: &Device) -> Result<(), AutomationRefusal> {
-        let Kind::Button(_) = button.kind() else {
-            return Err(AutomationRefusal::NotAButton);
+    pub fn is_due_at(&self, moment: &LocalMoment, location: Option<Location>) -> bool {
+        let due_minute = match self.trigger {
+            Trigger::Press { .. } => return false,
+            Trigger::At(time) => i64::from(time.minutes_since_midnight()),
+            Trigger::Sun { event, offset } => {
+                let Some(utc) = location
+                    .and_then(|location| sun_time_in_utc_minutes(event, moment.date, location))
+                else {
+                    return false;
+                };
+                let local =
+                    utc + f64::from(moment.utc_offset_minutes) + f64::from(offset.minutes());
+                (local.round() as i64).rem_euclid(MINUTES_IN_A_DAY)
+            }
         };
+        due_minute == i64::from(moment.time.minutes_since_midnight())
+    }
+
+    pub fn check(&self, button: Option<&Device>, light: &Device) -> Result<(), AutomationRefusal> {
+        let needs_a_button = matches!(self.trigger, Trigger::Press { .. });
+        let is_a_button = button.is_some_and(|button| matches!(button.kind(), Kind::Button(_)));
+        if needs_a_button && !is_a_button {
+            return Err(AutomationRefusal::NotAButton);
+        }
         light
             .command_for(self.action.command)
             .map(|_| ())
@@ -72,7 +100,10 @@ impl Automation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{InvalidBrightness, InvalidName, LightValue, OnOff, State};
+    use crate::{
+        Date, InvalidBrightness, InvalidName, LightValue, Location, OnOff, State, SunEvent,
+        SunOffset, TimeOfDay,
+    };
     use std::time::SystemTime;
 
     fn hall_button() -> Device {
@@ -89,7 +120,7 @@ mod tests {
     }
 
     fn trigger(press: Press) -> Trigger {
-        Trigger {
+        Trigger::Press {
             button: DeviceId::new("hall-button"),
             press,
         }
@@ -138,30 +169,111 @@ mod tests {
         let dim = |percent| automation(Press::Short, CommandRequest::SetBrightness { percent });
 
         assert_eq!(
-            turn_on.check(&hall_button(), &light("kitchen", None)),
+            turn_on.check(Some(&hall_button()), &light("kitchen", None)),
             Ok(())
         );
         assert_eq!(
-            dim(40).check(&hall_button(), &light("kitchen", Some(100))),
+            dim(40).check(Some(&hall_button()), &light("kitchen", Some(100))),
             Ok(())
         );
         assert_eq!(
-            turn_on.check(&light("attic", None), &light("kitchen", None)),
+            turn_on.check(Some(&light("attic", None)), &light("kitchen", None)),
             Err(AutomationRefusal::NotAButton)
         );
         assert_eq!(
-            dim(40).check(&hall_button(), &light("kitchen", None)),
+            dim(40).check(Some(&hall_button()), &light("kitchen", None)),
             Err(AutomationRefusal::Command(Refusal::NotSupported))
         );
         assert_eq!(
-            dim(150).check(&hall_button(), &light("kitchen", Some(100))),
+            dim(150).check(Some(&hall_button()), &light("kitchen", Some(100))),
             Err(AutomationRefusal::Command(Refusal::InvalidBrightness(
                 InvalidBrightness
             )))
         );
         assert_eq!(
-            turn_on.check(&hall_button(), &hall_button()),
+            turn_on.check(Some(&hall_button()), &hall_button()),
             Err(AutomationRefusal::Command(Refusal::NotSupported))
         );
+    }
+
+    #[test]
+    fn a_press_trigger_needs_its_button_but_a_time_trigger_needs_none() {
+        let kitchen = light("kitchen", None);
+        let press = automation(Press::Short, CommandRequest::TurnOn);
+        assert_eq!(
+            press.check(None, &kitchen),
+            Err(AutomationRefusal::NotAButton)
+        );
+
+        let at_half_past_seven = named(Trigger::At(TimeOfDay::new(7, 30).unwrap()));
+        assert_eq!(at_half_past_seven.check(None, &kitchen), Ok(()));
+        assert_eq!(
+            at_half_past_seven.check(None, &hall_button()),
+            Err(AutomationRefusal::Command(Refusal::NotSupported))
+        );
+    }
+
+    fn named(trigger: Trigger) -> Automation {
+        Automation::new("Timed", trigger, turn_on_kitchen()).unwrap()
+    }
+
+    fn sun(event: SunEvent, offset: i16) -> Automation {
+        let offset = SunOffset::new(offset).unwrap();
+        named(Trigger::Sun { event, offset })
+    }
+
+    fn on_21_december_at(hour: u8, minute: u8, utc_offset_minutes: i32) -> LocalMoment {
+        LocalMoment {
+            date: Date::new(2026, 12, 21).unwrap(),
+            time: TimeOfDay::new(hour, minute).unwrap(),
+            utc_offset_minutes,
+        }
+    }
+
+    fn paris() -> Option<Location> {
+        Location::new(48.8566, 2.3522).ok()
+    }
+
+    #[test]
+    fn a_time_trigger_is_due_at_its_minute_only() {
+        let at_half_past_seven = named(Trigger::At(TimeOfDay::new(7, 30).unwrap()));
+
+        assert!(at_half_past_seven.is_due_at(&on_21_december_at(7, 30, 60), None));
+        assert!(!at_half_past_seven.is_due_at(&on_21_december_at(7, 29, 60), None));
+        assert!(!at_half_past_seven.is_due_at(&on_21_december_at(7, 31, 60), None));
+        let hall = DeviceId::new("hall-button");
+        assert!(!at_half_past_seven.is_triggered_by(&hall, Press::Short));
+
+        let press = automation(Press::Short, CommandRequest::TurnOn);
+        assert!(!press.is_due_at(&on_21_december_at(7, 30, 60), paris()));
+    }
+
+    #[test]
+    fn a_sun_trigger_is_due_at_the_local_minute_of_the_sun_moved_by_its_offset() {
+        let after_sunset = sun(SunEvent::Sunset, 15);
+        assert!(after_sunset.is_due_at(&on_21_december_at(17, 11, 60), paris()));
+        assert!(!after_sunset.is_due_at(&on_21_december_at(17, 10, 60), paris()));
+        assert!(!after_sunset.is_due_at(&on_21_december_at(17, 12, 60), paris()));
+        assert!(!after_sunset.is_due_at(&on_21_december_at(17, 11, 0), paris()));
+        assert!(!after_sunset.is_due_at(&on_21_december_at(17, 11, 60), None));
+        assert!(!after_sunset.is_triggered_by(&DeviceId::new("hall-button"), Press::Short));
+
+        let before_sunrise = sun(SunEvent::Sunrise, -30);
+        assert!(before_sunrise.is_due_at(&on_21_december_at(8, 11, 60), paris()));
+
+        let next_night = sun(SunEvent::Sunset, 720);
+        assert!(next_night.is_due_at(&on_21_december_at(4, 56, 60), paris()));
+    }
+
+    #[test]
+    fn a_sun_trigger_is_never_due_on_a_day_without_that_sun_event() {
+        let tromso = Location::new(69.6496, 18.956).ok();
+        let at_sunrise = sun(SunEvent::Sunrise, 0);
+
+        let due = (0..24)
+            .flat_map(|hour| (0..60).map(move |minute| on_21_december_at(hour, minute, 60)))
+            .any(|moment| at_sunrise.is_due_at(&moment, tromso));
+
+        assert!(!due);
     }
 }
