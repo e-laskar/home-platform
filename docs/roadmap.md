@@ -5,7 +5,7 @@ Each step ends with something a user can try from the dashboard. Steps are done 
 | Step | Goal | Status |
 |---|---|---|
 | 1 | Control a simulated light from the dashboard | Done |
-| 2 | Brightness, storage, device names | In progress |
+| 2 | Brightness, storage, device names | Done |
 | 3 | Switches and automations | Planned |
 | 4 | History | Planned |
 | 5 | Integrations as separate programs | Planned |
@@ -21,7 +21,7 @@ One simulated light, turned on and off from the dashboard, which shows only the 
 
 1. Dim a light that supports it. Done.
 2. Remember devices and their last confirmed state across restarts, in SQLite ([ADR 0007](adr/0007-sqlite-storage.md)). Done.
-3. Rename a device from the dashboard.
+3. Rename a device from the dashboard. Done.
 
 ## 3. Switches and automations
 
