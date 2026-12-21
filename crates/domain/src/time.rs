@@ -78,6 +78,47 @@ impl Date {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Weekday {
+    Monday,
+    Tuesday,
+    Wednesday,
+    Thursday,
+    Friday,
+    Saturday,
+    Sunday,
+}
+
+impl Weekday {
+    pub const ALL: [Self; 7] = [
+        Self::Monday,
+        Self::Tuesday,
+        Self::Wednesday,
+        Self::Thursday,
+        Self::Friday,
+        Self::Saturday,
+        Self::Sunday,
+    ];
+}
+
+const MONTH_SHIFTS: [i32; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
+
+impl Date {
+    pub fn weekday(self) -> Weekday {
+        let year = if self.month < 3 {
+            self.year - 1
+        } else {
+            self.year
+        };
+        let days_since_sunday = (year + year.div_euclid(4) - year.div_euclid(100)
+            + year.div_euclid(400)
+            + MONTH_SHIFTS[usize::from(self.month - 1)]
+            + i32::from(self.day))
+        .rem_euclid(7);
+        Weekday::ALL[((days_since_sunday + 6) % 7) as usize]
+    }
+}
+
 fn is_leap(year: i32) -> bool {
     year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
 }
@@ -135,5 +176,24 @@ mod tests {
             assert_eq!(Date::new(year, month, day), Err(InvalidDate));
         }
         assert_eq!(InvalidDate.to_string(), "This date does not exist");
+    }
+
+    #[test]
+    fn a_date_knows_its_day_of_the_week() {
+        let weekday = |year, month, day| Date::new(year, month, day).unwrap().weekday();
+        assert_eq!(weekday(2026, 12, 21), Weekday::Monday);
+        assert_eq!(weekday(2026, 12, 22), Weekday::Tuesday);
+        assert_eq!(weekday(2026, 12, 23), Weekday::Wednesday);
+        assert_eq!(weekday(2026, 12, 24), Weekday::Thursday);
+        assert_eq!(weekday(2026, 12, 25), Weekday::Friday);
+        assert_eq!(weekday(2026, 12, 26), Weekday::Saturday);
+        assert_eq!(weekday(2026, 12, 27), Weekday::Sunday);
+        assert_eq!(weekday(2026, 1, 1), Weekday::Thursday);
+        assert_eq!(weekday(2026, 2, 28), Weekday::Saturday);
+        assert_eq!(weekday(2026, 3, 1), Weekday::Sunday);
+        assert_eq!(weekday(2024, 2, 29), Weekday::Thursday);
+        assert_eq!(weekday(2000, 1, 1), Weekday::Saturday);
+        assert_eq!(weekday(2100, 3, 1), Weekday::Monday);
+        assert_eq!(weekday(1970, 1, 1), Weekday::Thursday);
     }
 }

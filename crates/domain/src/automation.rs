@@ -1,6 +1,6 @@
 use crate::{
-    CommandRequest, Device, DeviceId, InvalidName, Kind, LocalMoment, Location, Press, Refusal,
-    SunEvent, SunOffset, TimeOfDay, device::checked_name, sun_time_in_utc_minutes,
+    CommandRequest, Condition, Device, DeviceId, InvalidName, Kind, LocalMoment, Location, OnOff,
+    Press, Refusal, SunEvent, SunOffset, TimeOfDay, device::checked_name, sun_time_in_utc_minutes,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -34,6 +34,7 @@ pub struct Automation {
     name: String,
     pub trigger: Trigger,
     pub action: Action,
+    pub conditions: Vec<Condition>,
 }
 
 const MINUTES_IN_A_DAY: i64 = 24 * 60;
@@ -51,7 +52,22 @@ impl Automation {
             name,
             trigger,
             action,
+            conditions: Vec::new(),
         })
+    }
+
+    pub fn only_when(self, conditions: Vec<Condition>) -> Self {
+        Self { conditions, ..self }
+    }
+
+    pub fn conditions_hold(
+        &self,
+        moment: &LocalMoment,
+        state_of: impl Fn(&DeviceId) -> Option<OnOff>,
+    ) -> bool {
+        self.conditions
+            .iter()
+            .all(|condition| condition.holds(moment, &state_of))
     }
 
     pub fn name(&self) -> &str {
@@ -101,8 +117,8 @@ impl Automation {
 mod tests {
     use super::*;
     use crate::{
-        Date, InvalidBrightness, InvalidName, LightValue, Location, OnOff, State, SunEvent,
-        SunOffset, TimeOfDay,
+        Condition, Date, Days, InvalidBrightness, InvalidName, LightValue, Location, OnOff, State,
+        SunEvent, SunOffset, TimeOfDay, TimeWindow, Weekday,
     };
     use std::time::SystemTime;
 
@@ -232,6 +248,37 @@ mod tests {
 
     fn paris() -> Option<Location> {
         Location::new(48.8566, 2.3522).ok()
+    }
+
+    #[test]
+    fn an_automation_acts_only_when_all_its_conditions_hold() {
+        let night = TimeWindow::new(
+            TimeOfDay::new(22, 0).unwrap(),
+            TimeOfDay::new(6, 0).unwrap(),
+        );
+        let saturday = Days::new(&[Weekday::Saturday]).unwrap();
+        let automation = named(Trigger::At(TimeOfDay::new(23, 0).unwrap()));
+        let no_light = |_: &DeviceId| None;
+        assert!(automation.conditions_hold(&on_21_december_at(12, 0, 60), no_light));
+        assert!(automation.conditions.is_empty());
+
+        let automation = automation.only_when(vec![
+            Condition::Between(night.unwrap()),
+            Condition::Days(saturday),
+        ]);
+
+        let saturday_night = LocalMoment {
+            date: Date::new(2026, 12, 26).unwrap(),
+            ..on_21_december_at(23, 0, 60)
+        };
+        assert!(automation.conditions_hold(&saturday_night, no_light));
+        assert!(!automation.conditions_hold(&on_21_december_at(23, 0, 60), no_light));
+        let saturday_noon = LocalMoment {
+            time: TimeOfDay::new(12, 0).unwrap(),
+            ..saturday_night
+        };
+        assert!(!automation.conditions_hold(&saturday_noon, no_light));
+        assert_eq!(automation.conditions.len(), 2);
     }
 
     #[test]
