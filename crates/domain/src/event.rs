@@ -4,4 +4,5 @@ use crate::{DeviceId, State};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     StateChanged { device: DeviceId, state: State },
+    Renamed { device: DeviceId, name: String },
 }
