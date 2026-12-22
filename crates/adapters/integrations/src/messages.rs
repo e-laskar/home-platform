@@ -1,5 +1,5 @@
 use application::{Announced, Announcement};
-use domain::{Brightness, Command, DeviceId, LightValue, OnOff, Press};
+use domain::{Brightness, Command, DeviceId, LightValue, OnOff, Press, Reading, Sense};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -16,6 +16,7 @@ pub(crate) enum Incoming {
     Hello(Vec<Result<Announcement, String>>),
     State(DeviceId, LightValue),
     Pressed(DeviceId, Press),
+    Sensed(DeviceId, Reading),
     Answer(u64, Answer),
 }
 
@@ -25,6 +26,7 @@ enum Raw {
     Hello { devices: Vec<Value> },
     State { device: String, state: StateDto },
     Pressed { device: String, press: PressDto },
+    Sensed { device: String, reading: ReadingDto },
     Confirmed { id: u64, state: StateDto },
     Done { id: u64 },
     Failed { id: u64, reason: String },
@@ -45,6 +47,15 @@ enum PressDto {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ReadingDto {
+    Open,
+    Closed,
+    Motion,
+    NoMotion,
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum DeviceDto {
     Light {
@@ -55,6 +66,16 @@ enum DeviceDto {
     Button {
         id: String,
         name: String,
+    },
+    Contact {
+        id: String,
+        name: String,
+        reading: Option<ReadingDto>,
+    },
+    Motion {
+        id: String,
+        name: String,
+        reading: Option<ReadingDto>,
     },
 }
 
@@ -81,6 +102,17 @@ impl From<PressDto> for Press {
     }
 }
 
+impl From<ReadingDto> for Reading {
+    fn from(reading: ReadingDto) -> Self {
+        match reading {
+            ReadingDto::Open => Self::Open,
+            ReadingDto::Closed => Self::Closed,
+            ReadingDto::Motion => Self::Motion,
+            ReadingDto::NoMotion => Self::NoMotion,
+        }
+    }
+}
+
 impl TryFrom<Raw> for Incoming {
     type Error = String;
 
@@ -89,6 +121,7 @@ impl TryFrom<Raw> for Incoming {
             Raw::Hello { devices } => Self::Hello(devices.into_iter().map(announcement).collect()),
             Raw::State { device, state } => Self::State(DeviceId::new(device), state.try_into()?),
             Raw::Pressed { device, press } => Self::Pressed(DeviceId::new(device), press.into()),
+            Raw::Sensed { device, reading } => Self::Sensed(DeviceId::new(device), reading.into()),
             Raw::Confirmed { id, state } => Self::Answer(id, Answer::Confirmed(state.try_into()?)),
             Raw::Done { id } => Self::Answer(id, Answer::Done),
             Raw::Failed { id, reason } => Self::Answer(id, Answer::Failed(reason)),
@@ -98,12 +131,21 @@ impl TryFrom<Raw> for Incoming {
 
 fn announcement(device: Value) -> Result<Announcement, String> {
     let not_understood = |_| device.to_string();
+    let sensor = |sense, reading: Option<ReadingDto>| {
+        let reading = reading.map(Reading::from);
+        match reading {
+            Some(reading) if reading.sense() != sense => Err(device.to_string()),
+            _ => Ok(Announced::Sensor { sense, reading }),
+        }
+    };
     let (id, name, kind) = match serde_json::from_value(device.clone()).map_err(not_understood)? {
         DeviceDto::Light { id, name, state } => {
             let value = LightValue::try_from(state).map_err(|_| device.to_string())?;
             (id, name, Announced::Light(value))
         }
         DeviceDto::Button { id, name } => (id, name, Announced::Button),
+        DeviceDto::Contact { id, name, reading } => (id, name, sensor(Sense::Contact, reading)?),
+        DeviceDto::Motion { id, name, reading } => (id, name, sensor(Sense::Motion, reading)?),
     };
     let id = DeviceId::new(id);
     Ok(Announcement { id, name, kind })

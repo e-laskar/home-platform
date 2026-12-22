@@ -529,3 +529,60 @@ fn the_broker_is_found_at_its_address_or_on_the_mqtt_port() {
         ("broker".to_owned(), 1883)
     );
 }
+
+fn sensor(ieee: &str, name: &str, reports: &str) -> Value {
+    let exposes = json!([
+        { "type": "numeric", "name": "battery", "property": "battery" },
+        { "type": "binary", "name": reports, "property": reports }
+    ]);
+    device(ieee, name, exposes)
+}
+
+#[test]
+fn sensors_are_announced_at_once_without_a_reading() {
+    let (_, said) = paired(json!([
+        sensor("0x1", "Door", "contact"),
+        sensor("0x2", "Hallway", "occupancy"),
+        sensor("0x3", "Office", "presence"),
+    ]));
+
+    assert_eq!(
+        said,
+        [home(json!({ "type": "hello", "devices": [
+            { "id": "0x1", "name": "Door", "kind": "contact", "reading": null },
+            { "id": "0x2", "name": "Hallway", "kind": "motion", "reading": null },
+            { "id": "0x3", "name": "Office", "kind": "motion", "reading": null }
+        ]}))]
+    );
+}
+
+#[test]
+fn sensors_report_their_readings_and_a_battery_alone_says_nothing() {
+    let (mut translator, _) = paired(json!([
+        sensor("0x1", "Door", "contact"),
+        sensor("0x2", "Hallway", "occupancy"),
+        sensor("0x3", "Office", "presence"),
+    ]));
+
+    for (name, id, told, reading) in [
+        ("Door", "0x1", json!({ "contact": false }), "open"),
+        (
+            "Door",
+            "0x1",
+            json!({ "contact": true, "battery": 90 }),
+            "closed",
+        ),
+        ("Hallway", "0x2", json!({ "occupancy": true }), "motion"),
+        ("Hallway", "0x2", json!({ "occupancy": false }), "no_motion"),
+        ("Office", "0x3", json!({ "presence": true }), "motion"),
+    ] {
+        let said = heard(&mut translator, &format!("zigbee2mqtt/{name}"), told);
+        let sensed = json!({ "type": "sensed", "device": id, "reading": reading });
+        assert_eq!(said, [home(sensed)]);
+    }
+    for name in ["Door", "Hallway", "Office"] {
+        let battery = json!({ "battery": 90 });
+        let said = heard(&mut translator, &format!("zigbee2mqtt/{name}"), battery);
+        assert_eq!(said, []);
+    }
+}

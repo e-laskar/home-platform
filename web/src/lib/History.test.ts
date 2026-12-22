@@ -261,3 +261,22 @@ test('closing the dashboard stops following the home and the address', async () 
 	expect(removed).toHaveBeenCalledWith('hashchange', follow);
 	expect(FakeSocket.all).toHaveLength(1);
 });
+
+test('the history tells what sensors reported', async () => {
+	const read = (id: number, reading: string) => ({
+		...entries[1],
+		id,
+		device: 'front-door',
+		change: { type: 'reading', reading }
+	});
+	historyAnswers([read(4, 'open'), read(3, 'closed'), read(2, 'motion'), read(1, 'no_motion')]);
+
+	await openHistory();
+
+	expect(lines()).toEqual([
+		`${shownAt(4)} front-door opened`,
+		`${shownAt(4)} front-door closed`,
+		`${shownAt(4)} front-door detected motion`,
+		`${shownAt(4)} front-door stopped detecting motion`
+	]);
+});

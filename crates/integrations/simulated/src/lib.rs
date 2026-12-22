@@ -1,4 +1,4 @@
-//! Simulated lights and a button, an integration for development and tests without hardware.
+//! Simulated lights, sensors and a button, an integration for development and tests without hardware.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -66,6 +66,8 @@ impl<W: Write> Home<'_, W> {
         let devices = [
             light("kitchen", &self.lights["kitchen"]),
             light("living-room", &self.lights["living-room"]),
+            json!({ "id": "front-door", "name": "Front door", "kind": "contact", "reading": null }),
+            json!({ "id": "hallway", "name": "Hallway", "kind": "motion", "reading": null }),
             json!({ "id": "hall-button", "name": "Hall button", "kind": "button" }),
         ];
         self.say(json!({ "type": "hello", "devices": devices }))
@@ -127,6 +129,18 @@ impl<W: Write> Home<'_, W> {
                 ),
                 None => cannot(),
             });
+        }
+        let sensed = action["reading"]
+            .as_str()
+            .filter(|_| kind == "sense")
+            .filter(|reading| match device {
+                "front-door" => ["open", "closed"].contains(reading),
+                "hallway" => ["motion", "no_motion"].contains(reading),
+                _ => false,
+            });
+        if let Some(reading) = sensed {
+            let report = json!({ "type": "sensed", "device": device, "reading": reading });
+            return Ok((done, Some(report)));
         }
         let Some((_, light, reachable)) = self.lights.get_mut(device) else {
             return Ok(cannot());

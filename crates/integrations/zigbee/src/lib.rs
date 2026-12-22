@@ -1,4 +1,4 @@
-//! Brings the Zigbee lights and buttons that Zigbee2MQTT has paired to the home.
+//! Brings the Zigbee lights, buttons and sensors that Zigbee2MQTT has paired to the home.
 
 use rumqttc::{AsyncClient, Event, MqttOptions, Packet, QoS};
 use serde_json::{Value, json};
@@ -17,6 +17,8 @@ pub enum Said {
 enum Kind {
     Light { dimmable: bool },
     Button,
+    Contact,
+    Motion { property: &'static str },
 }
 
 struct Device {
@@ -74,6 +76,8 @@ impl Translator {
         match device.kind {
             Kind::Light { dimmable } => device.told(&payload, dimmable),
             Kind::Button => device.acted(&payload),
+            Kind::Contact => device.sensed(&payload["contact"], "closed", "open"),
+            Kind::Motion { property } => device.sensed(&payload[property], "motion", "no_motion"),
         }
     }
 
@@ -146,7 +150,7 @@ impl Translator {
                 .any(|(ieee_address, ..)| *ieee_address == device.ieee_address)
         });
         let mut said = Vec::new();
-        let mut buttons = Vec::new();
+        let mut known_at_once = Vec::new();
         for (ieee_address, name, kind) in usable {
             if let Some(known) = self
                 .devices
@@ -157,9 +161,14 @@ impl Translator {
                 continue;
             }
             match kind {
-                Kind::Button => {
-                    buttons.push(json!({ "id": ieee_address, "name": name, "kind": "button" }))
-                }
+                Kind::Button => known_at_once
+                    .push(json!({ "id": ieee_address, "name": name, "kind": "button" })),
+                Kind::Contact => known_at_once.push(json!({
+                    "id": ieee_address, "name": name, "kind": "contact", "reading": null
+                })),
+                Kind::Motion { .. } => known_at_once.push(json!({
+                    "id": ieee_address, "name": name, "kind": "motion", "reading": null
+                })),
                 Kind::Light { .. } => said.push(Said::Mqtt {
                     topic: format!("{}/{name}/get", self.base_topic),
                     payload: json!({ "state": "" }),
@@ -174,8 +183,10 @@ impl Translator {
                 waiting: VecDeque::new(),
             });
         }
-        if !buttons.is_empty() {
-            said.push(Said::Home(json!({ "type": "hello", "devices": buttons })));
+        if !known_at_once.is_empty() {
+            said.push(Said::Home(
+                json!({ "type": "hello", "devices": known_at_once }),
+            ));
         }
         said
     }
@@ -231,6 +242,16 @@ impl Device {
             json!({ "type": "pressed", "device": self.ieee_address, "press": press }),
         )]
     }
+
+    fn sensed(&self, told: &Value, when_true: &str, when_false: &str) -> Vec<Said> {
+        let Some(told) = told.as_bool() else {
+            return Vec::new();
+        };
+        let reading = if told { when_true } else { when_false };
+        vec![Said::Home(
+            json!({ "type": "sensed", "device": self.ieee_address, "reading": reading }),
+        )]
+    }
 }
 
 fn usable(device: &Value) -> Option<(String, String, Kind)> {
@@ -249,8 +270,13 @@ fn usable(device: &Value) -> Option<(String, String, Kind)> {
         }
     } else if named(&device["definition"]["exposes"], "action") {
         Kind::Button
+    } else if named(&device["definition"]["exposes"], "contact") {
+        Kind::Contact
     } else {
-        return None;
+        let property = ["occupancy", "presence"]
+            .into_iter()
+            .find(|property| named(&device["definition"]["exposes"], property))?;
+        Kind::Motion { property }
     };
     let ieee_address = device["ieee_address"].as_str()?.to_owned();
     let name = device["friendly_name"].as_str()?.to_owned();

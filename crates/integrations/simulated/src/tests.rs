@@ -23,6 +23,8 @@ fn hello(kitchen: Value, living_room: Value) -> Value {
     json!({ "type": "hello", "devices": [
         { "id": "kitchen", "name": "Kitchen", "kind": "light", "state": kitchen },
         { "id": "living-room", "name": "Living room", "kind": "light", "state": living_room },
+        { "id": "front-door", "name": "Front door", "kind": "contact", "reading": null },
+        { "id": "hallway", "name": "Hallway", "kind": "motion", "reading": null },
         { "id": "hall-button", "name": "Hall button", "kind": "button" }
     ]})
 }
@@ -52,7 +54,7 @@ fn failed(id: u64, reason: &str) -> Value {
 }
 
 #[test]
-fn it_announces_two_lights_off_and_a_button_the_first_time() {
+fn it_announces_two_lights_off_two_sensors_and_a_button_the_first_time() {
     let folder = TempDir::new().unwrap();
 
     assert_eq!(
@@ -193,6 +195,51 @@ fn the_button_reports_each_press() {
             pressed("double"),
             done(3),
             pressed("long")
+        ]
+    );
+}
+
+#[test]
+fn the_sensors_report_what_they_can_sense() {
+    let folder = TempDir::new().unwrap();
+    let sense =
+        |id, device, reading| simulate(id, device, json!({ "type": "sense", "reading": reading }));
+
+    let heard = said(
+        &folder,
+        &[
+            sense(1, "front-door", "open"),
+            sense(2, "front-door", "closed"),
+            sense(3, "hallway", "motion"),
+            sense(4, "hallway", "no_motion"),
+            sense(5, "front-door", "motion"),
+            sense(6, "hallway", "open"),
+            sense(7, "kitchen", "open"),
+            simulate(
+                8,
+                "hallway",
+                json!({ "type": "press", "reading": "motion" }),
+            ),
+        ],
+    );
+
+    let sensed =
+        |device, reading| json!({ "type": "sensed", "device": device, "reading": reading });
+    assert_eq!(
+        heard[1..],
+        [
+            done(1),
+            sensed("front-door", "open"),
+            done(2),
+            sensed("front-door", "closed"),
+            done(3),
+            sensed("hallway", "motion"),
+            done(4),
+            sensed("hallway", "no_motion"),
+            failed(5, "front-door cannot simulate sense"),
+            failed(6, "hallway cannot simulate sense"),
+            failed(7, "kitchen cannot simulate sense"),
+            failed(8, "hallway cannot simulate press"),
         ]
     );
 }

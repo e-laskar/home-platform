@@ -242,6 +242,11 @@ impl World {
                 let press = trigger["press"].as_str().unwrap();
                 format!("when {button} gets a {press} press")
             }
+            "sensor" => {
+                let sensor = name_of(&trigger["device"]);
+                let known = |(_, reading): &&(&str, &str)| *reading == trigger["reading"];
+                format!("when {sensor}{}", READINGS.iter().find(known).unwrap().0)
+            }
             "time" => format!("at {}", trigger["at"].as_str().unwrap()),
             "sun" => {
                 let event = trigger["event"].as_str().unwrap();
@@ -419,6 +424,7 @@ impl World {
         let change = &entry["change"];
         let what = match change["type"].as_str().unwrap() {
             "press" => format!("{} press", change["press"].as_str().unwrap()),
+            "reading" => change["reading"].as_str().unwrap().to_owned(),
             _ if change["on"] == json!(false) => "off".to_owned(),
             _ if change["brightness"].is_null() => "on".to_owned(),
             _ => format!("on at {}%", change["brightness"]),
@@ -451,11 +457,24 @@ fn id(name: &str) -> String {
     name.to_lowercase().replace(' ', "-")
 }
 
+const READINGS: [(&str, &str); 4] = [
+    (" opens", "open"),
+    (" closes", "closed"),
+    (" stops detecting motion", "no_motion"),
+    (" detects motion", "motion"),
+];
+
 fn triggers_from(when: &str) -> Value {
     when.split(" or ").map(trigger_from).collect()
 }
 
 fn trigger_from(when: &str) -> Value {
+    for (happens, reading) in READINGS {
+        if let Some(sensor) = when.strip_suffix(happens) {
+            let sensor = sensor.strip_prefix("when ").unwrap();
+            return json!({ "type": "sensor", "device": id(sensor), "reading": reading });
+        }
+    }
     if let Some(rest) = when.strip_prefix("when ") {
         let (button, press) = rest.split_once(" gets a ").unwrap();
         let press = press.strip_suffix(" press").unwrap();
@@ -939,6 +958,48 @@ async fn zigbee_action(world: &mut World, name: String, action: String) {
 #[when(expr = "Zigbee2MQTT says {string} is offline")]
 async fn zigbee_offline(world: &mut World, name: String) {
     world.zigbee.as_ref().unwrap().go_offline(&name).await;
+}
+
+#[when(regex = r#"^Zigbee2MQTT reports "([^"]+)" as (\{.+\})$"#)]
+async fn zigbee_reports(world: &mut World, name: String, change: String) {
+    let change = serde_json::from_str(&change).unwrap();
+    world.zigbee.as_ref().unwrap().report(&name, change).await;
+}
+
+#[when(expr = "Zigbee2MQTT pairs a contact sensor {string} and a motion sensor {string}")]
+async fn zigbee_pairs_sensors(world: &mut World, contact: String, motion: String) {
+    let zigbee = world.zigbee.as_ref().unwrap();
+    zigbee.pair(zigbee::sensor(&contact, "contact"), id).await;
+    zigbee.pair(zigbee::sensor(&motion, "occupancy"), id).await;
+    while world.listed(&contact).is_none() || world.listed(&motion).is_none() {
+        world.next_update().await;
+    }
+}
+
+#[when(expr = "{string} reports {word}")]
+async fn sensor_reports(world: &mut World, name: String, reading: String) {
+    let action = json!({ "type": "sense", "reading": reading });
+    world.simulate(&name, action).await;
+}
+
+#[then(expr = "the dashboard shows no reading for {string}")]
+async fn shown_no_reading(world: &mut World, name: String) {
+    let sensor = world.device(&name);
+    assert!(["contact", "motion"].contains(&sensor["kind"].as_str().unwrap()));
+    assert_eq!(sensor["lastReading"], Value::Null);
+}
+
+#[then(expr = "the dashboard shows {string} reads {word}")]
+#[then(expr = "the dashboard shows {string} reads {word} without a refresh")]
+async fn shown_reading(world: &mut World, name: String, reading: String) {
+    while world.device(&name)["lastReading"]["reading"] != reading {
+        world.next_update().await;
+    }
+}
+
+#[when(expr = "I turn off {string}")]
+async fn turn_off(world: &mut World, name: String) {
+    world.command(&name, json!({ "type": "turn_off" })).await;
 }
 
 #[when(expr = "Zigbee2MQTT pairs a light {string} that is off")]

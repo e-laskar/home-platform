@@ -1,7 +1,7 @@
 Feature: Zigbee devices through Zigbee2MQTT
 
   Zigbee2MQTT drives a Zigbee USB stick and speaks MQTT. The Zigbee integration
-  brings the lights and buttons it has paired to the home.
+  brings the lights, buttons and sensors it has paired to the home.
 
   Scenario: The devices Zigbee2MQTT has paired are shown with their state
     Given Zigbee2MQTT has paired a dimmable light "Desk lamp" that is on at 60% and a button "Remote"
@@ -38,3 +38,15 @@ Feature: Zigbee devices through Zigbee2MQTT
     Then the dashboard shows "Shed" as off
     When I turn on "Shed"
     Then the dashboard shows "Shed" as on
+
+  Scenario: Zigbee sensors run automations from their first report
+    Given Zigbee2MQTT has paired a dimmable light "Desk lamp" that is on at 60% and a button "Remote"
+    When Zigbee2MQTT pairs a contact sensor "Gate" and a motion sensor "Porch motion"
+    Then the dashboard shows no reading for "Gate"
+    And the dashboard shows no reading for "Porch motion"
+    When I add the automation "when Gate opens, turn off Desk lamp"
+    And Zigbee2MQTT reports "Porch motion" as {"occupancy": true}
+    And Zigbee2MQTT reports "Gate" as {"contact": false}
+    Then the dashboard shows "Gate" reads open
+    And the dashboard shows "Porch motion" reads motion
+    And the dashboard shows "Desk lamp" as off

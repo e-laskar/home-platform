@@ -18,13 +18,16 @@ The first message of an integration lists its devices, with their actual state:
 {"type":"hello","devices":[
   {"id":"porch","name":"Porch","kind":"light","state":{"on":false,"brightness":null}},
   {"id":"porch-dimmer","name":"Porch dimmer","kind":"light","state":{"on":true,"brightness":40}},
-  {"id":"gate-button","name":"Gate button","kind":"button"}
+  {"id":"gate-button","name":"Gate button","kind":"button"},
+  {"id":"front-door","name":"Front door","kind":"contact","reading":"closed"},
+  {"id":"hallway","name":"Hallway","kind":"motion","reading":null}
 ]}
 ```
 
 - `id` names the device for good. It is kept with its automations and history, so it must not change.
 - `name` is used only for a device the home does not know yet. Once known, the device keeps the name it has, which may have been changed from the dashboard.
 - `brightness` is between 1 and 100 for a light that can be dimmed, and `null` for one that cannot.
+- `reading` is what a sensor last reported: `open` or `closed` for a `contact` sensor, `motion` or `no_motion` for a `motion` sensor. It is `null` when the integration does not know it yet, as with a battery sensor that sleeps between reports: the home then keeps the last reading it has. Announcing a reading runs no automation.
 - The state replaces the one the home kept: the integration knows what the device is doing now.
 
 An integration may send `hello` again at any time, listing only the devices it has to announce, for example a light it has just paired. The home takes in each of them the same way.
@@ -62,9 +65,10 @@ When something changes without a command, the integration says so:
 ```json
 {"type":"state","device":"porch","state":{"on":true,"brightness":null}}
 {"type":"pressed","device":"gate-button","press":"short"}
+{"type":"sensed","device":"front-door","reading":"open"}
 ```
 
-`press` is `short`, `double` or `long`. A press runs the automations it triggers.
+`press` is `short`, `double` or `long`. A press runs the automations it triggers. So does a reading, but only when it is not the one the home already has.
 
 ## Data
 

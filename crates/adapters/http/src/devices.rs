@@ -55,6 +55,7 @@ pub(crate) fn status_of(error: &Error) -> StatusCode {
         Error::NotSupported { .. }
         | Error::NotAButton { .. }
         | Error::NotALight { .. }
+        | Error::NeverReports { .. }
         | Error::InvalidBrightness(_)
         | Error::InvalidName(_)
         | Error::UnknownTimeZone(_)
@@ -77,8 +78,11 @@ mod tests {
     use crate::testing::api_whose_storage_fails_with;
 
     #[test]
-    fn an_automation_without_trigger_or_light_cannot_be_processed() {
-        for refused in [Error::NoTrigger, Error::NoLight] {
+    fn an_automation_that_can_never_run_cannot_be_processed() {
+        let never_reports = Error::NeverReports {
+            name: "Kitchen".into(),
+        };
+        for refused in [Error::NoTrigger, Error::NoLight, never_reports] {
             assert_eq!(status_of(&refused), StatusCode::UNPROCESSABLE_ENTITY);
         }
     }

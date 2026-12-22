@@ -6,6 +6,7 @@
 	import History from './History.svelte';
 	import Light from './Light.svelte';
 	import Place from './Place.svelte';
+	import Sensor from './Sensor.svelte';
 
 	let { onloggedout }: { onloggedout: () => void } = $props();
 
@@ -91,8 +92,10 @@
 			{#each home.devices as device (device.id)}
 				{#if device.kind === 'light'}
 					<Light light={device} {connected} onerror={(message) => (error = message)} />
-				{:else}
+				{:else if device.kind === 'button'}
 					<Button button={device} {connected} onerror={(message) => (error = message)} />
+				{:else}
+					<Sensor sensor={device} {connected} onerror={(message) => (error = message)} />
 				{/if}
 			{:else}
 				<li class="panel muted">No devices yet.</li>

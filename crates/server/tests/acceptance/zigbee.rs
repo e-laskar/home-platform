@@ -51,6 +51,14 @@ pub fn button(name: &str) -> (String, Value, Value) {
     (name.to_owned(), exposes, json!({}))
 }
 
+pub fn sensor(name: &str, reports: &str) -> (String, Value, Value) {
+    let exposes = json!([
+        { "type": "numeric", "name": "battery", "property": "battery" },
+        { "type": "binary", "name": reports, "property": reports }
+    ]);
+    (name.to_owned(), exposes, json!({ "battery": 90 }))
+}
+
 fn bridge_devices(paired: &[Paired]) -> Value {
     let coordinator = json!({
         "ieee_address": "0x00124b0000000000", "friendly_name": "Coordinator",

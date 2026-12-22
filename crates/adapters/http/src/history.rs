@@ -1,7 +1,7 @@
 use crate::{
     Api,
     devices::{failure, status_of},
-    dto::{PressDto, millis_since_epoch},
+    dto::{PressDto, ReadingDto, millis_since_epoch},
 };
 use application::ports::HistoryQuery;
 use axum::{
@@ -42,6 +42,7 @@ struct EntryDto {
 enum ChangeDto {
     Light { on: bool, brightness: Option<u8> },
     Press { press: PressDto },
+    Reading { reading: ReadingDto },
 }
 
 #[derive(Serialize)]
@@ -101,6 +102,9 @@ impl From<(u64, Entry)> for EntryDto {
             Change::Press(press) => ChangeDto::Press {
                 press: press.into(),
             },
+            Change::Reading(reading) => ChangeDto::Reading {
+                reading: reading.into(),
+            },
         };
         let cause = match entry.cause {
             Cause::Dashboard => CauseDto::Dashboard,
@@ -125,7 +129,7 @@ mod tests {
     use super::*;
     use crate::testing::api_whose_storage_fails_with;
     use axum::body::to_bytes;
-    use domain::{AutomationId, Brightness, LightValue, Press};
+    use domain::{AutomationId, Brightness, LightValue, Press, Reading};
     use serde_json::{Value, json};
     use std::time::{Duration, SystemTime};
 
@@ -177,6 +181,15 @@ mod tests {
                 },
             ),
             (
+                10,
+                Entry {
+                    device: DeviceId::new("front-door"),
+                    at: at(1_797_548_000_050),
+                    change: Change::Reading(Reading::Open),
+                    cause: Cause::Device,
+                },
+            ),
+            (
                 7,
                 Entry {
                     device: DeviceId::new("kitchen"),
@@ -202,6 +215,13 @@ mod tests {
                 "device": "hall-button",
                 "at": 1_797_548_000_100_u64,
                 "change": { "type": "press", "press": "double" },
+                "cause": { "type": "device" }
+            },
+            {
+                "id": 10,
+                "device": "front-door",
+                "at": 1_797_548_000_050_u64,
+                "change": { "type": "reading", "reading": "open" },
                 "cause": { "type": "device" }
             },
             {

@@ -3,7 +3,7 @@ use application::{
     Announced, Announcement,
     ports::{DeviceGateway, NoResponse},
 };
-use domain::{Brightness, Command, DeviceId, LightValue, OnOff, Press};
+use domain::{Brightness, Command, DeviceId, LightValue, OnOff, Press, Reading, Sense};
 use serde_json::json;
 use std::{fs, os::unix::fs::PermissionsExt, path::Path, time::Duration};
 use tempfile::TempDir;
@@ -295,6 +295,45 @@ for message in messages(): pass
     );
     for press in [Press::Short, Press::Double, Press::Long] {
         assert_eq!(next(&mut reports).await, Report::Pressed(id("gate"), press));
+    }
+}
+
+#[tokio::test]
+async fn sensors_are_announced_with_what_is_known_and_report_their_readings() {
+    let folder = TempDir::new().unwrap();
+    install(
+        folder.path(),
+        "sensors",
+        r#"send({"type": "hello", "devices": [
+    {"id": "door", "name": "Door", "kind": "contact", "reading": "closed"},
+    {"id": "odd", "name": "Odd", "kind": "contact", "reading": "motion"},
+    {"id": "odder", "name": "Odder", "kind": "motion", "reading": "open"},
+    {"id": "hallway", "name": "Hallway", "kind": "motion", "reading": None}]})
+send({"type": "sensed", "device": "attic", "reading": "open"})
+for device, reading in [("door", "open"), ("door", "closed"), ("hallway", "motion"), ("hallway", "no_motion")]:
+    send({"type": "sensed", "device": device, "reading": reading})
+for message in messages(): pass
+"#,
+    );
+    let announced = |device: &str, name: &str, sense, reading| {
+        Report::Announced(Announcement {
+            id: id(device),
+            name: name.into(),
+            kind: Announced::Sensor { sense, reading },
+        })
+    };
+
+    let (_integrations, mut reports) = started(folder.path(), QUICK);
+
+    for expected in [
+        announced("door", "Door", Sense::Contact, Some(Reading::Closed)),
+        announced("hallway", "Hallway", Sense::Motion, None),
+        Report::Sensed(id("door"), Reading::Open),
+        Report::Sensed(id("door"), Reading::Closed),
+        Report::Sensed(id("hallway"), Reading::Motion),
+        Report::Sensed(id("hallway"), Reading::NoMotion),
+    ] {
+        assert_eq!(next(&mut reports).await, expected);
     }
 }
 

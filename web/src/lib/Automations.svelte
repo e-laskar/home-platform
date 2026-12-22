@@ -8,13 +8,26 @@
 		type Condition,
 		type Device,
 		type Press,
+		type Reading,
 		type SavedAutomation,
+		type Sensor,
 		type SunEvent,
 		type Trigger,
 		type Weekday
 	} from './api';
 
 	const WEEKDAYS: Weekday[] = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
+
+	const HAPPENS: Record<Reading, string> = {
+		open: 'opens',
+		closed: 'closes',
+		motion: 'detects motion',
+		no_motion: 'stops detecting motion'
+	};
+	const READINGS: Record<'contact' | 'motion', Reading[]> = {
+		contact: ['open', 'closed'],
+		motion: ['motion', 'no_motion']
+	};
 
 	type Props = {
 		automations: SavedAutomation[];
@@ -25,12 +38,16 @@
 	let { automations, devices, connected, onerror }: Props = $props();
 
 	let buttons = $derived(devices.filter((device) => device.kind === 'button'));
+	let sensors = $derived(
+		devices.filter((device): device is Sensor => device.kind === 'contact' || device.kind === 'motion')
+	);
 	let lights = $derived(devices.filter((device) => device.kind === 'light'));
 
 	type Only = { between: boolean; light: boolean; days: boolean };
 	type TriggerDraft = {
 		type: Trigger['type'];
-		device?: string;
+		button?: string;
+		sensed?: string;
 		press: Press;
 		at: string;
 		event: SunEvent;
@@ -46,6 +63,7 @@
 
 	function when(trigger: Trigger) {
 		if (trigger.type === 'press') return `when ${nameOf(trigger.device)} gets a ${trigger.press} press`;
+		if (trigger.type === 'sensor') return `when ${nameOf(trigger.device)} ${HAPPENS[trigger.reading]}`;
 		if (trigger.type === 'time') return `at ${trigger.at}`;
 		const minutes = trigger.offsetMinutes;
 		const offset = minutes < 0 ? `${-minutes} minutes before ` : minutes > 0 ? `${minutes} minutes after ` : 'at ';
@@ -88,13 +106,23 @@
 	}
 
 	function draftOf(trigger?: Trigger): TriggerDraft {
-		return { type: 'press', press: 'short', at: '', event: 'sunrise', offsetMinutes: 0, ...trigger };
+		const draft: TriggerDraft = { type: 'press', press: 'short', at: '', event: 'sunrise', offsetMinutes: 0 };
+		if (trigger?.type === 'press') return { ...draft, button: trigger.device, press: trigger.press };
+		if (trigger?.type === 'sensor') {
+			return { ...draft, type: 'sensor', sensed: sensedValue(trigger.reading, trigger.device) };
+		}
+		return { ...draft, ...trigger };
 	}
 
-	function triggerFrom({ type, device, press, at, event, offsetMinutes }: TriggerDraft): Trigger {
+	function sensedValue(reading: Reading, device: string) {
+		return JSON.stringify({ device, reading });
+	}
+
+	function triggerFrom({ type, button, sensed, press, at, event, offsetMinutes }: TriggerDraft): Trigger {
 		if (type === 'time') return { type, at };
 		if (type === 'sun') return { type, event, offsetMinutes: Number(offsetMinutes) };
-		return { type, device: String(device), press };
+		if (type === 'sensor') return { type, ...JSON.parse(sensed!) };
+		return { type, device: button!, press };
 	}
 
 	function percentOf(initial?: Command) {
@@ -184,6 +212,9 @@
 					<div class="trigger-type">
 						<select id="{id}-type" bind:value={trigger.type}>
 							<option value="press">A button press</option>
+							{#if sensors.length}
+								<option value="sensor">A sensor</option>
+							{/if}
 							<option value="time">A time of day</option>
 							<option value="sun">Sunrise or sunset</option>
 						</select>
@@ -201,6 +232,15 @@
 					{#if trigger.type === 'time'}
 						<label for="{id}-time">Time</label>
 						<input id="{id}-time" type="time" bind:value={trigger.at} />
+					{:else if trigger.type === 'sensor'}
+						<label for="{id}-sensor">Sensor</label>
+						<select id="{id}-sensor" bind:value={trigger.sensed}>
+							{#each sensors as sensor (sensor.id)}
+								{#each READINGS[sensor.kind] as reading (reading)}
+									<option value={sensedValue(reading, sensor.id)}>{sensor.name} {HAPPENS[reading]}</option>
+								{/each}
+							{/each}
+						</select>
 					{:else if trigger.type === 'sun'}
 						<label for="{id}-sun">Sun</label>
 						<select id="{id}-sun" bind:value={trigger.event}>
@@ -211,7 +251,7 @@
 						<input id="{id}-offset" type="number" min="-720" max="720" bind:value={trigger.offsetMinutes} />
 					{:else}
 						<label for="{id}-button">Button</label>
-						<select id="{id}-button" bind:value={trigger.device}>
+						<select id="{id}-button" bind:value={trigger.button}>
 							{#each buttons as button (button.id)}
 								<option value={button.id}>{button.name}</option>
 							{/each}

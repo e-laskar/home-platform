@@ -14,6 +14,13 @@
 
 	const PRESSES = { short: 'a short press', double: 'a double press', long: 'a long press' };
 
+	const READINGS = {
+		open: 'opened',
+		closed: 'closed',
+		motion: 'detected motion',
+		no_motion: 'stopped detecting motion'
+	};
+
 	async function load(older: boolean) {
 		const mine = {};
 		latest = mine;
@@ -39,6 +46,8 @@
 	}
 
 	function told({ device: id, change, cause }: HistoryEntry) {
+		const name = nameOf(id, home.devices);
+		if (change.type === 'reading') return `${name} ${READINGS[change.reading]}`;
 		const what =
 			change.type === 'press'
 				? `got ${PRESSES[change.press]}`
@@ -53,7 +62,7 @@
 				: cause.type === 'device'
 					? 'at the device'
 					: 'from the dashboard';
-		return `${nameOf(id, home.devices)} ${what} ${why}`;
+		return `${name} ${what} ${why}`;
 	}
 
 	function shown(at: number) {

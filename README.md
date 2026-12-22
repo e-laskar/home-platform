@@ -2,7 +2,7 @@
 
 Local-first home automation. It runs on your own server or Raspberry Pi and sends nothing to the cloud.
 
-Status: step 7 of the [roadmap](docs/roadmap.md) done: devices come from integrations, programs of their own that the server runs, Zigbee lights and buttons work through Zigbee2MQTT, and [the platform installs on a Raspberry Pi](docs/raspberry-pi.md) with Docker Compose. The dashboard asks for the household password, and integrations run in a sandbox. Two simulated lights are controlled and renamed from the dashboard, one can be dimmed, and they are remembered across restarts. A simulated button reports short, double and long presses, and automations created from the dashboard turn lights on, off or to a brightness when it is pressed, at a time of day, or before or after sunrise or sunset at the home's location. Conditions limit them to a time window, a light's state or some days of the week. A History page lists what happened to each device and what caused it: the dashboard, an automation or the device itself.
+Status: step 7 of the [roadmap](docs/roadmap.md) done: devices come from integrations, programs of their own that the server runs, Zigbee lights, buttons and sensors work through Zigbee2MQTT, and [the platform installs on a Raspberry Pi](docs/raspberry-pi.md) with Docker Compose. The dashboard asks for the household password, and integrations run in a sandbox. Two simulated lights are controlled and renamed from the dashboard, one can be dimmed, and they are remembered across restarts. A simulated button reports short, double and long presses, and automations created from the dashboard turn lights on, off or to a brightness when it is pressed, at a time of day, or before or after sunrise or sunset at the home's location. Conditions limit them to a time window, a light's state or some days of the week. A History page lists what happened to each device and what caused it: the dashboard, an automation or the device itself.
 
 ## Run
 
@@ -17,7 +17,7 @@ mkdir -p integrations && ln -sf ../target/debug/simulated integrations/
 cargo run -p server
 ```
 
-The second line also builds `simulated`, the integration of the simulated lights and button, and the third installs it.
+The second line also builds `simulated`, the integration of the simulated lights, sensors and button, and the third installs it.
 
 Open <http://127.0.0.1:8080> and choose the password of the home: every device logs in with it. `server forget-password` makes the home forget it, and logs every device out.
 The server listens on this machine only; `HOME_PLATFORM_ADDR` changes that, behind HTTPS so the password does not travel in clear. Set `HOME_PLATFORM_HTTPS=true` there, so the session cookie is sent over HTTPS only. `HOME_PLATFORM_WEB` sets the dashboard folder.
@@ -30,7 +30,7 @@ The server runs every executable in the `integrations` folder, in the folder the
 
 ### Zigbee
 
-The `zigbee` integration, built with the server, brings the Zigbee lights and buttons that [Zigbee2MQTT](https://www.zigbee2mqtt.io) has paired. Zigbee2MQTT drives a Zigbee USB stick and talks through an MQTT broker, such as Mosquitto; [ADR 0009](docs/adr/0009-zigbee-through-zigbee2mqtt.md) says how its messages are translated.
+The `zigbee` integration, built with the server, brings the Zigbee lights, buttons, and contact and motion sensors that [Zigbee2MQTT](https://www.zigbee2mqtt.io) has paired. Zigbee2MQTT drives a Zigbee USB stick and talks through an MQTT broker, such as Mosquitto; [ADR 0009](docs/adr/0009-zigbee-through-zigbee2mqtt.md) says how its messages are translated.
 
 ```bash
 ln -sf ../target/debug/zigbee ../crates/integrations/zigbee/zigbee.permissions.json integrations/
@@ -58,11 +58,14 @@ Integrations run in a [Landlock](https://landlock.io) sandbox ([ADR 0012](docs/a
 
 The sandbox needs Linux 6.7 or later. In Docker, it also needs a libseccomp recent enough to know Landlock, 2.5.2 or later. Ubuntu 20.04's is too old. Without them, integrations are not started, and the logs say why. `HOME_PLATFORM_SANDBOX=off` runs them unsandboxed, at your own risk.
 
-Act on the simulated light from outside the dashboard:
+Act on the simulated devices from outside the dashboard, once logged in with the household password:
 
 ```bash
-curl -H 'content-type: application/json' -d '{"type":"switch_at_wall","on":true}' http://127.0.0.1:8080/api/simulator/kitchen
-curl -H 'content-type: application/json' -d '{"type":"set_reachable","reachable":false}' http://127.0.0.1:8080/api/simulator/kitchen
+curl -c session -H 'content-type: application/json' -d '{"password":"your password"}' http://127.0.0.1:8080/api/access/login
+curl -b session -H 'content-type: application/json' -d '{"type":"sense","reading":"open"}' http://127.0.0.1:8080/api/simulator/front-door
+curl -b session -H 'content-type: application/json' -d '{"type":"sense","reading":"motion"}' http://127.0.0.1:8080/api/simulator/hallway
+curl -b session -H 'content-type: application/json' -d '{"type":"switch_at_wall","on":true}' http://127.0.0.1:8080/api/simulator/kitchen
+curl -b session -H 'content-type: application/json' -d '{"type":"set_reachable","reachable":false}' http://127.0.0.1:8080/api/simulator/kitchen
 ```
 
 ## Test
@@ -98,7 +101,7 @@ CI mutates the changed Rust lines of each pull request, all Rust code on `main`,
 - `crates/domain`: business rules, no I/O
 - `crates/application`: use cases and ports
 - `crates/adapters`: HTTP, SQLite storage, integrations
-- `crates/integrations`: integrations, the simulated lights and button, and Zigbee through Zigbee2MQTT
+- `crates/integrations`: integrations, the simulated lights, sensors and button, and Zigbee through Zigbee2MQTT
 - `crates/server`: wires everything into the `server` binary, and builds the `simulated` and `zigbee` integrations
 - `web`: Svelte dashboard
 - `docs`: [glossary](docs/glossary.md) and decision records

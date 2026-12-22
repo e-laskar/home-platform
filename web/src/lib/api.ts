@@ -1,5 +1,5 @@
 /** Mirrors `DeviceDto` in crates/adapters/http. */
-export type Device = Light | Button;
+export type Device = Light | Button | Sensor;
 
 export type Light = {
 	id: string;
@@ -21,9 +21,19 @@ export type Button = {
 	lastPress: { press: Press; at: number } | null;
 };
 
+export type Reading = 'open' | 'closed' | 'motion' | 'no_motion';
+
+export type Sensor = {
+	id: string;
+	name: string;
+	kind: 'contact' | 'motion';
+	lastReading: { reading: Reading; at: number } | null;
+};
+
 export type SunEvent = 'sunrise' | 'sunset';
 export type Trigger =
 	| { type: 'press'; device: string; press: Press }
+	| { type: 'sensor'; device: string; reading: Reading }
 	| { type: 'time'; at: string }
 	| { type: 'sun'; event: SunEvent; offsetMinutes: number };
 export type Weekday = 'monday' | 'tuesday' | 'wednesday' | 'thursday' | 'friday' | 'saturday' | 'sunday';
@@ -43,7 +53,10 @@ export type SavedAutomation = Automation & { id: number };
 export type Place = { latitude: number; longitude: number; timeZone: string };
 export type Home = { devices: Device[]; automations: SavedAutomation[]; place: Place | null };
 
-export type Change = { type: 'light'; on: boolean; brightness: number | null } | { type: 'press'; press: Press };
+export type Change =
+	| { type: 'light'; on: boolean; brightness: number | null }
+	| { type: 'press'; press: Press }
+	| { type: 'reading'; reading: Reading };
 export type Cause = { type: 'dashboard' } | { type: 'device' } | { type: 'automation'; id: number; name: string };
 export type HistoryEntry = { id: number; device: string; at: number; change: Change; cause: Cause };
 

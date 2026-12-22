@@ -1,4 +1,4 @@
-use crate::{AutomationId, DeviceId, Event, LightValue, Press};
+use crate::{AutomationId, DeviceId, Event, LightValue, Press, Reading};
 use std::{
     fmt,
     time::{Duration, SystemTime},
@@ -15,6 +15,7 @@ pub enum Cause {
 pub enum Change {
     Light(LightValue),
     Press(Press),
+    Reading(Reading),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +34,9 @@ impl Entry {
             }
             Event::Pressed { device, pressed } => {
                 (device, pressed.at, Change::Press(pressed.press))
+            }
+            Event::Sensed { device, sensed } => {
+                (device, sensed.at, Change::Reading(sensed.reading))
             }
             _ => return None,
         };
@@ -83,12 +87,35 @@ impl Retention {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Brightness, OnOff, Pressed, State};
+    use crate::{Brightness, OnOff, Pressed, Reading, Sensed, State};
 
     const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
     fn at(seconds: u64) -> SystemTime {
         SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
+    }
+
+    #[test]
+    fn a_reading_makes_an_entry() {
+        let device = DeviceId::new("front-door");
+        let sensed = Sensed {
+            reading: Reading::Open,
+            at: at(100),
+        };
+        let event = Event::Sensed {
+            device: device.clone(),
+            sensed,
+        };
+
+        assert_eq!(
+            Entry::of(&event, Cause::Device),
+            Some(Entry {
+                device,
+                at: at(100),
+                change: Change::Reading(Reading::Open),
+                cause: Cause::Device,
+            })
+        );
     }
 
     #[test]
