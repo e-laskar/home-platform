@@ -419,7 +419,7 @@
 			{/if}
 			{#if scenes.length}
 				<label for="automation-scene">Scene (optional)</label>
-				<select id="automation-scene" name="scene" value={editing.automation?.action.scene ?? ''}>
+				<select id="automation-scene" name="scene" value={editing.automation?.action.scene}>
 					<option value="">None</option>
 					{#each scenes as scene (scene.id)}
 						<option value={scene.id}>{scene.name}</option>
