@@ -584,6 +584,7 @@ test('changing an automation starts from the sensor and reading it expects', asy
 	await serverShowsSensors([{ ...turnOnKitchen, triggers: [expecting('hallway', 'no_motion')] }]);
 
 	await fireEvent.click(button('Edit Night light'));
+	expect(minutes().value).toBe('0');
 	expect(choose('Trigger').value).toBe('sensor');
 	expect(choose('Sensor').selectedOptions[0].text).toBe('Hallway stops detecting motion');
 	await fireEvent.change(choose('Sensor'), { target: { value: choose('Sensor').options[1].value } });
@@ -858,4 +859,16 @@ test('an automation can send an alert, changed or removed later', async () => {
 	await fireEvent.input(alertField(), { target: { value: '' } });
 	await fireEvent.click(button('Save automation'));
 	expect(sentAutomation().action).toEqual(turnOnKitchen.action);
+
+test('the minutes of a sensor are forgotten once a button is chosen instead', async () => {
+	fetchMock.mockResolvedValue(new Response(JSON.stringify(turnOnKitchen), { status: 201 }));
+	render(Dashboard);
+	await serverShowsSensors([]);
+	await fireEvent.click(button('Add an automation'));
+
+	await fireEvent.change(choose('Trigger'), { target: { value: 'sensor' } });
+	await fireEvent.input(minutes(), { target: { value: '10' } });
+	await fireEvent.change(choose('Trigger'), { target: { value: 'press' } });
+	await fireEvent.click(button('Save automation'));
+	expect(sentAutomation().triggers).toEqual([{ type: 'press', device: 'hall-button', press: 'short' }]);
 });
