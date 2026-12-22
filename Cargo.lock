@@ -2942,6 +2942,7 @@ dependencies = [
  "jiff 1.1.1",
  "reqwest",
  "rumqttc",
+ "rusqlite",
  "serde",
  "serde_json",
  "simulated-integration",

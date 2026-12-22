@@ -2,6 +2,7 @@
 
 mod calendar;
 mod reports;
+mod restore;
 mod schedule;
 mod simulator;
 
@@ -116,6 +117,8 @@ fn access_to(devices: &SqliteDevices) -> Access {
 pub fn forget_password(database: &Path) -> Result<(), StorageFailed> {
     access_to(&SqliteDevices::open(database)?).forget_password()
 }
+
+pub use restore::{RestoreRefused, Restored, restore};
 
 pub fn app(settings: &Settings) -> Result<Started, StorageFailed> {
     let retention = settings.retention;
