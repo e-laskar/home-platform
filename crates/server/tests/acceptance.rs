@@ -42,6 +42,8 @@ struct World {
     session: Option<String>,
     other_session: Option<String>,
     access_by_hand: bool,
+    service: Option<std::net::TcpListener>,
+    porch_connects: Vec<u16>,
 }
 
 fn install(folder: &Path, name: &str, program: &Path) {
@@ -69,6 +71,12 @@ impl World {
                 "/../../testing/integrations/porch"
             );
             install(&integrations, "porch", Path::new(porch));
+            let permissions = json!({ "connect": self.porch_connects });
+            fs::write(
+                integrations.join("porch.permissions.json"),
+                permissions.to_string(),
+            )
+            .unwrap();
         }
         if let Some(zigbee) = &self.zigbee {
             let script = integrations.join("zigbee");
@@ -402,6 +410,15 @@ impl World {
             _ => format!("automation {}", cause["name"].as_str().unwrap()),
         };
         vec![device["name"].as_str().unwrap().to_owned(), what, cause]
+    }
+
+    async fn porch_tries(&mut self, attempt: Value) {
+        let mut action = json!({ "type": "try" });
+        action
+            .as_object_mut()
+            .unwrap()
+            .extend(attempt.as_object().unwrap().clone());
+        self.reply = Some(self.post("/api/simulator/porch", action).await);
     }
 
     async fn simulate(&self, name: &str, action: Value) {
@@ -808,6 +825,55 @@ async fn porch_integration_installed(world: &mut World) {
     while world.listed("Porch").is_none() || world.listed("Gate button").is_none() {
         world.next_update().await;
     }
+}
+
+#[given("a service listens on the home's machine")]
+async fn a_service_listens(world: &mut World) {
+    world.service = Some(std::net::TcpListener::bind("127.0.0.1:0").unwrap());
+}
+
+#[given("the porch integration is allowed to connect to it")]
+async fn porch_allowed_to_connect(world: &mut World) {
+    let service = world.service.as_ref().unwrap();
+    world
+        .porch_connects
+        .push(service.local_addr().unwrap().port());
+}
+
+#[when("the porch integration writes a file in its own folder")]
+async fn porch_writes_in_its_folder(world: &mut World) {
+    world.porch_tries(json!({ "write": "note.txt" })).await;
+}
+
+#[when("the porch integration writes a file next to the home's database")]
+async fn porch_writes_next_to_database(world: &mut World) {
+    let path = world.storage.as_ref().unwrap().path().join("taken.txt");
+    world.porch_tries(json!({ "write": path })).await;
+}
+
+#[when("the porch integration reads the home's database")]
+async fn porch_reads_database(world: &mut World) {
+    let path = world.storage.as_ref().unwrap().path().join("home.db");
+    world.porch_tries(json!({ "read": path })).await;
+}
+
+#[when("the porch integration connects to the service")]
+async fn porch_connects(world: &mut World) {
+    let service = world.service.as_ref().unwrap();
+    let port = service.local_addr().unwrap().port();
+    world.porch_tries(json!({ "connect": port })).await;
+}
+
+#[then("it is allowed")]
+async fn it_is_allowed(world: &mut World) {
+    assert_eq!(world.reply.as_ref().unwrap().0, 204, "{:?}", world.reply);
+}
+
+#[then("it is refused")]
+async fn it_is_refused(world: &mut World) {
+    let (status, reply) = world.reply.as_ref().unwrap();
+    assert_eq!(*status, 422, "{reply}");
+    assert_eq!(reply["message"], "Refused: Permission denied");
 }
 
 #[when(expr = "the porch integration pairs a light {string}")]
