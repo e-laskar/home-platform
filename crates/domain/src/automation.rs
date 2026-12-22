@@ -1,7 +1,7 @@
 use crate::{
-    CommandRequest, Condition, Device, DeviceId, InvalidName, Kind, LocalMoment, Location, OnOff,
-    Press, Reading, Refusal, SunEvent, SunOffset, TimeOfDay, device::checked_name,
-    sun_time_in_utc_minutes,
+    CommandRequest, Condition, Crossing, Device, DeviceId, InvalidName, Kind, Level, LocalMoment,
+    Location, Moved, OnOff, Press, Reading, Refusal, SunEvent, SunOffset, TimeOfDay,
+    device::checked_name, sun_time_in_utc_minutes,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -19,10 +19,24 @@ impl AutomationId {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Trigger {
-    Press { button: DeviceId, press: Press },
-    Sensor { sensor: DeviceId, reading: Reading },
+    Press {
+        button: DeviceId,
+        press: Press,
+    },
+    Sensor {
+        sensor: DeviceId,
+        reading: Reading,
+    },
+    Level {
+        device: DeviceId,
+        crossing: Crossing,
+        threshold: Level,
+    },
     At(TimeOfDay),
-    Sun { event: SunEvent, offset: SunOffset },
+    Sun {
+        event: SunEvent,
+        offset: SunOffset,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,6 +98,15 @@ impl Automation {
         self.triggers.contains(happened)
     }
 
+    pub fn is_crossed_by(&self, moved: &Moved) -> bool {
+        self.triggers.iter().any(|trigger| {
+            matches!(trigger, Trigger::Level { device, crossing, threshold }
+                if *device == moved.device
+                    && threshold.measure() == moved.to.measure()
+                    && crossing.crossed(*threshold, moved))
+        })
+    }
+
     pub fn is_due_at(&self, moment: &LocalMoment, location: Option<Location>) -> bool {
         self.triggers
             .iter()
@@ -121,6 +144,13 @@ impl Automation {
                         return Err(AutomationRefusal::NeverReports(sensor.clone()));
                     }
                 }
+                Trigger::Level {
+                    device, threshold, ..
+                } => {
+                    if !find(device)?.measures(threshold.measure()) {
+                        return Err(AutomationRefusal::NeverReports(device.clone()));
+                    }
+                }
                 Trigger::At(_) | Trigger::Sun { .. } => {}
             }
         }
@@ -136,7 +166,7 @@ impl Automation {
 impl Trigger {
     fn is_due_at(&self, moment: &LocalMoment, location: Option<Location>) -> bool {
         let due_minute = match *self {
-            Self::Press { .. } | Self::Sensor { .. } => return false,
+            Self::Press { .. } | Self::Sensor { .. } | Self::Level { .. } => return false,
             Self::At(time) => i64::from(time.minutes_since_midnight()),
             Self::Sun { event, offset } => {
                 let Some(utc) = location
@@ -157,8 +187,8 @@ impl Trigger {
 mod tests {
     use super::*;
     use crate::{
-        Condition, Date, Days, InvalidBrightness, InvalidName, LightValue, Location, OnOff,
-        Reading, Sense, State, SunEvent, SunOffset, TimeOfDay, TimeWindow, Weekday,
+        Condition, Date, Days, InvalidBrightness, InvalidName, LightValue, Location, Measure,
+        OnOff, Reading, Sense, State, SunEvent, SunOffset, TimeOfDay, TimeWindow, Weekday,
     };
     use std::time::SystemTime;
 
@@ -377,6 +407,52 @@ mod tests {
         assert_eq!(
             expecting("attic-door", Reading::Open),
             Err(AutomationRefusal::Unknown(id("attic-door")))
+        );
+    }
+
+    fn bedroom_above(value: f64) -> Trigger {
+        Trigger::Level {
+            device: id("bedroom"),
+            crossing: Crossing::Above,
+            threshold: Level::new(Measure::Temperature, value).unwrap(),
+        }
+    }
+
+    #[test]
+    fn a_level_crossing_its_threshold_triggers_it() {
+        let automation = when(vec![at(7, 30), bedroom_above(25.0)], turn_on_kitchen());
+        let moved = |device: &str, measure, from, to| Moved {
+            device: id(device),
+            from: Level::new(measure, from).unwrap(),
+            to: Level::new(measure, to).unwrap(),
+        };
+
+        assert!(automation.is_crossed_by(&moved("bedroom", Measure::Temperature, 24.0, 26.0)));
+        assert!(!automation.is_crossed_by(&moved("bedroom", Measure::Temperature, 26.0, 27.0)));
+        assert!(!automation.is_crossed_by(&moved("bedroom", Measure::Humidity, 24.0, 26.0)));
+        assert!(!automation.is_crossed_by(&moved("cellar", Measure::Temperature, 24.0, 26.0)));
+        assert!(!automation.is_due_at(&on_21_december_at(12, 0, 60), None));
+    }
+
+    #[test]
+    fn a_threshold_needs_a_known_device_that_measures_it() {
+        let expecting = when(vec![bedroom_above(25.0)], turn_on_kitchen());
+        let with_bedroom = |measure| {
+            let mut bedroom = Device::climate(id("bedroom"), "Bedroom");
+            bedroom.declare([measure]);
+            let mut home = home();
+            home.push(bedroom);
+            home
+        };
+
+        assert_eq!(expecting.check(&with_bedroom(Measure::Temperature)), Ok(()));
+        assert_eq!(
+            expecting.check(&with_bedroom(Measure::Humidity)),
+            Err(AutomationRefusal::NeverReports(id("bedroom")))
+        );
+        assert_eq!(
+            expecting.check(&home()),
+            Err(AutomationRefusal::Unknown(id("bedroom")))
         );
     }
 

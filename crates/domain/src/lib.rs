@@ -8,6 +8,7 @@ mod condition;
 mod device;
 mod event;
 mod history;
+mod level;
 mod light;
 mod sensor;
 mod sun;
@@ -18,9 +19,10 @@ pub use automation::{Action, Automation, AutomationId, AutomationRefusal, Trigge
 pub use button::{Press, Pressed};
 pub use command::{Command, CommandRequest, Refusal};
 pub use condition::{Condition, Days, InvalidWindow, NoDays, TimeWindow};
-pub use device::{Device, DeviceId, InvalidName, Kind, State, checked_name};
+pub use device::{Device, DeviceId, InvalidName, Kind, Levels, Measured, State, checked_name};
 pub use event::Event;
 pub use history::{Cause, Change, Entry, InvalidRetention, Retention};
+pub use level::{Crossing, InvalidLevel, Level, Measure, Moved};
 pub use light::{Brightness, InvalidBrightness, LightValue, OnOff};
 pub use sensor::{Reading, Sense, Sensed};
 pub use sun::{

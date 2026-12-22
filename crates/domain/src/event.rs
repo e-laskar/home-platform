@@ -1,14 +1,39 @@
-use crate::{AutomationId, DeviceId, Pressed, Sensed, State};
+use crate::{AutomationId, DeviceId, Level, Pressed, Sensed, State};
+use std::time::SystemTime;
 
 /// A fact that already happened.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
-    StateChanged { device: DeviceId, state: State },
-    Renamed { device: DeviceId, name: String },
-    Pressed { device: DeviceId, pressed: Pressed },
-    Sensed { device: DeviceId, sensed: Sensed },
-    AutomationSaved { id: AutomationId },
-    AutomationRemoved { id: AutomationId },
+    StateChanged {
+        device: DeviceId,
+        state: State,
+    },
+    Renamed {
+        device: DeviceId,
+        name: String,
+    },
+    Pressed {
+        device: DeviceId,
+        pressed: Pressed,
+    },
+    Sensed {
+        device: DeviceId,
+        sensed: Sensed,
+    },
+    Measured {
+        device: DeviceId,
+        level: Level,
+        at: SystemTime,
+        notable: bool,
+    },
+    AutomationSaved {
+        id: AutomationId,
+    },
+    AutomationRemoved {
+        id: AutomationId,
+    },
     PlaceChanged,
-    Appeared { device: DeviceId },
+    Appeared {
+        device: DeviceId,
+    },
 }

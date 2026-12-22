@@ -13,18 +13,19 @@ pub use place::SqlitePlace;
 
 use application::ports::{DeviceRepository, StorageFailed};
 use domain::{
-    Brightness, Device, DeviceId, Kind, LightValue, OnOff, Press, Pressed, Reading, Sense, Sensed,
-    State,
+    Brightness, Device, DeviceId, Kind, Level, Levels, LightValue, Measure, Measured, OnOff, Press,
+    Pressed, Reading, Sense, Sensed, State,
 };
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params, types::Type};
 use std::{
+    collections::HashMap,
     fmt,
     path::Path,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-const SCHEMA_CHANGES: [&str; 9] = [
+const SCHEMA_CHANGES: [&str; 10] = [
     "CREATE TABLE devices (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -148,6 +149,18 @@ const SCHEMA_CHANGES: [&str; 9] = [
     ALTER TABLE automation_triggers ADD COLUMN sensor TEXT;
     ALTER TABLE automation_triggers ADD COLUMN reading TEXT;
     ALTER TABLE history ADD COLUMN reading TEXT;",
+    "CREATE TABLE levels (
+        device TEXT NOT NULL,
+        measure TEXT NOT NULL,
+        value INTEGER,
+        noted INTEGER,
+        PRIMARY KEY (device, measure)
+    ) STRICT;
+    ALTER TABLE automation_triggers ADD COLUMN measure TEXT;
+    ALTER TABLE automation_triggers ADD COLUMN crossing TEXT;
+    ALTER TABLE automation_triggers ADD COLUMN threshold INTEGER;
+    ALTER TABLE history ADD COLUMN measure TEXT;
+    ALTER TABLE history ADD COLUMN level INTEGER;",
 ];
 
 const COLUMNS: &str = "id, name, is_on, brightness, reported_at_ms, kind, last_press, reading";
@@ -194,15 +207,29 @@ impl DeviceRepository for SqliteDevices {
         let connection = self.lock();
         let query = format!("SELECT {COLUMNS} FROM devices ORDER BY id");
         let mut statement = connection.prepare(&query).map_err(failed)?;
+        let mut levels = levels_of(&connection, None).map_err(failed)?;
         let devices = statement.query_map([], device_from).map_err(failed)?;
-        devices.collect::<Result<_, _>>().map_err(failed)
+        devices
+            .map(|device| {
+                let device = device?;
+                let levels = levels.remove(device.id()).unwrap_or_default();
+                Ok(device.with_levels(levels))
+            })
+            .collect::<Result<_, _>>()
+            .map_err(failed)
     }
 
     fn find(&self, id: &DeviceId) -> Result<Option<Device>, StorageFailed> {
         let query = format!("SELECT {COLUMNS} FROM devices WHERE id = ?1");
         let connection = self.lock();
         let device = connection.query_row(&query, [id.as_str()], device_from);
-        device.optional().map_err(failed)
+        let Some(device) = device.optional().map_err(failed)? else {
+            return Ok(None);
+        };
+        let mut levels = levels_of(&connection, Some(id)).map_err(failed)?;
+        Ok(Some(
+            device.with_levels(levels.remove(id).unwrap_or_default()),
+        ))
     }
 
     fn save(&self, device: Device) -> Result<(), StorageFailed> {
@@ -234,9 +261,12 @@ impl DeviceRepository for SqliteDevices {
                 None,
                 last.map(|sensed| reading_name(sensed.reading)),
             ),
+            Kind::Climate => (None, None, None, "climate", None, None),
         };
         let reported_at_ms = reported_at.map(millis_since_epoch).transpose()?;
-        self.lock()
+        let mut connection = self.lock();
+        let transaction = connection.transaction().map_err(failed)?;
+        transaction
             .execute(
                 "INSERT INTO devices (id, name, is_on, brightness, reported_at_ms, kind, last_press,
                                       reading)
@@ -261,8 +291,58 @@ impl DeviceRepository for SqliteDevices {
                 ],
             )
             .map_err(failed)?;
-        Ok(())
+        save_levels(&transaction, &device).map_err(failed)?;
+        transaction.commit().map_err(failed)
     }
+}
+
+fn save_levels(connection: &Connection, device: &Device) -> rusqlite::Result<()> {
+    let id = device.id().as_str();
+    connection.execute("DELETE FROM levels WHERE device = ?1", [id])?;
+    for (measure, measured) in device.levels() {
+        connection.execute(
+            "INSERT INTO levels (device, measure, value, noted) VALUES (?1, ?2, ?3, ?4)",
+            params![
+                id,
+                measure.name(),
+                measured.map(|measured| measured.last.tenths()),
+                measured.map(|measured| measured.noted.tenths())
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+fn levels_of(
+    connection: &Connection,
+    device: Option<&DeviceId>,
+) -> rusqlite::Result<HashMap<DeviceId, Levels>> {
+    let mut statement = connection.prepare(
+        "SELECT device, measure, value, noted FROM levels WHERE ?1 IS NULL OR device = ?1",
+    )?;
+    let mut rows = statement.query([device.map(DeviceId::as_str)])?;
+    let mut levels: HashMap<DeviceId, Levels> = HashMap::new();
+    while let Some(row) = rows.next()? {
+        let measure = measure_from(1, &row.get::<_, String>(1)?)?;
+        let measured = match row.get::<_, Option<i64>>(2)? {
+            Some(last) => Some(Measured {
+                last: level_from(2, measure, last)?,
+                noted: level_from(3, measure, row.get(3)?)?,
+            }),
+            None => None,
+        };
+        let device = DeviceId::new(row.get::<_, String>(0)?);
+        levels.entry(device).or_default().insert(measure, measured);
+    }
+    Ok(levels)
+}
+
+pub(crate) fn measure_from(column: usize, name: &str) -> rusqlite::Result<Measure> {
+    Measure::named(name).ok_or_else(|| unknown(column, "measure", name))
+}
+
+pub(crate) fn level_from(column: usize, measure: Measure, tenths: i64) -> rusqlite::Result<Level> {
+    Level::from_tenths(measure, tenths).map_err(|invalid| unreadable(column, invalid))
 }
 
 fn apply_schema_changes(connection: &mut Connection) -> Result<(), StorageFailed> {
@@ -309,6 +389,7 @@ fn device_from(row: &Row) -> rusqlite::Result<Device> {
         "light" => Ok(Device::light(id, name, light_state_from(row)?)),
         "contact" => Ok(Device::sensor(id, name, Sense::Contact, sensed_from(row)?)),
         "motion" => Ok(Device::sensor(id, name, Sense::Motion, sensed_from(row)?)),
+        "climate" => Ok(Device::climate(id, name)),
         "button" => Ok(Device::button(id, name, last_press_from(row)?)),
         kind => Err(unknown(5, "kind", kind)),
     }
@@ -413,9 +494,9 @@ mod tests {
     use application::ports::AutomationRepository;
     use application::{Place, ports::PlaceRepository};
     use domain::{
-        Action, Automation, AutomationId, Brightness, CommandRequest, Condition, Days, LightValue,
-        Location, OnOff, Press, Pressed, Reading, Sense, Sensed, State, SunEvent, SunOffset,
-        TimeOfDay, TimeWindow, Trigger, Weekday,
+        Action, Automation, AutomationId, Brightness, CommandRequest, Condition, Crossing, Days,
+        Level, LightValue, Location, Measure, Measured, OnOff, Press, Pressed, Reading, Sense,
+        Sensed, State, SunEvent, SunOffset, TimeOfDay, TimeWindow, Trigger, Weekday,
     };
     use std::time::{Duration, SystemTime};
     use tempfile::TempDir;
@@ -529,7 +610,7 @@ mod tests {
         let path = folder.path().join("home.db");
         drop(database(&folder));
         let newer = Connection::open(&path).unwrap();
-        newer.pragma_update(None, "user_version", 10).unwrap();
+        newer.pragma_update(None, "user_version", 11).unwrap();
         drop(newer);
 
         let Err(StorageFailed(reason)) = SqliteDevices::open(&path) else {
@@ -537,7 +618,7 @@ mod tests {
         };
 
         let expected =
-            "the database comes from a newer version (schema 10, this version knows up to 9)";
+            "the database comes from a newer version (schema 11, this version knows up to 10)";
         assert_eq!(reason, expected);
     }
 
@@ -577,6 +658,105 @@ mod tests {
             panic!("a door ajar cannot be read");
         };
         let expected = "Conversion error from type Text at index: 7, unknown reading: ajar";
+        assert_eq!(reason, expected);
+    }
+
+    #[test]
+    fn devices_are_kept_with_their_levels() {
+        let folder = TempDir::new().unwrap();
+        let devices = database(&folder);
+        let level = |measure, value| Level::new(measure, value).unwrap();
+        let measured = |last, noted| Some(Measured { last, noted });
+        let bedroom = Device::climate(DeviceId::new("bedroom"), "Bedroom").with_levels(
+            [
+                (
+                    Measure::Temperature,
+                    measured(
+                        level(Measure::Temperature, -3.5),
+                        level(Measure::Temperature, -4.0),
+                    ),
+                ),
+                (Measure::Humidity, None),
+            ]
+            .into(),
+        );
+        let battery = level(Measure::Battery, 12.5);
+        let remote = button("remote", Some(Press::Short))
+            .with_levels([(Measure::Battery, measured(battery, battery))].into());
+        devices.save(bedroom.clone()).unwrap();
+        devices.save(remote.clone()).unwrap();
+
+        let reopened = database(&folder);
+        assert_eq!(reopened.all(), Ok(vec![bedroom.clone(), remote.clone()]));
+        assert_eq!(reopened.find(bedroom.id()), Ok(Some(bedroom)));
+        assert_eq!(reopened.find(remote.id()), Ok(Some(remote)));
+        let without = Device::climate(DeviceId::new("bedroom"), "Bedroom");
+        devices.save(without.clone()).unwrap();
+        assert_eq!(devices.find(without.id()), Ok(Some(without)));
+    }
+
+    #[test]
+    fn a_level_this_version_does_not_understand_is_reported() {
+        let folder = TempDir::new().unwrap();
+        let devices = database(&folder);
+        let battery = Level::new(Measure::Battery, 90.0).unwrap();
+        let levels = [(
+            Measure::Battery,
+            Some(Measured {
+                last: battery,
+                noted: battery,
+            }),
+        )];
+        let remote = button("remote", None).with_levels(levels.into());
+        devices.save(remote.clone()).unwrap();
+        let corrupt = |change: &str| devices.lock().execute(change, []).unwrap();
+        let reason = || {
+            let Err(StorageFailed(reason)) = devices.find(remote.id()) else {
+                panic!("a corrupt level cannot be read");
+            };
+            reason
+        };
+
+        corrupt("UPDATE levels SET noted = -1");
+        let expected = "Conversion error from type Integer at index: 3, \
+                        A battery level must be between 0% and 100%";
+        assert_eq!(reason(), expected);
+        corrupt("UPDATE levels SET noted = 900, measure = 'pressure'");
+        let expected = "Conversion error from type Text at index: 1, unknown measure: pressure";
+        assert_eq!(reason(), expected);
+    }
+
+    #[test]
+    fn automations_triggered_by_a_level_are_kept() {
+        let folder = TempDir::new().unwrap();
+        let devices = database(&folder);
+        let automations = devices.automations();
+        let expecting = |crossing, measure, value| Trigger::Level {
+            device: DeviceId::new("bedroom"),
+            crossing,
+            threshold: Level::new(measure, value).unwrap(),
+        };
+        let automation = on_all(
+            vec![
+                expecting(Crossing::Above, Measure::Temperature, 25.5),
+                expecting(Crossing::Below, Measure::Battery, 15.0),
+            ],
+            &["kitchen"],
+            CommandRequest::TurnOn,
+        );
+
+        let id = automations.add(automation.clone()).unwrap();
+
+        let kept = database(&folder).automations().all();
+        assert_eq!(kept, Ok(vec![(id, automation)]));
+        devices
+            .lock()
+            .execute("UPDATE automation_triggers SET crossing = 'around'", [])
+            .unwrap();
+        let Err(StorageFailed(reason)) = automations.all() else {
+            panic!("a corrupt crossing cannot be read");
+        };
+        let expected = "Conversion error from type Text at index: 10, unknown crossing: around";
         assert_eq!(reason, expected);
     }
 

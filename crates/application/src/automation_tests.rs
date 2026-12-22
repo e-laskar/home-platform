@@ -2,13 +2,14 @@ use super::*;
 use crate::history_fake::{FailingHistory, MemoryHistory};
 use crate::{Announced, Announcement};
 use domain::{
-    Action, Automation, AutomationId, Brightness, Command, CommandRequest, Condition, Date, Days,
-    Kind, LocalMoment, Location, OnOff, Press, Reading, Sense, SunEvent, SunOffset, TimeOfDay,
-    TimeWindow, Trigger, Weekday, sun_time_in_utc_minutes,
+    Action, Automation, AutomationId, Brightness, Command, CommandRequest, Condition, Crossing,
+    Date, Days, Kind, Level, LocalMoment, Location, Measure, Moved, OnOff, Press, Reading, Sense,
+    SunEvent, SunOffset, TimeOfDay, TimeWindow, Trigger, Weekday, sun_time_in_utc_minutes,
 };
 use domain::{Cause, Change, Entry, Retention};
 use ports::{AutomationRepository, BoxFuture, Calendar, History, HistoryQuery, PlaceRepository};
 use std::{
+    collections::BTreeMap,
     future::Future,
     pin::pin,
     task::{Context, Poll, Waker},
@@ -1052,6 +1053,7 @@ fn a_history_that_cannot_be_kept_is_reported() {
 
 fn announced_light(id: &str, name: &str, value: LightValue) -> Announcement {
     Announcement {
+        levels: BTreeMap::new(),
         id: DeviceId::new(id),
         name: name.into(),
         kind: Announced::Light(value),
@@ -1083,6 +1085,7 @@ fn a_device_the_home_does_not_know_is_kept_with_its_announced_name_and_state() {
     assert_eq!(porch, expected);
     assert_eq!(device_named(&fixture, "porch"), expected);
     let gate = Announcement {
+        levels: BTreeMap::new(),
         id: DeviceId::new("gate-button"),
         name: "Gate button".into(),
         kind: Announced::Button,
@@ -1151,6 +1154,7 @@ fn a_known_device_announced_as_it_is_kept_changes_nothing() {
         .announce(announced_light("kitchen", "Kitchen", off))
         .unwrap();
     let button = Announcement {
+        levels: BTreeMap::new(),
         id: hall_button,
         name: "Doorbell".into(),
         kind: Announced::Button,
@@ -1171,6 +1175,7 @@ fn a_device_announced_as_another_kind_is_replaced_and_keeps_its_name() {
         .announce(announced_light("hall-button", "Hall lamp", on_at(None)))
         .unwrap();
     let kitchen = Announcement {
+        levels: BTreeMap::new(),
         id: DeviceId::new("kitchen"),
         name: "Kitchen button".into(),
         kind: Announced::Button,
@@ -1216,6 +1221,7 @@ fn a_device_announced_with_a_name_out_of_range_is_refused() {
 
 fn front_door(reading: Option<Reading>) -> Announcement {
     Announcement {
+        levels: BTreeMap::new(),
         id: DeviceId::new("front-door"),
         name: "Front door".into(),
         kind: Announced::Sensor {
@@ -1324,4 +1330,122 @@ fn an_automation_expects_only_what_its_sensor_reports() {
             .add_automation(expecting(Reading::Open))
             .is_ok()
     );
+}
+
+fn degrees(value: f64) -> Level {
+    Level::new(Measure::Temperature, value).unwrap()
+}
+
+fn battery(value: f64) -> Level {
+    Level::new(Measure::Battery, value).unwrap()
+}
+
+fn bedroom(levels: &[(Measure, Option<Level>)]) -> Announcement {
+    Announcement {
+        id: DeviceId::new("bedroom"),
+        name: "Bedroom".into(),
+        kind: Announced::Climate,
+        levels: levels.iter().copied().collect(),
+    }
+}
+
+#[test]
+fn an_announced_device_keeps_the_levels_the_home_knows() {
+    let fixture = fixture();
+    let id = DeviceId::new("bedroom");
+    let unknown = bedroom(&[(Measure::Temperature, None), (Measure::Battery, None)]);
+    let appeared = Event::Appeared { device: id.clone() };
+    fixture.home.announce(unknown.clone()).unwrap();
+    assert_eq!(events_of(&fixture), [appeared.clone()]);
+    fixture
+        .home
+        .record_levels(&id, vec![degrees(21.5)])
+        .unwrap();
+
+    let again = fixture.home.announce(unknown).unwrap();
+
+    assert_eq!(again.level(Measure::Temperature), Some(degrees(21.5)));
+    assert_eq!(again.kind(), Kind::Climate);
+    assert_eq!(events_of(&fixture).len(), 2);
+    let known = bedroom(&[(Measure::Temperature, Some(degrees(19.0)))]);
+    let known = fixture.home.announce(known).unwrap();
+    assert_eq!(known.level(Measure::Temperature), Some(degrees(19.0)));
+    assert!(!known.measures(Measure::Battery));
+    let events = events_of(&fixture);
+    assert_eq!(events[2], appeared);
+    assert!(matches!(events[3], Event::Measured { .. }));
+    assert_eq!(events.len(), 4);
+}
+
+#[test]
+fn recording_levels_tells_which_ones_moved() {
+    let fixture = fixture();
+    let id = DeviceId::new("bedroom");
+    let known = [(Measure::Temperature, None), (Measure::Battery, None)];
+    fixture.home.announce(bedroom(&known)).unwrap();
+    let told = |levels| fixture.home.record_levels(&id, levels);
+    let moved = |from, to| Moved {
+        device: id.clone(),
+        from,
+        to,
+    };
+
+    assert_eq!(told(vec![degrees(20.0), battery(90.0)]), Ok(vec![]));
+    let before = events_of(&fixture).len();
+    assert_eq!(told(vec![degrees(20.0), battery(90.0)]), Ok(vec![]));
+    assert_eq!(events_of(&fixture).len(), before);
+    assert_eq!(
+        told(vec![degrees(20.5), battery(90.0)]),
+        Ok(vec![moved(degrees(20.0), degrees(20.5))])
+    );
+    assert_eq!(
+        told(vec![degrees(22.0), battery(80.0)]),
+        Ok(vec![
+            moved(degrees(20.5), degrees(22.0)),
+            moved(battery(90.0), battery(80.0))
+        ])
+    );
+    let humidity = Level::new(Measure::Humidity, 50.0).unwrap();
+    let refused = told(vec![humidity]);
+    assert!(matches!(refused, Err(Error::NotSupported { .. })));
+    let told: Vec<_> = kept(&fixture, &everything(10))
+        .into_iter()
+        .map(|entry| entry.change)
+        .collect();
+    assert_eq!(
+        told,
+        [battery(80.0), degrees(22.0), battery(90.0), degrees(20.0)].map(Change::Level)
+    );
+}
+
+#[test]
+fn an_automation_runs_when_a_level_crosses_its_threshold() {
+    let fixture = fixture();
+    let device = DeviceId::new("bedroom");
+    let measured = [(Measure::Temperature, None)];
+    fixture.home.announce(bedroom(&measured)).unwrap();
+    let trigger = Trigger::Level {
+        device: device.clone(),
+        crossing: Crossing::Above,
+        threshold: degrees(25.0),
+    };
+    let automation = timed(trigger, "kitchen", CommandRequest::TurnOn);
+    fixture.home.add_automation(automation).unwrap();
+    let moved = |from, to| Moved {
+        device: device.clone(),
+        from: degrees(from),
+        to: degrees(to),
+    };
+
+    assert_eq!(
+        run(fixture.home.run_crossed_automations(&moved(20.0, 25.0))),
+        []
+    );
+    assert!(sent_by(&fixture).is_empty());
+    assert_eq!(
+        run(fixture.home.run_crossed_automations(&moved(25.0, 26.0))),
+        []
+    );
+    let kitchen_on = (DeviceId::new("kitchen"), Command::TurnOn);
+    assert_eq!(sent_by(&fixture), [kitchen_on]);
 }

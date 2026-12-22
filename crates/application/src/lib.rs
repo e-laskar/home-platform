@@ -7,15 +7,16 @@ pub use access::{Access, AccessError, Token};
 
 use domain::{
     Automation, AutomationId, AutomationRefusal, Cause, CommandRequest, Condition, Device,
-    DeviceId, Entry, Event, InvalidBrightness, InvalidName, Kind, LightValue, LocalMoment,
-    Location, Press, Pressed, Reading, Refusal, Retention, Sense, Sensed, State, Trigger,
-    checked_name,
+    DeviceId, Entry, Event, InvalidBrightness, InvalidName, Kind, Level, LightValue, LocalMoment,
+    Location, Measure, Moved, Press, Pressed, Reading, Refusal, Retention, Sense, Sensed, State,
+    Trigger, checked_name,
 };
 use ports::{
     AutomationRepository, Calendar, Clock, DeviceGateway, DeviceRepository, EventPublisher,
     History, HistoryQuery, NoResponse, PlaceRepository, StorageFailed,
 };
 use std::{
+    collections::BTreeMap,
     fmt,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::SystemTime,
@@ -26,6 +27,7 @@ pub struct Announcement {
     pub id: DeviceId,
     pub name: String,
     pub kind: Announced,
+    pub levels: BTreeMap<Measure, Option<Level>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,6 +38,7 @@ pub enum Announced {
         sense: Sense,
         reading: Option<Reading>,
     },
+    Climate,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -196,7 +199,12 @@ impl Home {
     }
 
     pub fn announce(&self, announcement: Announcement) -> Result<Device, Error> {
-        let Announcement { id, name, kind } = announcement;
+        let Announcement {
+            id,
+            name,
+            kind,
+            levels,
+        } = announcement;
         let name = checked_name(&name).map_err(Error::InvalidName)?;
         let _guard = self.lock_recording();
         let stored = self.devices.find(&id)?;
@@ -205,48 +213,43 @@ impl Home {
             .map_or(name, |device| device.name())
             .to_owned();
         let now = self.clock.now();
-        match (stored, kind) {
-            (Some(mut device), Announced::Light(value))
-                if matches!(device.kind(), Kind::Light(_)) =>
-            {
-                let reported = State {
-                    value,
-                    reported_at: now,
-                };
-                let event = device
-                    .record(reported)
-                    .map_err(|refusal| refused(&device, refusal))?;
-                self.save_and_publish(device, event, Cause::Device)
+        let known = stored.filter(|device| announced_as(device.kind(), kind));
+        let is_new = known.is_none();
+        let mut device = known.unwrap_or_else(|| match kind {
+            Announced::Light(value) => {
+                let reported_at = now;
+                Device::light(id.clone(), name, State { value, reported_at })
             }
-            (Some(device), Announced::Button) if matches!(device.kind(), Kind::Button(_)) => {
-                Ok(device)
+            Announced::Button => Device::button(id.clone(), name, None),
+            Announced::Sensor { sense, reading } => {
+                let last = reading.map(|reading| Sensed { reading, at: now });
+                Device::sensor(id.clone(), name, sense, last)
             }
-            (Some(mut device), Announced::Sensor { sense, reading }) if matches!(device.kind(), Kind::Sensor { sense: known, .. } if known == sense) =>
-            {
-                let Some(reading) = reading else {
-                    return Ok(device);
-                };
-                let event = device
-                    .record_reading(Sensed { reading, at: now })
-                    .map_err(|refusal| refused(&device, refusal))?;
-                self.save_and_publish(device, event, Cause::Device)
-            }
-            (_, kind) => {
-                let device = match kind {
-                    Announced::Light(value) => {
-                        let reported_at = now;
-                        Device::light(id.clone(), name, State { value, reported_at })
-                    }
-                    Announced::Button => Device::button(id.clone(), name, None),
-                    Announced::Sensor { sense, reading } => {
-                        let last = reading.map(|reading| Sensed { reading, at: now });
-                        Device::sensor(id.clone(), name, sense, last)
-                    }
-                };
-                let appeared = Event::Appeared { device: id };
-                self.save_and_publish(device, Some(appeared), Cause::Device)
-            }
+            Announced::Climate => Device::climate(id.clone(), name),
+        });
+        let recorded = match kind {
+            Announced::Light(value) => device.record(State {
+                value,
+                reported_at: now,
+            }),
+            Announced::Sensor {
+                reading: Some(reading),
+                ..
+            } => device.record_reading(Sensed { reading, at: now }),
+            Announced::Button | Announced::Sensor { .. } | Announced::Climate => Ok(None),
+        };
+        let recorded = recorded.map_err(|refusal| refused(&device, refusal))?;
+        let mut events: Vec<Event> = recorded.into_iter().collect();
+        if device.declare(levels.keys().copied()) || is_new {
+            events.push(Event::Appeared { device: id });
         }
+        for level in levels.into_values().flatten() {
+            let measured = device
+                .record_level(level, now)
+                .map_err(|refusal| refused(&device, refusal))?;
+            events.extend(measured);
+        }
+        self.save_and_publish(device, events, Cause::Device)
     }
 
     pub fn record_press(&self, id: &DeviceId, press: Press) -> Result<Device, Error> {
@@ -275,6 +278,30 @@ impl Home {
         let changed = event.is_some();
         self.save_and_publish(device, event, Cause::Device)?;
         Ok(changed)
+    }
+
+    pub fn record_levels(&self, id: &DeviceId, levels: Vec<Level>) -> Result<Vec<Moved>, Error> {
+        let _guard = self.lock_recording();
+        let mut device = self.find(id)?;
+        let now = self.clock.now();
+        let mut events = Vec::new();
+        let mut moves = Vec::new();
+        for level in levels {
+            let known = device.level(level.measure());
+            let measured = device
+                .record_level(level, now)
+                .map_err(|refusal| refused(&device, refusal))?;
+            if let Some(event) = measured {
+                events.push(event);
+                moves.extend(known.map(|from| Moved {
+                    device: id.clone(),
+                    from,
+                    to: level,
+                }));
+            }
+        }
+        self.save_and_publish(device, events, Cause::Device)?;
+        Ok(moves)
     }
 
     pub fn history(&self, query: &HistoryQuery) -> Result<Vec<(u64, Entry)>, Error> {
@@ -348,6 +375,13 @@ impl Home {
         .await
     }
 
+    pub async fn run_crossed_automations(&self, moved: &Moved) -> Vec<Error> {
+        self.run_at(self.clock.now(), |automation, _, _| {
+            automation.is_crossed_by(moved)
+        })
+        .await
+    }
+
     pub async fn run_due_automations(&self, at: SystemTime) -> Vec<Error> {
         self.run_at(at, |automation, moment, location| {
             automation.is_due_at(moment, location)
@@ -375,7 +409,7 @@ impl Home {
                 .find(|device| device.id() == id)
                 .and_then(|device| match device.kind() {
                     Kind::Light(state) => Some(state.value.on_off),
-                    Kind::Button(_) | Kind::Sensor { .. } => None,
+                    Kind::Button(_) | Kind::Sensor { .. } | Kind::Climate => None,
                 })
         };
         let mut failures = Vec::new();
@@ -460,12 +494,12 @@ impl Home {
     fn save_and_publish(
         &self,
         device: Device,
-        event: Option<Event>,
+        events: impl IntoIterator<Item = Event>,
         cause: Cause,
     ) -> Result<Device, Error> {
         self.devices.save(device.clone())?;
-        if let Some(event) = event {
-            if let Some(entry) = Entry::of(&event, cause) {
+        for event in events {
+            if let Some(entry) = Entry::of(&event, cause.clone()) {
                 self.history.record(entry)?;
             }
             self.events.publish(event);
@@ -477,6 +511,16 @@ impl Home {
         self.devices
             .find(id)?
             .ok_or_else(|| Error::UnknownDevice(id.clone()))
+    }
+}
+
+fn announced_as(known: Kind, announced: Announced) -> bool {
+    match (known, announced) {
+        (Kind::Light(_), Announced::Light(_))
+        | (Kind::Button(_), Announced::Button)
+        | (Kind::Climate, Announced::Climate) => true,
+        (Kind::Sensor { sense: known, .. }, Announced::Sensor { sense, .. }) => known == sense,
+        _ => false,
     }
 }
 
