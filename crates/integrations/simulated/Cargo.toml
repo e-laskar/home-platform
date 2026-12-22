@@ -1,5 +1,5 @@
 [package]
-name = "adapter-simulated"
+name = "simulated-integration"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,5 +9,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-application.workspace = true
-domain.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile = "3.27.0"

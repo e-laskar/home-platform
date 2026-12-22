@@ -40,7 +40,8 @@ fn install(folder: &Path, name: &str, body: &str) {
 
 fn started(folder: &Path, timing: Timing) -> (Integrations, UnboundedReceiver<Report>) {
     let (reports, received) = unbounded_channel();
-    let integrations = Integrations::start(folder, timing, move |report| {
+    let data = folder.join("data");
+    let integrations = Integrations::start(folder, &data, timing, move |report| {
         let _ = reports.send(report);
     });
     (integrations, received)
@@ -133,6 +134,27 @@ for message in messages(): pass
         assert!(integrations.owns(&id(device)), "{device}");
     }
     assert!(!integrations.owns(&id("kitchen")));
+}
+
+#[tokio::test]
+async fn each_integration_runs_in_a_data_folder_of_its_own_kept_across_starts() {
+    let folder = TempDir::new().unwrap();
+    install(
+        folder.path(),
+        "keeper",
+        r#"import os
+with open("kept.txt", "a") as kept:
+    kept.write(os.path.basename(os.getcwd()) + "\n")
+send({"type": "hello", "devices": [light("porch", "Porch", False)]})
+"#,
+    );
+    let (_integrations, mut reports) = started(folder.path(), QUICK);
+
+    next(&mut reports).await;
+    next(&mut reports).await;
+
+    let kept = fs::read_to_string(folder.path().join("data/keeper/kept.txt")).unwrap();
+    assert!(kept.starts_with("keeper\nkeeper\n"), "{kept}");
 }
 
 #[tokio::test]

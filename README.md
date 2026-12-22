@@ -2,7 +2,7 @@
 
 Local-first home automation. It runs on your own server or Raspberry Pi and sends nothing to the cloud.
 
-Status: step 5 of the [roadmap](docs/roadmap.md), integrations as separate programs, in progress: the server runs them, and the simulated devices become one next. Two simulated lights are controlled and renamed from the dashboard, one can be dimmed, and they are remembered across restarts. A simulated button reports short, double and long presses, and automations created from the dashboard turn lights on, off or to a brightness when it is pressed, at a time of day, or before or after sunrise or sunset at the home's location. Conditions limit them to a time window, a light's state or some days of the week. A History page lists what happened to each device and what caused it: the dashboard, an automation or the device itself.
+Status: step 5 of the [roadmap](docs/roadmap.md) done: devices come from integrations, programs of their own that the server runs; step 6, a first real integration on a Raspberry Pi, comes next. Two simulated lights are controlled and renamed from the dashboard, one can be dimmed, and they are remembered across restarts. A simulated button reports short, double and long presses, and automations created from the dashboard turn lights on, off or to a brightness when it is pressed, at a time of day, or before or after sunrise or sunset at the home's location. Conditions limit them to a time window, a light's state or some days of the week. A History page lists what happened to each device and what caused it: the dashboard, an automation or the device itself.
 
 ## Run
 
@@ -10,8 +10,12 @@ You need Rust, a C toolchain (`sudo apt install build-essential` on Debian or Ub
 
 ```bash
 (cd web && npm ci && npm run build)
+cargo build -p server
+mkdir -p integrations && ln -sf ../target/debug/simulated integrations/
 cargo run -p server
 ```
+
+The second line also builds `simulated`, the integration of the simulated lights and button, and the third installs it.
 
 Open <http://127.0.0.1:8080>. There is no login yet, so the server only listens on this machine.
 Change that with `HOME_PLATFORM_ADDR`, at your own risk. `HOME_PLATFORM_WEB` sets the dashboard folder.
@@ -21,6 +25,8 @@ Devices are kept in `home-platform.db`, in the folder the server starts from. `H
 The history is kept for 30 days, so the SD card of a Raspberry Pi does not fill up. `HOME_PLATFORM_HISTORY_DAYS` sets between 1 and 3650 days.
 
 The server runs every executable in the `integrations` folder, in the folder the server starts from, or in the folder `HOME_PLATFORM_INTEGRATIONS` names. An integration brings devices to the home, and can be written in any language: [the integration protocol](docs/integration-protocol.md) says what it reads and writes. [`testing/integrations/porch`](testing/integrations/porch) is a small one in Python.
+
+Each integration runs in a folder of its own under `integration-data`, next to the database, where it can keep what it needs. The simulated integration keeps the state of its lights there.
 
 Act on the simulated light from outside the dashboard:
 
@@ -61,8 +67,9 @@ CI mutates the changed Rust lines of each pull request, all Rust code on `main`,
 
 - `crates/domain`: business rules, no I/O
 - `crates/application`: use cases and ports
-- `crates/adapters`: HTTP, SQLite storage, simulated lights
-- `crates/server`: wires everything into one binary
+- `crates/adapters`: HTTP, SQLite storage, integrations
+- `crates/integrations`: integrations, such as the simulated lights and button
+- `crates/server`: wires everything into the `server` binary, and builds the `simulated` integration
 - `web`: Svelte dashboard
 - `docs`: [glossary](docs/glossary.md) and decision records
 

@@ -1,7 +1,7 @@
 //! Starts the real executable in a container, with the system libraries it was built against, and calls its REST API.
 
 use serde_json::{Value, json};
-use std::{path::Path, process::Command};
+use std::{path::Path, process::Command, time::Duration};
 use testcontainers::{
     ContainerAsync, ContainerRequest, GenericBuildableImage, GenericImage, ImageExt,
     core::{IntoContainerPort, WaitFor, wait::ExitWaitStrategy},
@@ -11,6 +11,7 @@ use tokio::sync::OnceCell;
 
 const PORT: u16 = 8080;
 const BINARY: &str = env!("CARGO_BIN_EXE_server");
+const SIMULATED: &str = env!("CARGO_BIN_EXE_simulated");
 
 async fn empty_image() -> GenericImage {
     static IMAGE: OnceCell<GenericImage> = OnceCell::const_new();
@@ -53,6 +54,10 @@ fn with_the_built_server(image: GenericImage) -> ContainerRequest<GenericImage> 
     let web = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/web");
     let request = image
         .with_copy_to("/usr/local/bin/server", Path::new(BINARY).to_owned())
+        .with_copy_to(
+            "/data/integrations/simulated",
+            Path::new(SIMULATED).to_owned(),
+        )
         .with_copy_to("/web", Path::new(web).to_owned())
         .with_env_var("LD_LIBRARY_PATH", folders.join(":"));
     libraries.iter().fold(request, |request, library| {
@@ -77,7 +82,28 @@ impl Server {
             .expect("the server container starts");
         let port = container.get_host_port_ipv4(PORT).await.unwrap();
         let url = format!("http://127.0.0.1:{port}");
-        Self { container, url }
+        let server = Self { container, url };
+        server.wait_for_the_simulated_devices().await;
+        server
+    }
+
+    async fn wait_for_the_simulated_devices(&self) {
+        let devices = format!("{}/api/devices", self.url);
+        let announced = async {
+            while !reqwest::get(&devices)
+                .await
+                .unwrap()
+                .text()
+                .await
+                .unwrap()
+                .contains("hall-button")
+            {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), announced)
+            .await
+            .expect("the simulated integration announces its devices");
     }
 
     async fn output(&self) -> String {
@@ -242,7 +268,7 @@ async fn it_says_how_long_it_keeps_the_history() {
 }
 
 #[tokio::test]
-async fn it_explains_a_simulated_action_it_does_not_understand() {
+async fn it_passes_on_why_an_integration_cannot_simulate_an_action() {
     let server = Server::start().await;
 
     let response = reqwest::Client::new()
@@ -253,18 +279,18 @@ async fn it_explains_a_simulated_action_it_does_not_understand() {
         .unwrap();
 
     assert_eq!(response.status().as_u16(), 422);
-    let expected = json!({ "message": "This action is not understood" });
+    let expected = json!({ "message": "kitchen cannot simulate fly" });
     assert_eq!(response.json::<Value>().await.unwrap(), expected);
 }
 
 #[tokio::test]
-async fn it_says_when_it_has_no_integrations_to_run() {
+async fn it_says_which_integrations_it_runs() {
     let server = Server::start().await;
 
     let output = server.output().await;
     assert_eq!(
         output.lines().nth(2),
-        Some("No integrations in /data/integrations")
+        Some("Running the integration simulated")
     );
 }
 

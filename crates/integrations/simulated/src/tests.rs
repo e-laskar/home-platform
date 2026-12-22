@@ -1,0 +1,252 @@
+use super::*;
+use serde_json::json;
+use std::{fs, io::Cursor};
+use tempfile::TempDir;
+
+fn said(folder: &TempDir, heard: &[Value]) -> Vec<Value> {
+    let input: String = heard.iter().map(|message| format!("{message}\n")).collect();
+    let mut output = Vec::new();
+    run(
+        Cursor::new(input),
+        &mut output,
+        &folder.path().join("lights.json"),
+    )
+    .unwrap();
+    let output = String::from_utf8(output).unwrap();
+    output
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+fn hello(kitchen: Value, living_room: Value) -> Value {
+    json!({ "type": "hello", "devices": [
+        { "id": "kitchen", "name": "Kitchen", "kind": "light", "state": kitchen },
+        { "id": "living-room", "name": "Living room", "kind": "light", "state": living_room },
+        { "id": "hall-button", "name": "Hall button", "kind": "button" }
+    ]})
+}
+
+fn state(on: bool, brightness: Option<u8>) -> Value {
+    json!({ "on": on, "brightness": brightness })
+}
+
+fn command(id: u64, device: &str, command: Value) -> Value {
+    json!({ "id": id, "type": "command", "device": device, "command": command })
+}
+
+fn simulate(id: u64, device: &str, action: Value) -> Value {
+    json!({ "id": id, "type": "simulate", "device": device, "action": action })
+}
+
+fn confirmed(id: u64, state: Value) -> Value {
+    json!({ "id": id, "type": "confirmed", "state": state })
+}
+
+fn done(id: u64) -> Value {
+    json!({ "id": id, "type": "done" })
+}
+
+fn failed(id: u64, reason: &str) -> Value {
+    json!({ "id": id, "type": "failed", "reason": reason })
+}
+
+#[test]
+fn it_announces_two_lights_off_and_a_button_the_first_time() {
+    let folder = TempDir::new().unwrap();
+
+    assert_eq!(
+        said(&folder, &[]),
+        [hello(state(false, None), state(false, Some(100)))]
+    );
+}
+
+#[test]
+fn commands_are_confirmed_and_the_lights_are_kept_for_the_next_start() {
+    let folder = TempDir::new().unwrap();
+
+    let first = said(
+        &folder,
+        &[
+            command(1, "kitchen", json!({ "type": "turn_on" })),
+            command(
+                2,
+                "living-room",
+                json!({ "type": "set_brightness", "percent": 40 }),
+            ),
+            command(3, "living-room", json!({ "type": "turn_off" })),
+            command(4, "living-room", json!({ "type": "turn_on" })),
+        ],
+    );
+
+    assert_eq!(
+        first[1..],
+        [
+            confirmed(1, state(true, None)),
+            confirmed(2, state(true, Some(40))),
+            confirmed(3, state(false, Some(40))),
+            confirmed(4, state(true, Some(40))),
+        ]
+    );
+    assert_eq!(
+        said(&folder, &[]),
+        [hello(state(true, None), state(true, Some(40)))]
+    );
+}
+
+#[test]
+fn a_switch_on_the_wall_is_reported_and_kept() {
+    let folder = TempDir::new().unwrap();
+
+    let switched = said(
+        &folder,
+        &[
+            simulate(
+                1,
+                "kitchen",
+                json!({ "type": "switch_at_wall", "on": true }),
+            ),
+            simulate(
+                2,
+                "living-room",
+                json!({ "type": "switch_at_wall", "on": true }),
+            ),
+        ],
+    );
+
+    assert_eq!(
+        switched[1..],
+        [
+            done(1),
+            json!({ "type": "state", "device": "kitchen", "state": state(true, None) }),
+            done(2),
+            json!({ "type": "state", "device": "living-room", "state": state(true, Some(100)) }),
+        ]
+    );
+    assert_eq!(
+        said(&folder, &[]),
+        [hello(state(true, None), state(true, Some(100)))]
+    );
+}
+
+#[test]
+fn a_light_out_of_reach_answers_nothing_reports_nothing_and_comes_back() {
+    let folder = TempDir::new().unwrap();
+    let reachable = |id, reachable| {
+        simulate(
+            id,
+            "kitchen",
+            json!({ "type": "set_reachable", "reachable": reachable }),
+        )
+    };
+
+    let heard = said(
+        &folder,
+        &[
+            reachable(1, false),
+            command(2, "kitchen", json!({ "type": "turn_on" })),
+            simulate(
+                3,
+                "kitchen",
+                json!({ "type": "switch_at_wall", "on": true }),
+            ),
+            reachable(4, true),
+            command(5, "kitchen", json!({ "type": "turn_off" })),
+        ],
+    );
+
+    assert_eq!(
+        heard[1..],
+        [
+            done(1),
+            failed(2, "Kitchen did not answer"),
+            done(3),
+            done(4),
+            confirmed(5, state(false, None)),
+        ]
+    );
+}
+
+#[test]
+fn the_button_reports_each_press() {
+    let folder = TempDir::new().unwrap();
+    let press = |id, press| {
+        simulate(
+            id,
+            "hall-button",
+            json!({ "type": "press", "press": press }),
+        )
+    };
+
+    let heard = said(
+        &folder,
+        &[press(1, "short"), press(2, "double"), press(3, "long")],
+    );
+
+    let pressed = |press| json!({ "type": "pressed", "device": "hall-button", "press": press });
+    assert_eq!(
+        heard[1..],
+        [
+            done(1),
+            pressed("short"),
+            done(2),
+            pressed("double"),
+            done(3),
+            pressed("long")
+        ]
+    );
+}
+
+#[test]
+fn what_a_device_cannot_do_fails_and_what_is_not_understood_is_ignored() {
+    let folder = TempDir::new().unwrap();
+
+    let heard = said(
+        &folder,
+        &[
+            simulate(1, "kitchen", json!({ "type": "press", "press": "short" })),
+            simulate(
+                2,
+                "hall-button",
+                json!({ "type": "switch_at_wall", "on": true }),
+            ),
+            simulate(3, "attic", json!({ "type": "switch_at_wall", "on": true })),
+            simulate(4, "kitchen", json!({ "type": "fly" })),
+            command(5, "hall-button", json!({ "type": "turn_on" })),
+            command(6, "attic", json!({ "type": "turn_on" })),
+            command(
+                8,
+                "kitchen",
+                json!({ "type": "set_brightness", "percent": 50 }),
+            ),
+            json!({ "type": "weather" }),
+            json!("not an object"),
+            command(7, "kitchen", json!({ "type": "turn_on" })),
+        ],
+    );
+
+    assert_eq!(
+        heard[1..],
+        [
+            failed(1, "kitchen cannot simulate press"),
+            failed(2, "hall-button cannot simulate switch_at_wall"),
+            failed(3, "attic cannot simulate switch_at_wall"),
+            failed(4, "kitchen cannot simulate fly"),
+            failed(5, "hall-button is not a light"),
+            failed(6, "attic is not a light"),
+            failed(8, "kitchen cannot be dimmed"),
+            confirmed(7, state(true, None)),
+        ]
+    );
+}
+
+#[test]
+fn lights_that_cannot_be_read_back_start_off() {
+    let folder = TempDir::new().unwrap();
+    fs::write(folder.path().join("lights.json"), "{ not json").unwrap();
+
+    assert_eq!(
+        said(&folder, &[]),
+        [hello(state(false, None), state(false, Some(100)))]
+    );
+}

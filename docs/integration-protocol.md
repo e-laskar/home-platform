@@ -66,6 +66,10 @@ When something changes without a command, the integration says so:
 
 `press` is `short`, `double` or `long`. A press runs the automations it triggers.
 
+## Data
+
+Each integration starts in a folder of its own, `integration-data/<its name>` next to the database, created for it and kept across restarts. The simulated integration keeps the state of its lights there.
+
 ## Simulating
 
 For tests and development, `POST /api/simulator/{device}` asks the integration of the device to act as if something happened at the device:

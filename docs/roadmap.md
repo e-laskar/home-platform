@@ -6,9 +6,9 @@ Each step ends with something a user can try from the dashboard. Steps are done 
 |---|---|---|
 | 1 | Control a simulated light from the dashboard | Done |
 | 2 | Brightness, storage, device names | Done |
-| 3 | Switches and automations | In progress |
-| 4 | History | Planned |
-| 5 | Integrations as separate programs | Planned |
+| 3 | Switches and automations | Done |
+| 4 | History | Done |
+| 5 | Integrations as separate programs | Done |
 | 6 | A first real integration, on a Raspberry Pi | Planned |
 | 7 | Login and sandboxed integrations | Planned |
 | 8 | Sensors | Planned |
@@ -36,7 +36,7 @@ Device events are kept in SQLite with their cause, the dashboard, an automation 
 
 ## 5. Integrations as separate programs
 
-Integrations run as separate processes and speak a documented JSON protocol ([ADR 0004](adr/0004-integrations-as-processes.md)). When an integration starts, it reports the actual state of its devices, which replaces the stored one. The simulated lights become the first integration.
+Integrations run as separate processes and speak a documented JSON protocol ([ADR 0004](adr/0004-integrations-as-processes.md)). When an integration starts, it reports the actual state of its devices, which replaces the stored one. The simulated lights become the first integration. Done: [the integration protocol](integration-protocol.md) says what an integration reads and writes, and each one keeps its own data in a folder of its own.
 
 ## 6. A first real integration, on a Raspberry Pi
 

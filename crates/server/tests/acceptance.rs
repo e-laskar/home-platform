@@ -4,7 +4,11 @@
 use cucumber::{World as _, given, then, when};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
-use std::{path::PathBuf, time::Duration};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 use tempfile::TempDir;
 use tokio::{
     net::{TcpListener, TcpStream},
@@ -29,7 +33,15 @@ struct World {
     storage: Option<TempDir>,
     automation: Option<u64>,
     automation_sentence: String,
-    integrations: Option<PathBuf>,
+    with_porch: bool,
+}
+
+fn install(folder: &Path, name: &str, program: &Path) {
+    fs::create_dir_all(folder).unwrap();
+    let installed = folder.join(name);
+    if !installed.exists() {
+        std::os::unix::fs::symlink(program, installed).unwrap();
+    }
 }
 
 impl World {
@@ -37,18 +49,52 @@ impl World {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         self.address = listener.local_addr().unwrap().to_string();
         let storage = self.storage.get_or_insert_with(|| TempDir::new().unwrap());
+        let integrations = storage.path().join("integrations");
+        install(
+            &integrations,
+            "simulated",
+            Path::new(env!("CARGO_BIN_EXE_simulated")),
+        );
+        if self.with_porch {
+            let porch = concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../testing/integrations/porch"
+            );
+            install(&integrations, "porch", Path::new(porch));
+        }
         let settings = server::Settings {
             dashboard: PathBuf::from("no-dashboard-files"),
             database: storage.path().join("home.db"),
-            integrations: self
-                .integrations
-                .clone()
-                .unwrap_or_else(|| storage.path().join("no-integrations")),
+            integrations,
             retention: domain::Retention::DEFAULT,
         };
         let app = server::app(&settings).unwrap().router;
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         self.server = Some(server);
+        self.wait_for_the_simulated_devices().await;
+    }
+
+    async fn wait_for_the_simulated_devices(&self) {
+        let announced = async {
+            loop {
+                let (_, devices) = self
+                    .send(reqwest::Method::GET, "/api/devices", Value::Null)
+                    .await;
+                let ids: Vec<_> = devices
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|device| &device["id"])
+                    .collect();
+                if ids.contains(&&json!("hall-button")) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        timeout(Duration::from_secs(10), announced)
+            .await
+            .expect("the simulated integration announces its devices");
     }
 
     async fn restart_server(&mut self) {
@@ -545,8 +591,7 @@ async fn shown_as_never_pressed(world: &mut World, name: String) {
 
 #[given("the porch integration is installed")]
 async fn porch_integration_installed(world: &mut World) {
-    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testing/integrations");
-    world.integrations = Some(PathBuf::from(folder));
+    world.with_porch = true;
     world.start_server().await;
     world.open_dashboard().await;
     while world.listed("Porch").is_none() || world.listed("Gate button").is_none() {

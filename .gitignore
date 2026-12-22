@@ -9,3 +9,5 @@ node_modules/
 /mutants.out*/
 /.idea/
 /home-platform.db*
+/integrations/
+/integration-data/
