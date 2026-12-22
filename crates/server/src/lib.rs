@@ -1,10 +1,12 @@
 //! Wires the adapters to the application.
 
 mod calendar;
+mod gateway;
 mod schedule;
 mod simulator;
 
 use adapter_http::LiveFeed;
+use adapter_integrations::{Integrations, Timing};
 use adapter_simulated::{Report, SimulatedDevices};
 use adapter_sqlite::SqliteDevices;
 use application::{
@@ -42,7 +44,12 @@ pub struct Settings {
     pub retention: Retention,
 }
 
-pub fn app(settings: &Settings) -> Result<Router, StorageFailed> {
+pub struct Started {
+    pub router: Router,
+    pub integrations: Vec<String>,
+}
+
+pub fn app(settings: &Settings) -> Result<Started, StorageFailed> {
     let retention = settings.retention;
     let devices = SqliteDevices::open(&settings.database)?;
     for device in simulated_devices() {
@@ -54,6 +61,15 @@ pub fn app(settings: &Settings) -> Result<Router, StorageFailed> {
     let (simulated, reports) = SimulatedDevices::new(lights, buttons);
 
     let simulated = Arc::new(simulated);
+    let (integration_reports, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    let integrations =
+        Integrations::start(&settings.integrations, Timing::DEFAULT, move |report| {
+            let _ = integration_reports.send(report);
+        });
+    let gateway = gateway::Gateway {
+        integrations: integrations.clone(),
+        simulated: simulated.clone(),
+    };
     let feed = LiveFeed::default();
     let storage = Storage {
         automations: Arc::new(devices.automations()),
@@ -62,7 +78,7 @@ pub fn app(settings: &Settings) -> Result<Router, StorageFailed> {
         devices: Arc::new(devices),
     };
     let home = Arc::new(Home::new(
-        simulated.clone(),
+        Arc::new(gateway),
         storage,
         Arc::new(feed.clone()),
         Arc::new(SystemClock),
@@ -75,6 +91,13 @@ pub fn app(settings: &Settings) -> Result<Router, StorageFailed> {
         let home = scheduled.clone();
         async move { schedule::tick(&home, at, retention).await }
     }));
+
+    let listener = home.clone();
+    tokio::spawn(async move {
+        while let Some(report) = heard.recv().await {
+            gateway::hear(&listener, report);
+        }
+    });
 
     let recorder = home.clone();
     let runtime = Handle::current();
@@ -96,16 +119,19 @@ pub fn app(settings: &Settings) -> Result<Router, StorageFailed> {
         }
     });
 
-    Ok(
-        adapter_http::router(home.clone(), feed, &settings.dashboard)
-            .merge(simulator::router(simulated, home, retention))
-            .layer(axum::middleware::from_fn(
-                adapter_http::refuse_other_websites,
-            )),
-    )
+    let names = integrations.names().to_vec();
+    let router = adapter_http::router(home.clone(), feed, &settings.dashboard)
+        .merge(simulator::router(simulated, integrations, home, retention))
+        .layer(axum::middleware::from_fn(
+            adapter_http::refuse_other_websites,
+        ));
+    Ok(Started {
+        router,
+        integrations: names,
+    })
 }
 
-async fn run_automations(home: Arc<Home>, button: DeviceId, press: Press) {
+pub(crate) async fn run_automations(home: Arc<Home>, button: DeviceId, press: Press) {
     for failure in home.run_automations(&button, press).await {
         eprintln!("an automation failed: {failure}");
     }

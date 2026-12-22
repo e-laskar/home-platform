@@ -242,6 +242,17 @@ async fn it_says_how_long_it_keeps_the_history() {
 }
 
 #[tokio::test]
+async fn it_says_when_it_has_no_integrations_to_run() {
+    let server = Server::start().await;
+
+    let output = server.output().await;
+    assert_eq!(
+        output.lines().nth(2),
+        Some("No integrations in /data/integrations")
+    );
+}
+
+#[tokio::test]
 async fn it_keeps_the_history_for_the_days_it_is_told() {
     let image = empty_image()
         .await

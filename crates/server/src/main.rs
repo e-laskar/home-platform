@@ -30,11 +30,17 @@ async fn run() -> Result<(), Box<dyn Error>> {
         integrations: std::path::absolute(integrations)?,
         retention,
     };
-    let app = server::app(&settings)?;
+    let started = server::app(&settings)?;
     println!("Keeping the home in {}", database.display());
     println!("Keeping {} days of history", retention.days());
+    if started.integrations.is_empty() {
+        println!("No integrations in {}", settings.integrations.display());
+    }
+    for integration in &started.integrations {
+        println!("Running the integration {integration}");
+    }
     let listener = TcpListener::bind(&address).await?;
     println!("Listening on http://{}", listener.local_addr()?);
-    axum::serve(listener, app).await?;
+    axum::serve(listener, started.router).await?;
     Ok(())
 }

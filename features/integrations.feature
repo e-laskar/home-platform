@@ -31,10 +31,10 @@ Feature: Integrations
 
   Scenario: A renamed device keeps its name when its integration starts again
     Given the porch integration is installed
+    When I turn on "Porch"
+    Then the dashboard shows "Porch" as on
     When I rename "Porch" to "Front door"
-    And I turn on "Front door"
-    Then the dashboard shows "Front door" as on
-    When the porch integration stops
+    And the porch integration stops
     Then the dashboard shows "Front door" as off
     And the dashboard no longer lists "Porch"
 

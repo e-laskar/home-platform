@@ -2670,6 +2670,7 @@ name = "server"
 version = "0.1.0"
 dependencies = [
  "adapter-http",
+ "adapter-integrations",
  "adapter-simulated",
  "adapter-sqlite",
  "application",

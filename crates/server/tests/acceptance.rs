@@ -46,7 +46,7 @@ impl World {
                 .unwrap_or_else(|| storage.path().join("no-integrations")),
             retention: domain::Retention::DEFAULT,
         };
-        let app = server::app(&settings).unwrap();
+        let app = server::app(&settings).unwrap().router;
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         self.server = Some(server);
     }
@@ -385,7 +385,7 @@ async fn switched_off_at_the_wall(world: &mut World, name: String) {
 #[then(expr = "the dashboard shows {string} as on")]
 #[then(expr = "the dashboard shows {string} as on without a refresh")]
 async fn shown_as_on(world: &mut World, name: String) {
-    while !world.shows(&name, "on") {
+    while world.listed(&name).is_none() || !world.shows(&name, "on") {
         world.next_update().await;
     }
 }
