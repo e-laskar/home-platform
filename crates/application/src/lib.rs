@@ -372,22 +372,23 @@ impl Home {
     }
 
     pub async fn run_automations(&self, happened: &Trigger) -> Vec<Error> {
-        self.run_at(self.clock.now(), |automation, _, _| {
+        self.run_at(self.clock.now(), |automation, _| {
             automation.is_triggered_by(happened)
         })
         .await
     }
 
     pub async fn run_crossed_automations(&self, moved: &Moved) -> Vec<Error> {
-        self.run_at(self.clock.now(), |automation, _, _| {
+        self.run_at(self.clock.now(), |automation, _| {
             automation.is_crossed_by(moved)
         })
         .await
     }
 
     pub async fn run_due_automations(&self, at: SystemTime) -> Vec<Error> {
-        self.run_at(at, |automation, moment, location| {
-            automation.is_due_at(moment, location)
+        self.run_at(at, |automation, situation| {
+            automation.is_due_at(&situation.moment, situation.location)
+                || automation.has_waited_until(at, &situation.devices)
         })
         .await
     }
@@ -395,26 +396,22 @@ impl Home {
     async fn run_at(
         &self,
         at: SystemTime,
-        due: impl Fn(&Automation, &LocalMoment, Option<Location>) -> bool,
+        due: impl Fn(&Automation, &Situation) -> bool,
     ) -> Vec<Error> {
-        let Situation {
-            moment,
-            location,
-            automations,
-            devices,
-        } = match self.situation_at(at) {
+        let situation = match self.situation_at(at) {
             Ok(situation) => situation,
             Err(failure) => return vec![failure],
         };
         let mut failures = Vec::new();
-        for (id, automation) in automations {
-            if due(&automation, &moment, location) && automation.conditions_hold(&moment, &devices)
+        for (id, automation) in &situation.automations {
+            if due(automation, &situation)
+                && automation.conditions_hold(&situation.moment, &situation.devices)
             {
                 let cause = Cause::Automation {
-                    id,
+                    id: *id,
                     name: automation.name().to_owned(),
                 };
-                let action = automation.action;
+                let action = &automation.action;
                 for light in &action.devices {
                     let sent = self.send_command(light, action.command, cause.clone());
                     if let Err(error) = sent.await {

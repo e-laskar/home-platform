@@ -1,8 +1,9 @@
 use application::{Error, Home, Place};
 use domain::{
     Action, Automation, AutomationId, Brightness, CommandRequest, Condition, Crossing, Days,
-    Device, DeviceId, InvalidOffset, InvalidTime, Kind, Level, Location, Measure, OnOff, Press,
-    Pressed, Reading, Sense, Sensed, SunEvent, SunOffset, TimeOfDay, TimeWindow, Trigger, Weekday,
+    Device, DeviceId, InvalidOffset, InvalidTime, Kind, Lasting, Level, Location, Measure, OnOff,
+    Press, Pressed, Reading, Sense, Sensed, SunEvent, SunOffset, TimeOfDay, TimeWindow, Trigger,
+    Weekday,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -388,6 +389,11 @@ enum TriggerDto {
         device: String,
         reading: ReadingDto,
     },
+    Lasting {
+        device: String,
+        reading: ReadingDto,
+        minutes: i64,
+    },
     Level {
         device: String,
         measure: String,
@@ -430,6 +436,15 @@ impl TryFrom<TriggerDto> for Trigger {
                 sensor: DeviceId::new(device),
                 reading: reading.into(),
             }),
+            TriggerDto::Lasting {
+                device,
+                reading,
+                minutes,
+            } => Ok(Self::Lasting {
+                sensor: DeviceId::new(device),
+                reading: reading.into(),
+                lasting: Lasting::new(minutes).map_err(|invalid| invalid.to_string())?,
+            }),
             TriggerDto::Level {
                 device,
                 measure,
@@ -467,6 +482,15 @@ impl From<Trigger> for TriggerDto {
             Trigger::Sensor { sensor, reading } => Self::Sensor {
                 device: sensor.as_str().to_owned(),
                 reading: reading.into(),
+            },
+            Trigger::Lasting {
+                sensor,
+                reading,
+                lasting,
+            } => Self::Lasting {
+                device: sensor.as_str().to_owned(),
+                reading: reading.into(),
+                minutes: lasting.minutes().into(),
             },
             Trigger::Level {
                 device,

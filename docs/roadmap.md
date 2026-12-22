@@ -12,7 +12,7 @@ Each step ends with something a user can try from the dashboard. Steps are done 
 | 6 | A first real integration, on a Raspberry Pi | Done |
 | 7 | Login and sandboxed integrations | Done |
 | 8 | Sensors | Done |
-| 9 | Finer automations | In progress |
+| 9 | Finer automations | Done |
 | 10 | Alerts on the phone | Planned |
 | 11 | More devices to control | Planned |
 | 12 | Rooms and scenes | Planned |
@@ -66,7 +66,7 @@ Devices that only report. Their reports are kept in the history.
 ## 9. Finer automations
 
 1. A margin around thresholds: once a level has crossed one, it starts nothing again until it has moved back past it by 1 °C, or 2%. Conditions on what a sensor last reported, such as "only if Front door is closed", and on a level, such as "only if Bedroom temperature is below 18 °C". Done.
-2. Durations as triggers, such as "when Hallway has detected no motion for 5 minutes".
+2. Durations as triggers, such as "when Hallway has detected no motion for 5 minutes". They are checked every minute, so an automation may start up to a minute late. Done.
 
 ## 10. Alerts on the phone
 

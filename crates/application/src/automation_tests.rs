@@ -3,8 +3,8 @@ use crate::history_fake::{FailingHistory, MemoryHistory};
 use crate::{Announced, Announcement};
 use domain::{
     Action, Automation, AutomationId, Brightness, Command, CommandRequest, Condition, Crossing,
-    Date, Days, Kind, Level, LocalMoment, Location, Measure, Measured, Moved, OnOff, Press,
-    Reading, Sense, SunEvent, SunOffset, TimeOfDay, TimeWindow, Trigger, Weekday,
+    Date, Days, Kind, Lasting, Level, LocalMoment, Location, Measure, Measured, Moved, OnOff,
+    Press, Reading, Sense, SunEvent, SunOffset, TimeOfDay, TimeWindow, Trigger, Weekday,
     sun_time_in_utc_minutes,
 };
 use domain::{Cause, Change, Entry, Retention};
@@ -1450,6 +1450,39 @@ fn an_automation_runs_when_a_level_crosses_its_threshold() {
         run(fixture.home.run_crossed_automations(&moved(25.0, 26.0))),
         []
     );
+    let kitchen_on = (DeviceId::new("kitchen"), Command::TurnOn);
+    assert_eq!(sent_by(&fixture), [kitchen_on]);
+}
+
+#[test]
+fn an_automation_runs_once_a_reading_has_lasted() {
+    let fixture = fixture();
+    fixture
+        .home
+        .announce(front_door(Some(Reading::Open)))
+        .unwrap();
+    let door = DeviceId::new("front-door");
+    let Kind::Sensor {
+        last: Some(last), ..
+    } = fixture.home.devices.find(&door).unwrap().unwrap().kind()
+    else {
+        panic!("the door is open");
+    };
+    let trigger = Trigger::Lasting {
+        sensor: door,
+        reading: Reading::Open,
+        lasting: Lasting::new(5).unwrap(),
+    };
+    let automation = timed(trigger, "kitchen", CommandRequest::TurnOn);
+    fixture.home.add_automation(automation).unwrap();
+    let after = |minutes: u64| last.at + Duration::from_secs(minutes * 60);
+
+    run(fixture.home.run_due_automations(after(3)));
+    assert!(sent_by(&fixture).is_empty());
+    for minutes in 4..9 {
+        run(fixture.home.run_due_automations(after(minutes)));
+    }
+
     let kitchen_on = (DeviceId::new("kitchen"), Command::TurnOn);
     assert_eq!(sent_by(&fixture), [kitchen_on]);
 }

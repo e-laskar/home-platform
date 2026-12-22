@@ -1,8 +1,9 @@
 use crate::{
-    CommandRequest, Condition, Crossing, Device, DeviceId, InvalidName, Kind, Level, LocalMoment,
-    Location, Moved, Press, Reading, Refusal, SunEvent, SunOffset, TimeOfDay, device::checked_name,
-    sun_time_in_utc_minutes,
+    CommandRequest, Condition, Crossing, Device, DeviceId, InvalidName, Kind, Lasting, Level,
+    LocalMoment, Location, Moved, Press, Reading, Refusal, SunEvent, SunOffset, TimeOfDay,
+    device::checked_name, sun_time_in_utc_minutes,
 };
+use std::time::SystemTime;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct AutomationId(u64);
@@ -26,6 +27,11 @@ pub enum Trigger {
     Sensor {
         sensor: DeviceId,
         reading: Reading,
+    },
+    Lasting {
+        sensor: DeviceId,
+        reading: Reading,
+        lasting: Lasting,
     },
     Level {
         device: DeviceId,
@@ -103,6 +109,25 @@ impl Automation {
         })
     }
 
+    pub fn has_waited_until(&self, tick: SystemTime, devices: &[Device]) -> bool {
+        self.triggers.iter().any(|trigger| {
+            let Trigger::Lasting {
+                sensor,
+                reading,
+                lasting,
+            } = trigger
+            else {
+                return false;
+            };
+            let known = devices.iter().find(|device| device.id() == sensor);
+            matches!(
+                known.map(Device::kind),
+                Some(Kind::Sensor { last: Some(last), .. })
+                    if last.reading == *reading && lasting.is_reached_at(tick, last.at)
+            )
+        })
+    }
+
     pub fn is_due_at(&self, moment: &LocalMoment, location: Option<Location>) -> bool {
         self.triggers
             .iter()
@@ -135,7 +160,10 @@ impl Automation {
                         return Err(AutomationRefusal::NotAButton(button.clone()));
                     }
                 }
-                Trigger::Sensor { sensor, reading } => {
+                Trigger::Sensor { sensor, reading }
+                | Trigger::Lasting {
+                    sensor, reading, ..
+                } => {
                     if !find(sensor)?.can_report(*reading) {
                         return Err(AutomationRefusal::NeverReports(sensor.clone()));
                     }
@@ -176,7 +204,10 @@ impl Automation {
 impl Trigger {
     fn is_due_at(&self, moment: &LocalMoment, location: Option<Location>) -> bool {
         let due_minute = match *self {
-            Self::Press { .. } | Self::Sensor { .. } | Self::Level { .. } => return false,
+            Self::Press { .. }
+            | Self::Sensor { .. }
+            | Self::Lasting { .. }
+            | Self::Level { .. } => return false,
             Self::At(time) => i64::from(time.minutes_since_midnight()),
             Self::Sun { event, offset } => {
                 let Some(utc) = location
@@ -198,10 +229,10 @@ mod tests {
     use super::*;
     use crate::{
         Condition, Date, Days, InvalidBrightness, InvalidName, LightValue, Location, Measure,
-        Measured, OnOff, Reading, Sense, State, SunEvent, SunOffset, TimeOfDay, TimeWindow,
+        Measured, OnOff, Reading, Sense, Sensed, State, SunEvent, SunOffset, TimeOfDay, TimeWindow,
         Weekday,
     };
-    use std::time::SystemTime;
+    use std::time::Duration;
 
     fn hall_button() -> Device {
         Device::button(DeviceId::new("hall-button"), "Hall button", None)
@@ -500,6 +531,57 @@ mod tests {
             never("bedroom")
         );
         assert_eq!(checking(level("attic", Measure::Battery)), unknown("attic"));
+    }
+
+    fn door_open_for(minutes: i64) -> Trigger {
+        Trigger::Lasting {
+            sensor: id("door"),
+            reading: Reading::Open,
+            lasting: Lasting::new(minutes).unwrap(),
+        }
+    }
+
+    #[test]
+    fn a_reading_that_has_lasted_long_enough_triggers_it() {
+        let automation = when(vec![at(7, 30), door_open_for(5)], turn_on_kitchen());
+        let minute = |minute: u64| SystemTime::UNIX_EPOCH + Duration::from_secs(minute * 60);
+        let door = |reading: Option<Reading>| {
+            let last = reading.map(|reading| Sensed {
+                reading,
+                at: minute(10),
+            });
+            [Device::sensor(id("door"), "Door", Sense::Contact, last)]
+        };
+        let open = door(Some(Reading::Open));
+
+        assert!(automation.has_waited_until(minute(15), &open));
+        assert!(!automation.has_waited_until(minute(14), &open));
+        assert!(!automation.has_waited_until(minute(16), &open));
+        assert!(!automation.has_waited_until(minute(15), &door(Some(Reading::Closed))));
+        assert!(!automation.has_waited_until(minute(15), &door(None)));
+        assert!(!automation.has_waited_until(minute(15), &home()));
+        assert!(!automation.is_due_at(&on_21_december_at(12, 0, 60), None));
+        assert!(!named(at(7, 30)).has_waited_until(minute(15), &open));
+    }
+
+    #[test]
+    fn a_duration_needs_a_known_sensor_that_reports_it() {
+        let expecting = when(vec![door_open_for(5)], turn_on_kitchen());
+        let with_door = |sense| {
+            let mut home = home();
+            home.push(Device::sensor(id("door"), "Door", sense, None));
+            home
+        };
+
+        assert_eq!(expecting.check(&with_door(Sense::Contact)), Ok(()));
+        assert_eq!(
+            expecting.check(&with_door(Sense::Motion)),
+            Err(AutomationRefusal::NeverReports(id("door")))
+        );
+        assert_eq!(
+            expecting.check(&home()),
+            Err(AutomationRefusal::Unknown(id("door")))
+        );
     }
 
     #[test]

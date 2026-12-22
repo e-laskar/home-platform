@@ -24,7 +24,7 @@ pub use event::Event;
 pub use history::{Cause, Change, Entry, InvalidRetention, Retention};
 pub use level::{Crossing, InvalidLevel, Level, Measure, Measured, Moved};
 pub use light::{Brightness, InvalidBrightness, LightValue, OnOff};
-pub use sensor::{Reading, Sense, Sensed};
+pub use sensor::{InvalidLasting, Lasting, Reading, Sense, Sensed};
 pub use sun::{
     InvalidLocation, InvalidOffset, Location, SunEvent, SunOffset, sun_time_in_utc_minutes,
 };

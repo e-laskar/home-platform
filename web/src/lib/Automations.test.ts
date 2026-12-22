@@ -775,3 +775,53 @@ test('sensors and levels can be checked only in a home that has some', async () 
 	expect(check('Only if a sensor reports').checked).toBe(false);
 	expect(check('Only if a level is').checked).toBe(false);
 });
+
+const lasting = (device: string, reading: string, minutes: number) => ({ type: 'lasting', device, reading, minutes });
+
+test('automations started by a duration are told as sentences', async () => {
+	render(Dashboard);
+	const triggers = [
+		lasting('front-door', 'open', 10),
+		lasting('front-door', 'closed', 1),
+		lasting('hallway', 'motion', 2),
+		lasting('hallway', 'no_motion', 5)
+	];
+	await serverShowsSensors([{ ...turnOnKitchen, triggers }]);
+
+	expect(
+		section().getByText(
+			'When Front door has been open for 10 minutes or when Front door has been closed for 1 minute ' +
+				'or when Hallway has detected motion for 2 minutes ' +
+				'or when Hallway has detected no motion for 5 minutes, turn on Kitchen'
+		)
+	).toBeTruthy();
+});
+
+const minutes = () => section().getByRole<HTMLInputElement>('spinbutton', { name: 'For minutes (0: at once)' });
+
+test('an automation can wait until what a sensor reports has lasted', async () => {
+	fetchMock.mockResolvedValue(new Response(JSON.stringify(turnOnKitchen), { status: 201 }));
+	render(Dashboard);
+	await serverShowsSensors([]);
+	await fireEvent.click(button('Add an automation'));
+
+	await fireEvent.change(choose('Trigger'), { target: { value: 'sensor' } });
+	expect(minutes().value).toBe('0');
+	await fireEvent.input(minutes(), { target: { value: '10' } });
+	await fireEvent.click(button('Save automation'));
+	expect(sentAutomation().triggers).toEqual([lasting('front-door', 'open', 10)]);
+});
+
+test('changing an automation starts from the duration it waits for', async () => {
+	fetchMock.mockResolvedValue(new Response(JSON.stringify(turnOnKitchen)));
+	render(Dashboard);
+	await serverShowsSensors([{ ...turnOnKitchen, triggers: [lasting('hallway', 'no_motion', 5)] }]);
+
+	await fireEvent.click(button('Edit Night light'));
+	expect(choose('Trigger').value).toBe('sensor');
+	expect(choose('Sensor').selectedOptions[0].text).toBe('Hallway stops detecting motion');
+	expect(minutes().value).toBe('5');
+	await fireEvent.input(minutes(), { target: { value: '' } });
+	await fireEvent.click(button('Save automation'));
+	expect(sentAutomation().triggers).toEqual([expecting('hallway', 'no_motion')]);
+});

@@ -21,7 +21,8 @@ Feature: Durations
     When 2 minutes go by
     Then the dashboard shows "Kitchen" as on
     When I turn off "Kitchen"
-    And 5 minutes go by
+    Then the dashboard shows "Kitchen" as off
+    When 5 minutes go by
     Then the dashboard still shows "Kitchen" as off
 
   Scenario: A change in the meantime starts it over

@@ -27,6 +27,12 @@
 		motion: 'detects motion',
 		no_motion: 'stops detecting motion'
 	};
+	const LASTS: Record<Reading, string> = {
+		open: 'has been open',
+		closed: 'has been closed',
+		motion: 'has detected motion',
+		no_motion: 'has detected no motion'
+	};
 	const EXPECTED: Record<Reading, string> = {
 		open: 'is open',
 		closed: 'is closed',
@@ -59,9 +65,10 @@
 
 	type Only = { between: boolean; light: boolean; sensor: boolean; level: boolean; days: boolean };
 	type TriggerDraft = {
-		type: Trigger['type'];
+		type: Exclude<Trigger['type'], 'lasting'>;
 		button?: string;
 		sensed?: string;
+		minutes: number | null;
 		measured?: string;
 		crossing: Crossing;
 		threshold: number | null;
@@ -81,6 +88,10 @@
 	function when(trigger: Trigger) {
 		if (trigger.type === 'press') return `when ${nameOf(trigger.device)} gets a ${trigger.press} press`;
 		if (trigger.type === 'sensor') return `when ${nameOf(trigger.device)} ${HAPPENS[trigger.reading]}`;
+		if (trigger.type === 'lasting') {
+			const unit = trigger.minutes === 1 ? 'minute' : 'minutes';
+			return `when ${nameOf(trigger.device)} ${LASTS[trigger.reading]} for ${trigger.minutes} ${unit}`;
+		}
 		if (trigger.type === 'level') {
 			const threshold = withUnit(trigger.measure, trigger.threshold);
 			return `when ${nameOf(trigger.device)} ${trigger.measure} ${CROSSES[trigger.crossing]} ${threshold}`;
@@ -137,6 +148,7 @@
 		const draft: TriggerDraft = {
 			type: 'press',
 			press: 'short',
+			minutes: 0,
 			crossing: 'above',
 			threshold: null,
 			at: '',
@@ -144,8 +156,9 @@
 			offsetMinutes: 0
 		};
 		if (trigger?.type === 'press') return { ...draft, button: trigger.device, press: trigger.press };
-		if (trigger?.type === 'sensor') {
-			return { ...draft, type: 'sensor', sensed: sensedValue(trigger.reading, trigger.device) };
+		if (trigger?.type === 'sensor' || trigger?.type === 'lasting') {
+			const minutes = trigger.type === 'lasting' ? trigger.minutes : draft.minutes;
+			return { ...draft, type: 'sensor', sensed: sensedValue(trigger.reading, trigger.device), minutes };
 		}
 		if (trigger?.type === 'level') {
 			const { type, device, measure, crossing, threshold } = trigger;
@@ -163,9 +176,10 @@
 	}
 
 	function triggerFrom(draft: TriggerDraft): Trigger {
-		const { type, button, sensed, measured, crossing, threshold, press, at, event, offsetMinutes } = draft;
+		const { type, button, sensed, minutes, measured, crossing, threshold, press, at, event, offsetMinutes } = draft;
 		if (type === 'time') return { type, at };
 		if (type === 'sun') return { type, event, offsetMinutes: Number(offsetMinutes) };
+		if (type === 'sensor' && minutes) return { type: 'lasting', ...JSON.parse(sensed!), minutes };
 		if (type === 'sensor') return { type, ...JSON.parse(sensed!) };
 		if (type === 'level') return { type, ...JSON.parse(measured!), crossing, threshold };
 		return { type, device: button!, press };
@@ -302,6 +316,8 @@
 								{/each}
 							{/each}
 						</select>
+						<label for="{id}-minutes">For minutes (0: at once)</label>
+						<input id="{id}-minutes" type="number" min="0" max="1440" bind:value={trigger.minutes} />
 					{:else if trigger.type === 'level'}
 						<label for="{id}-level">Level</label>
 						<select id="{id}-level" bind:value={trigger.measured}>

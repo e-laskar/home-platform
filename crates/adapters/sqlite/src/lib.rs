@@ -25,7 +25,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-const SCHEMA_CHANGES: [&str; 11] = [
+const SCHEMA_CHANGES: [&str; 12] = [
     "CREATE TABLE devices (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -168,6 +168,7 @@ const SCHEMA_CHANGES: [&str; 11] = [
     ALTER TABLE conditions ADD COLUMN measure TEXT;
     ALTER TABLE conditions ADD COLUMN side TEXT;
     ALTER TABLE conditions ADD COLUMN threshold INTEGER;",
+    "ALTER TABLE automation_triggers ADD COLUMN minutes INTEGER",
 ];
 
 const COLUMNS: &str = "id, name, is_on, brightness, reported_at_ms, kind, last_press, reading";
@@ -508,8 +509,8 @@ mod tests {
     use application::{Place, ports::PlaceRepository};
     use domain::{
         Action, Automation, AutomationId, Brightness, CommandRequest, Condition, Crossing, Days,
-        Level, LightValue, Location, Measure, Measured, OnOff, Press, Pressed, Reading, Sense,
-        Sensed, State, SunEvent, SunOffset, TimeOfDay, TimeWindow, Trigger, Weekday,
+        Lasting, Level, LightValue, Location, Measure, Measured, OnOff, Press, Pressed, Reading,
+        Sense, Sensed, State, SunEvent, SunOffset, TimeOfDay, TimeWindow, Trigger, Weekday,
     };
     use std::time::{Duration, SystemTime};
     use tempfile::TempDir;
@@ -623,7 +624,7 @@ mod tests {
         let path = folder.path().join("home.db");
         drop(database(&folder));
         let newer = Connection::open(&path).unwrap();
-        newer.pragma_update(None, "user_version", 12).unwrap();
+        newer.pragma_update(None, "user_version", 13).unwrap();
         drop(newer);
 
         let Err(StorageFailed(reason)) = SqliteDevices::open(&path) else {
@@ -631,7 +632,7 @@ mod tests {
         };
 
         let expected =
-            "the database comes from a newer version (schema 12, this version knows up to 11)";
+            "the database comes from a newer version (schema 13, this version knows up to 12)";
         assert_eq!(reason, expected);
     }
 
@@ -757,12 +758,41 @@ mod tests {
                  ALTER TABLE conditions DROP COLUMN measure;
                  ALTER TABLE conditions DROP COLUMN side;
                  ALTER TABLE conditions DROP COLUMN threshold;
+                 ALTER TABLE automation_triggers DROP COLUMN minutes;
                  PRAGMA user_version = 10;",
             )
             .unwrap();
         drop(devices);
 
         assert_eq!(database(&folder).all(), Ok(vec![remote]));
+    }
+
+    #[test]
+    fn automations_triggered_by_a_duration_are_kept() {
+        let folder = TempDir::new().unwrap();
+        let devices = database(&folder);
+        let automations = devices.automations();
+        let trigger = Trigger::Lasting {
+            sensor: DeviceId::new("front-door"),
+            reading: Reading::Open,
+            lasting: Lasting::new(10).unwrap(),
+        };
+        let automation = on_all(vec![trigger], &["kitchen"], CommandRequest::TurnOn);
+
+        let id = automations.add(automation.clone()).unwrap();
+
+        let kept = database(&folder).automations().all();
+        assert_eq!(kept, Ok(vec![(id, automation)]));
+        devices
+            .lock()
+            .execute("UPDATE automation_triggers SET minutes = 0", [])
+            .unwrap();
+        let Err(StorageFailed(reason)) = automations.all() else {
+            panic!("a corrupt duration cannot be read");
+        };
+        let expected = "Conversion error from type Integer at index: 12, \
+                        A duration must be between 1 and 1440 minutes";
+        assert_eq!(reason, expected);
     }
 
     #[test]
