@@ -10,7 +10,7 @@ Feature: Control a plug
   Scenario: A plug has no brightness
     Given the dashboard shows "Coffee machine" as off
     When I set the brightness of "Coffee machine" to 40%
-    Then I am told "Coffee machine cannot do that"
+    Then I am told "Coffee machine does not support this command"
 
   Scenario: An automation turns on a light and a plug
     Given the dashboard shows "Coffee machine" as off

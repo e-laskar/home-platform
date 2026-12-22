@@ -245,6 +245,10 @@ impl World {
             "turn_on" => format!("turn on {light}"),
             "turn_off" => format!("turn off {light}"),
             "set_brightness" => format!("set the brightness of {light} to {}%", command["percent"]),
+            "open" => format!("open {light}"),
+            "close" => format!("close {light}"),
+            "set_position" => format!("move {light} to {}%", command["percent"]),
+            "set_target" => format!("set {light} to {} °C", command["target"]),
             other => panic!("unexpected command {other}"),
         };
         let then = match (automation["action"]["alert"].as_str(), light.is_empty()) {
@@ -647,6 +651,21 @@ fn automation_from(name: &str, sentence: &str) -> Value {
         (light, json!({ "type": "turn_on" }))
     } else if let Some(light) = then.strip_prefix("turn off ") {
         (light, json!({ "type": "turn_off" }))
+    } else if let Some(cover) = then.strip_prefix("open ") {
+        (cover, json!({ "type": "open" }))
+    } else if let Some(cover) = then.strip_prefix("close ") {
+        (cover, json!({ "type": "close" }))
+    } else if let Some(rest) = then.strip_prefix("move ") {
+        let (cover, percent) = rest.split_once(" to ").unwrap();
+        let percent: i64 = percent.trim_end_matches('%').parse().unwrap();
+        (cover, json!({ "type": "set_position", "percent": percent }))
+    } else if let Some(rest) = then.strip_suffix(" °C") {
+        let (thermostat, target) = rest["set ".len()..].split_once(" to ").unwrap();
+        let target: f64 = target.parse().unwrap();
+        (
+            thermostat,
+            json!({ "type": "set_target", "target": target }),
+        )
     } else {
         let rest = then.strip_prefix("set the brightness of ").unwrap();
         let (light, percent) = rest.split_once(" to ").unwrap();
@@ -772,6 +791,73 @@ async fn told_the_brightness_range(world: &mut World) {
 #[then(expr = "the dashboard offers no brightness control for {string}")]
 async fn no_brightness_control(world: &mut World, name: String) {
     assert_eq!(world.device(&name).get("brightness"), Some(&Value::Null));
+}
+
+#[when(expr = "I open {string}")]
+async fn open_cover(world: &mut World, name: String) {
+    world.command(&name, json!({ "type": "open" })).await;
+}
+
+#[when(expr = "I close {string}")]
+async fn close_cover(world: &mut World, name: String) {
+    world.command(&name, json!({ "type": "close" })).await;
+}
+
+#[when(expr = "I stop {string}")]
+async fn stop_cover(world: &mut World, name: String) {
+    world.command(&name, json!({ "type": "stop" })).await;
+}
+
+#[when(expr = "I move {string} to {int}%")]
+async fn move_cover(world: &mut World, name: String, percent: i64) {
+    let command = json!({ "type": "set_position", "percent": percent });
+    world.command(&name, command).await;
+}
+
+#[when(expr = "I set {string} to {float} °C")]
+async fn set_thermostat(world: &mut World, name: String, target: f64) {
+    let command = json!({ "type": "set_target", "target": target });
+    world.command(&name, command).await;
+}
+
+#[then("the command is accepted")]
+async fn command_is_accepted(world: &mut World) {
+    assert_eq!(world.reply.as_ref().map(|(status, _)| *status), Some(200));
+}
+
+#[given(expr = "the dashboard shows {string} as closed")]
+async fn cover_is_closed(world: &mut World, name: String) {
+    world.start_server().await;
+    world.open_dashboard().await;
+    assert_eq!(world.device(&name)["open"], false);
+}
+
+#[then(expr = "the dashboard shows {string} as closed")]
+async fn shown_as_closed(world: &mut World, name: String) {
+    while world.device(&name)["open"] != false {
+        world.next_update().await;
+    }
+}
+
+#[then(expr = "the dashboard shows {string} as open at {int}%")]
+async fn shown_as_open_at(world: &mut World, name: String, percent: i64) {
+    while world.device(&name)["position"] != percent || world.device(&name)["open"] != true {
+        world.next_update().await;
+    }
+}
+
+#[given(expr = "the dashboard shows {string} set to {float} °C")]
+async fn thermostat_is_set(world: &mut World, name: String, target: f64) {
+    world.start_server().await;
+    world.open_dashboard().await;
+    shown_set_to(world, name, target).await;
+}
+
+#[then(expr = "the dashboard shows {string} set to {float} °C")]
+async fn shown_set_to(world: &mut World, name: String, target: f64) {
+    while world.device(&name)["target"] != target {
+        world.next_update().await;
+    }
 }
 
 #[when(expr = "a website on {string} asks to turn on {string}")]

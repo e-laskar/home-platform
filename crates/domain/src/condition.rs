@@ -27,10 +27,9 @@ impl Condition {
         let find = |id: &DeviceId| devices.iter().find(|device| device.id() == id);
         match self {
             Self::Between(window) => window.contains(moment.time),
-            Self::Light { device, on_off } => matches!(
-                find(device).map(Device::kind),
-                Some(Kind::Light(state)) if state.value.on_off == *on_off
-            ),
+            Self::Light { device, on_off } => {
+                find(device).and_then(Device::on_off) == Some(*on_off)
+            }
             Self::Sensor { sensor, reading } => matches!(
                 find(sensor).map(Device::kind),
                 Some(Kind::Sensor { last: Some(last), .. }) if last.reading == *reading
@@ -140,7 +139,7 @@ fn bit(day: Weekday) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Date, LightValue, Measure, Sense, Sensed, State};
+    use crate::{Date, LightValue, Measure, Sense, Sensed, Setting, State};
 
     fn at(hour: u8, minute: u8) -> TimeOfDay {
         TimeOfDay::new(hour, minute).unwrap()
@@ -208,10 +207,10 @@ mod tests {
         let id = DeviceId::new;
         let at_noon = std::time::SystemTime::UNIX_EPOCH;
         let on = State {
-            value: LightValue {
+            value: Setting::Light(LightValue {
                 on_off: OnOff::On,
                 brightness: None,
-            },
+            }),
             reported_at: at_noon,
         };
         let open = Sensed {
@@ -223,7 +222,7 @@ mod tests {
         bedroom.declare([Measure::Temperature, Measure::Humidity]);
         bedroom.record_level(degrees(18.0), at_noon).unwrap();
         let devices = [
-            Device::light(id("kitchen"), "Kitchen", on),
+            Device::controlled(id("kitchen"), "Kitchen", on),
             Device::sensor(id("door"), "Door", Sense::Contact, Some(open)),
             Device::sensor(id("hallway"), "Hallway", Sense::Motion, None),
             bedroom,

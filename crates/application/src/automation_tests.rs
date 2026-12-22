@@ -3,9 +3,9 @@ use crate::history_fake::{FailingHistory, MemoryHistory};
 use crate::{Announced, Announcement};
 use domain::{
     Action, AlertText, Automation, AutomationId, Brightness, Command, CommandRequest, Condition,
-    Crossing, Date, Days, Kind, Lasting, Level, LocalMoment, Location, Measure, Measured, Moved,
-    OnOff, Press, Reading, Sense, SunEvent, SunOffset, TimeOfDay, TimeWindow, Trigger, Weekday,
-    sun_time_in_utc_minutes,
+    Crossing, Date, Days, Kind, Lasting, Level, LightValue, LocalMoment, Location, Measure,
+    Measured, Moved, OnOff, Press, Reading, Sense, SunEvent, SunOffset, TimeOfDay, TimeWindow,
+    Trigger, Weekday, sun_time_in_utc_minutes,
 };
 use domain::{Cause, Change, Entry, Retention};
 use ports::{
@@ -29,26 +29,27 @@ impl DeviceGateway for Lights {
         &'a self,
         device: &'a DeviceId,
         command: Command,
-    ) -> BoxFuture<'a, Result<LightValue, NoResponse>> {
+    ) -> BoxFuture<'a, Result<Setting, NoResponse>> {
         self.sent.lock().unwrap().push((device.clone(), command));
         let confirmed = match command {
             _ if device.as_str() == "attic" => Err(NoResponse),
             Command::TurnOn => Ok(on_at(None)),
-            Command::TurnOff => Ok(LightValue {
+            Command::TurnOff => Ok(Setting::Light(LightValue {
                 on_off: OnOff::Off,
                 brightness: None,
-            }),
+            })),
             Command::SetBrightness(brightness) => Ok(on_at(Some(brightness))),
+            other => panic!("no light takes {other:?}"),
         };
         Box::pin(std::future::ready(confirmed))
     }
 }
 
-fn on_at(brightness: Option<Brightness>) -> LightValue {
-    LightValue {
+fn on_at(brightness: Option<Brightness>) -> Setting {
+    Setting::Light(LightValue {
         on_off: OnOff::On,
         brightness,
-    }
+    })
 }
 
 struct Devices(Mutex<Vec<Device>>);
@@ -190,12 +191,12 @@ impl Clock for FixedClock {
 
 fn devices() -> Vec<Device> {
     let light = |id: &str, name: &str, brightness| {
-        let value = LightValue {
+        let value = Setting::Light(LightValue {
             on_off: OnOff::Off,
             brightness,
-        };
+        });
         let reported_at = SystemTime::UNIX_EPOCH;
-        Device::light(DeviceId::new(id), name, State { value, reported_at })
+        Device::controlled(DeviceId::new(id), name, State { value, reported_at })
     };
     vec![
         light("attic", "Attic", None),
@@ -548,7 +549,7 @@ fn a_press_sends_the_commands_of_its_automations_even_when_one_fails() {
     ];
     assert_eq!(*fixture.lights.sent.lock().unwrap(), sent);
     let kitchen = &fixture.home.devices().unwrap()[2];
-    let Kind::Light(state) = kitchen.kind() else {
+    let Kind::Controlled(state) = kitchen.kind() else {
         panic!("the kitchen is a light");
     };
     assert_eq!(state.value, on_at(None));
@@ -846,13 +847,13 @@ fn only_a_light_known_to_the_home_can_be_checked() {
     let refused = fixture.home.add_automation(checking("hall-button"));
     assert_eq!(
         refused,
-        Err(Error::NotALight {
+        Err(Error::NeitherOnNorOff {
             name: "Hall button".into()
         })
     );
     assert_eq!(
         refused.unwrap_err().to_string(),
-        "Hall button is not a light"
+        "Hall button is neither a light nor a plug"
     );
     assert_eq!(
         fixture.home.add_automation(checking("cellar")),
@@ -923,10 +924,10 @@ fn each_change_of_a_device_is_kept_with_what_caused_it() {
             .home
             .send_command(&living_room, CommandRequest::TurnOn, Cause::Dashboard);
     run(turned_on).unwrap();
-    let off = LightValue {
+    let off = Setting::Light(LightValue {
         on_off: OnOff::Off,
         brightness: None,
-    };
+    });
     fixture.home.record_state(&living_room, off).unwrap();
     fixture
         .home
@@ -943,19 +944,23 @@ fn each_change_of_a_device_is_kept_with_what_caused_it() {
         id,
         name: "Hall light".into(),
     };
-    let living_room_off = LightValue {
+    let living_room_off = Setting::Light(LightValue {
         on_off: OnOff::Off,
         brightness: Some(Brightness::FULL),
-    };
+    });
     assert_eq!(
         kept(&fixture, &everything(10)),
         [
-            entry("kitchen", Change::Light(on_at(None)), by_hall_light),
+            entry("kitchen", Change::Setting(on_at(None)), by_hall_light),
             entry("hall-button", Change::Press(Press::Short), Cause::Device),
-            entry("living-room", Change::Light(living_room_off), Cause::Device),
             entry(
                 "living-room",
-                Change::Light(on_at(Some(Brightness::FULL))),
+                Change::Setting(living_room_off),
+                Cause::Device
+            ),
+            entry(
+                "living-room",
+                Change::Setting(on_at(Some(Brightness::FULL))),
                 Cause::Dashboard
             ),
         ]
@@ -981,7 +986,7 @@ fn what_does_not_change_a_light_and_renames_are_not_kept() {
         kept(&fixture, &everything(10)),
         [entry(
             "kitchen",
-            Change::Light(on_at(None)),
+            Change::Setting(on_at(None)),
             Cause::Dashboard
         )]
     );
@@ -1056,12 +1061,12 @@ fn a_history_that_cannot_be_kept_is_reported() {
     assert_eq!(events_of(&fixture), []);
 }
 
-fn announced_light(id: &str, name: &str, value: LightValue) -> Announcement {
+fn announced_light(id: &str, name: &str, value: Setting) -> Announcement {
     Announcement {
         levels: BTreeMap::new(),
         id: DeviceId::new(id),
         name: name.into(),
-        kind: Announced::Light(value),
+        kind: Announced::Controlled(value),
     }
 }
 
@@ -1086,7 +1091,7 @@ fn a_device_the_home_does_not_know_is_kept_with_its_announced_name_and_state() {
         value: on_at(None),
         reported_at: FixedClock.now(),
     };
-    let expected = Device::light(DeviceId::new("porch"), "Porch", state);
+    let expected = Device::controlled(DeviceId::new("porch"), "Porch", state);
     assert_eq!(porch, expected);
     assert_eq!(device_named(&fixture, "porch"), expected);
     let gate = Announcement {
@@ -1126,7 +1131,7 @@ fn a_known_light_takes_the_announced_state_and_keeps_its_name() {
 
     assert_eq!(living_room.name(), "Living room");
     assert_eq!(device_named(&fixture, "living-room"), living_room);
-    let Kind::Light(state) = living_room.kind() else {
+    let Kind::Controlled(state) = living_room.kind() else {
         panic!("Living room is still a light");
     };
     assert_eq!(state.value, dimmed);
@@ -1136,7 +1141,7 @@ fn a_known_light_takes_the_announced_state_and_keeps_its_name() {
     ));
     assert_eq!(
         kept(&fixture, &everything(10)),
-        [entry("living-room", Change::Light(dimmed), Cause::Device)]
+        [entry("living-room", Change::Setting(dimmed), Cause::Device)]
     );
 }
 
@@ -1150,10 +1155,10 @@ fn a_known_device_announced_as_it_is_kept_changes_nothing() {
         .unwrap();
     let before = events_of(&fixture).len();
 
-    let off = LightValue {
+    let off = Setting::Light(LightValue {
         on_off: OnOff::Off,
         brightness: None,
-    };
+    });
     fixture
         .home
         .announce(announced_light("kitchen", "Kitchen", off))
@@ -1191,7 +1196,7 @@ fn a_device_announced_as_another_kind_is_replaced_and_keeps_its_name() {
         value: on_at(None),
         reported_at: FixedClock.now(),
     };
-    let hall_lamp = Device::light(DeviceId::new("hall-button"), "Hall button", state);
+    let hall_lamp = Device::controlled(DeviceId::new("hall-button"), "Hall button", state);
     assert_eq!(replaced, hall_lamp);
     assert_eq!(device_named(&fixture, "hall-button"), hall_lamp);
     assert_eq!(

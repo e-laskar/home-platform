@@ -7,7 +7,7 @@ use application::{
     },
 };
 use domain::{
-    Automation, AutomationId, Command, Date, Device, DeviceId, Entry, LightValue, LocalMoment,
+    Automation, AutomationId, Command, Date, Device, DeviceId, Entry, LocalMoment, Setting,
     TimeOfDay,
 };
 use std::{sync::Arc, time::SystemTime};
@@ -19,7 +19,7 @@ impl DeviceGateway for Unused {
         &'a self,
         _: &'a DeviceId,
         _: Command,
-    ) -> BoxFuture<'a, Result<LightValue, NoResponse>> {
+    ) -> BoxFuture<'a, Result<Setting, NoResponse>> {
         unreachable!("no command reaches a device when storage fails")
     }
 }

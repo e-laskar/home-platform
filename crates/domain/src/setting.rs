@@ -1,0 +1,317 @@
+use crate::{
+    Brightness, CommandRequest, InvalidBrightness, LightValue, OnOff, Refusal, command::Command,
+};
+use std::fmt;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Setting {
+    Light(LightValue),
+    Plug(OnOff),
+    Cover(CoverValue),
+    Thermostat(Target),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CoverValue {
+    pub open: bool,
+    pub position: Option<Position>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Position(u8);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidPosition;
+
+impl fmt::Display for InvalidPosition {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("A position must be between 0% and 100%")
+    }
+}
+
+impl std::error::Error for InvalidPosition {}
+
+impl Position {
+    pub fn new(percent: i64) -> Result<Self, InvalidPosition> {
+        match u8::try_from(percent) {
+            Ok(percent @ 0..=100) => Ok(Self(percent)),
+            _ => Err(InvalidPosition),
+        }
+    }
+
+    pub fn percent(self) -> u8 {
+        self.0
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Target {
+    tenths: i16,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidTarget;
+
+const LOWEST_TARGET: i16 = 5;
+const HIGHEST_TARGET: i16 = 35;
+
+impl fmt::Display for InvalidTarget {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "A thermostat must be set between {LOWEST_TARGET} °C and {HIGHEST_TARGET} °C"
+        )
+    }
+}
+
+impl std::error::Error for InvalidTarget {}
+
+impl Target {
+    pub fn from_tenths(tenths: i64) -> Result<Self, InvalidTarget> {
+        match i16::try_from(tenths) {
+            Ok(tenths) if (LOWEST_TARGET * 10..=HIGHEST_TARGET * 10).contains(&tenths) => {
+                Ok(Self { tenths })
+            }
+            _ => Err(InvalidTarget),
+        }
+    }
+
+    pub fn tenths(self) -> i16 {
+        self.tenths
+    }
+
+    pub fn degrees(self) -> f64 {
+        f64::from(self.tenths) / 10.0
+    }
+}
+
+pub fn tenths_of(degrees: f64) -> i64 {
+    (degrees * 10.0).round() as i64
+}
+
+impl From<LightValue> for Setting {
+    fn from(value: LightValue) -> Self {
+        Self::Light(value)
+    }
+}
+
+impl Setting {
+    pub fn on_off(self) -> Option<OnOff> {
+        match self {
+            Self::Light(LightValue { on_off, .. }) | Self::Plug(on_off) => Some(on_off),
+            Self::Cover(_) | Self::Thermostat(_) => None,
+        }
+    }
+
+    pub fn same_kind(self, other: Self) -> bool {
+        std::mem::discriminant(&self) == std::mem::discriminant(&other)
+    }
+
+    pub(crate) fn once_told(self, told: Self) -> Option<Self> {
+        match (self, told) {
+            (Self::Light(known), Self::Light(told)) => {
+                let brightness = known
+                    .brightness
+                    .map(|known| told.brightness.unwrap_or(known));
+                Some(Self::Light(LightValue { brightness, ..told }))
+            }
+            (Self::Plug(_), Self::Light(told)) => Some(Self::Plug(told.on_off)),
+            (Self::Cover(known), Self::Cover(told)) => {
+                let position = known.position.map(|known| told.position.unwrap_or(known));
+                Some(Self::Cover(CoverValue { position, ..told }))
+            }
+            (Self::Plug(_), Self::Plug(_)) | (Self::Thermostat(_), Self::Thermostat(_)) => {
+                Some(told)
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn command_for(self, request: CommandRequest) -> Result<Command, Refusal> {
+        match (self, request) {
+            (Self::Light(_) | Self::Plug(_), CommandRequest::TurnOn) => Ok(Command::TurnOn),
+            (Self::Light(_) | Self::Plug(_), CommandRequest::TurnOff) => Ok(Command::TurnOff),
+            (
+                Self::Light(LightValue {
+                    brightness: Some(_),
+                    ..
+                }),
+                CommandRequest::SetBrightness { percent },
+            ) => Brightness::new(percent)
+                .map(Command::SetBrightness)
+                .map_err(|InvalidBrightness| Refusal::InvalidBrightness(InvalidBrightness)),
+            (Self::Cover(_), CommandRequest::Open) => Ok(Command::Open),
+            (Self::Cover(_), CommandRequest::Close) => Ok(Command::Close),
+            (Self::Cover(_), CommandRequest::Stop) => Ok(Command::Stop),
+            (
+                Self::Cover(CoverValue {
+                    position: Some(_), ..
+                }),
+                CommandRequest::SetPosition { percent },
+            ) => Position::new(percent)
+                .map(Command::SetPosition)
+                .map_err(Refusal::InvalidPosition),
+            (Self::Thermostat(_), CommandRequest::SetTarget { tenths }) => {
+                Target::from_tenths(tenths)
+                    .map(Command::SetTarget)
+                    .map_err(Refusal::InvalidTarget)
+            }
+            _ => Err(Refusal::NotSupported),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cover(open: bool, position: Option<i64>) -> Setting {
+        let position = position.map(|percent| Position::new(percent).unwrap());
+        Setting::Cover(CoverValue { open, position })
+    }
+
+    fn light(on_off: OnOff, brightness: Option<i64>) -> Setting {
+        let brightness = brightness.map(|percent| Brightness::new(percent).unwrap());
+        Setting::Light(LightValue { on_off, brightness })
+    }
+
+    fn thermostat(tenths: i64) -> Setting {
+        Setting::Thermostat(Target::from_tenths(tenths).unwrap())
+    }
+
+    #[test]
+    fn a_position_goes_from_0_to_100_percent() {
+        for percent in [0, 100] {
+            assert_eq!(
+                i64::from(Position::new(percent).unwrap().percent()),
+                percent
+            );
+        }
+        for percent in [-1, 101, 256] {
+            assert_eq!(Position::new(percent), Err(InvalidPosition));
+        }
+        assert_eq!(
+            InvalidPosition.to_string(),
+            "A position must be between 0% and 100%"
+        );
+    }
+
+    #[test]
+    fn a_target_goes_from_5_to_35_degrees() {
+        for (tenths, degrees) in [(50, 5.0), (195, 19.5), (350, 35.0)] {
+            let target = Target::from_tenths(tenths).unwrap();
+            assert_eq!(i64::from(target.tenths()), tenths);
+            assert_eq!(target.degrees(), degrees);
+            assert_eq!(tenths_of(degrees), tenths);
+        }
+        for tenths in [49, 351, 65_536 + 200] {
+            assert_eq!(Target::from_tenths(tenths), Err(InvalidTarget));
+        }
+        assert_eq!(
+            InvalidTarget.to_string(),
+            "A thermostat must be set between 5 °C and 35 °C"
+        );
+    }
+
+    #[test]
+    fn each_kind_takes_its_own_commands() {
+        let on_off = [
+            (CommandRequest::TurnOn, Command::TurnOn),
+            (CommandRequest::TurnOff, Command::TurnOff),
+        ];
+        let moves = [
+            (CommandRequest::Open, Command::Open),
+            (CommandRequest::Close, Command::Close),
+            (CommandRequest::Stop, Command::Stop),
+        ];
+        let position = (
+            CommandRequest::SetPosition { percent: 40 },
+            Command::SetPosition(Position::new(40).unwrap()),
+        );
+        let brightness = (
+            CommandRequest::SetBrightness { percent: 40 },
+            Command::SetBrightness(Brightness::new(40).unwrap()),
+        );
+        let target = (
+            CommandRequest::SetTarget { tenths: 195 },
+            Command::SetTarget(Target::from_tenths(195).unwrap()),
+        );
+        let every = [&on_off[..], &moves[..], &[position, brightness, target]].concat();
+        for (setting, supported) in [
+            (light(OnOff::On, None), on_off.to_vec()),
+            (
+                light(OnOff::On, Some(10)),
+                [&on_off[..], &[brightness]].concat(),
+            ),
+            (Setting::Plug(OnOff::On), on_off.to_vec()),
+            (cover(true, None), moves.to_vec()),
+            (cover(true, Some(10)), [&moves[..], &[position]].concat()),
+            (thermostat(190), vec![target]),
+        ] {
+            for known in &every {
+                let expected = if supported.contains(known) {
+                    Ok(known.1)
+                } else {
+                    Err(Refusal::NotSupported)
+                };
+                assert_eq!(setting.command_for(known.0), expected, "{setting:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_command_out_of_range_is_refused_with_the_range() {
+        assert_eq!(
+            cover(true, Some(10)).command_for(CommandRequest::SetPosition { percent: 101 }),
+            Err(Refusal::InvalidPosition(InvalidPosition))
+        );
+        assert_eq!(
+            thermostat(190).command_for(CommandRequest::SetTarget { tenths: 351 }),
+            Err(Refusal::InvalidTarget(InvalidTarget))
+        );
+    }
+
+    #[test]
+    fn what_a_device_tells_updates_what_is_known_of_it() {
+        for (known, told, expected) in [
+            (light(OnOff::On, Some(40)), Setting::Plug(OnOff::Off), None),
+            (
+                Setting::Plug(OnOff::On),
+                Setting::Plug(OnOff::Off),
+                Some(Setting::Plug(OnOff::Off)),
+            ),
+            (
+                Setting::Plug(OnOff::On),
+                light(OnOff::Off, None),
+                Some(Setting::Plug(OnOff::Off)),
+            ),
+            (
+                cover(false, Some(0)),
+                cover(true, Some(40)),
+                Some(cover(true, Some(40))),
+            ),
+            (
+                cover(false, Some(0)),
+                cover(true, None),
+                Some(cover(true, Some(0))),
+            ),
+            (
+                cover(false, None),
+                cover(true, Some(40)),
+                Some(cover(true, None)),
+            ),
+            (thermostat(190), thermostat(215), Some(thermostat(215))),
+            (thermostat(190), cover(true, None), None),
+        ] {
+            assert_eq!(known.once_told(told), expected, "{known:?} then {told:?}");
+        }
+    }
+
+    #[test]
+    fn only_lights_and_plugs_are_on_or_off() {
+        assert_eq!(light(OnOff::On, None).on_off(), Some(OnOff::On));
+        assert_eq!(Setting::Plug(OnOff::Off).on_off(), Some(OnOff::Off));
+        assert_eq!(cover(true, None).on_off(), None);
+        assert_eq!(thermostat(190).on_off(), None);
+    }
+}

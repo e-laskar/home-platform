@@ -25,7 +25,7 @@ Feature: Control a cover
   Scenario: A light does not open
     Given the dashboard shows "Kitchen" as off
     When I open "Kitchen"
-    Then I am told "Kitchen cannot do that"
+    Then I am told "Kitchen does not support this command"
 
   Scenario: An automation moves a cover
     Given the dashboard shows "Shutters" as closed

@@ -1,7 +1,7 @@
 use super::*;
 use domain::LocalMoment;
 use domain::{Automation, AutomationId};
-use domain::{Brightness, Command, CommandRequest, Kind, OnOff, Press, Pressed};
+use domain::{Brightness, Command, CommandRequest, Kind, LightValue, OnOff, Press, Pressed};
 use ports::{AutomationRepository, BoxFuture, Calendar, PlaceRepository, StorageFailed};
 use std::{
     future::Future,
@@ -10,23 +10,23 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-const ON: LightValue = LightValue {
+const ON: Setting = Setting::Light(LightValue {
     on_off: OnOff::On,
     brightness: None,
-};
-const OFF: LightValue = LightValue {
+});
+const OFF: Setting = Setting::Light(LightValue {
     on_off: OnOff::Off,
     brightness: None,
-};
+});
 
-struct FakeGateway(Result<LightValue, NoResponse>);
+struct FakeGateway(Result<Setting, NoResponse>);
 
 impl DeviceGateway for FakeGateway {
     fn send<'a>(
         &'a self,
         _: &'a DeviceId,
         _: Command,
-    ) -> BoxFuture<'a, Result<LightValue, NoResponse>> {
+    ) -> BoxFuture<'a, Result<Setting, NoResponse>> {
         Box::pin(std::future::ready(self.0))
     }
 }
@@ -57,7 +57,7 @@ impl DeviceRepository for FailingStorage {
             value: OFF,
             reported_at: SystemTime::UNIX_EPOCH,
         };
-        Ok(Some(Device::light(id.clone(), "Kitchen", off)))
+        Ok(Some(Device::controlled(id.clone(), "Kitchen", off)))
     }
     fn save(&self, _: Device) -> Result<(), StorageFailed> {
         Err(StorageFailed("disk is full".into()))
@@ -124,25 +124,25 @@ fn kitchen() -> DeviceId {
 const DIM_TO_150: CommandRequest = CommandRequest::SetBrightness { percent: 150 };
 
 fn light_state(device: &Device) -> State {
-    let Kind::Light(state) = device.kind() else {
+    let Kind::Controlled(state) = device.kind() else {
         panic!("{} is not a light", device.name());
     };
     state
 }
 
-fn home(answer: Result<LightValue, NoResponse>) -> (Home, Arc<Recorded>) {
+fn home(answer: Result<Setting, NoResponse>) -> (Home, Arc<Recorded>) {
     home_with(OFF, answer)
 }
 
-fn home_with(value: LightValue, answer: Result<LightValue, NoResponse>) -> (Home, Arc<Recorded>) {
+fn home_with(value: Setting, answer: Result<Setting, NoResponse>) -> (Home, Arc<Recorded>) {
     let off = State {
         value,
         reported_at: SystemTime::UNIX_EPOCH,
     };
-    home_of(Device::light(kitchen(), "Kitchen", off), answer)
+    home_of(Device::controlled(kitchen(), "Kitchen", off), answer)
 }
 
-fn home_of(device: Device, answer: Result<LightValue, NoResponse>) -> (Home, Arc<Recorded>) {
+fn home_of(device: Device, answer: Result<Setting, NoResponse>) -> (Home, Arc<Recorded>) {
     let events = Arc::new(Recorded::default());
     let devices = OneDevice(Mutex::new(device));
     let home = Home::new(
@@ -227,10 +227,10 @@ fn a_command_the_device_does_not_support_is_not_sent() {
 
 #[test]
 fn a_brightness_out_of_range_is_not_sent() {
-    let dimmable_off = LightValue {
+    let dimmable_off = Setting::Light(LightValue {
         on_off: OnOff::Off,
         brightness: Some(Brightness::FULL),
-    };
+    });
     let (home, events) = home_with(dimmable_off, Ok(ON));
 
     let error = run(home.send_command(&kitchen(), DIM_TO_150, Cause::Dashboard)).unwrap_err();

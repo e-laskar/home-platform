@@ -4,7 +4,8 @@ use application::{
     ports::{DeviceGateway, NoResponse},
 };
 use domain::{
-    Brightness, Command, DeviceId, Level, LightValue, Measure, OnOff, Press, Reading, Sense,
+    Brightness, Command, CoverValue, DeviceId, Level, LightValue, Measure, OnOff, Position, Press,
+    Reading, Sense, Setting, Target,
 };
 use serde_json::json;
 use std::{collections::BTreeMap, fs, os::unix::fs::PermissionsExt, path::Path, time::Duration};
@@ -84,17 +85,17 @@ fn id(name: &str) -> DeviceId {
     DeviceId::new(name)
 }
 
-fn value(on_off: OnOff, percent: Option<i64>) -> LightValue {
+fn value(on_off: OnOff, percent: Option<i64>) -> Setting {
     let brightness = percent.map(|percent| Brightness::new(percent).unwrap());
-    LightValue { on_off, brightness }
+    Setting::Light(LightValue { on_off, brightness })
 }
 
-fn announced_light(device: &str, name: &str, value: LightValue) -> Report {
+fn announced_light(device: &str, name: &str, value: Setting) -> Report {
     Report::Announced(Announcement {
         levels: BTreeMap::new(),
         id: id(device),
         name: name.into(),
-        kind: Announced::Light(value),
+        kind: Announced::Controlled(value),
     })
 }
 
@@ -295,7 +296,7 @@ for message in messages(): pass
 
     assert_eq!(
         next(&mut reports).await,
-        Report::Light(id("porch"), value(OnOff::On, None))
+        Report::State(id("porch"), value(OnOff::On, None))
     );
     for press in [Press::Short, Press::Double, Press::Long] {
         assert_eq!(next(&mut reports).await, Report::Pressed(id("gate"), press));
@@ -593,7 +594,7 @@ for message in messages(): pass
     );
     assert_eq!(
         next(&mut reports).await,
-        Report::Light(id("porch"), value(OnOff::On, None))
+        Report::State(id("porch"), value(OnOff::On, None))
     );
     let refused = integrations
         .simulate(&id("attic"), json!({ "type": "fly" }))
@@ -606,4 +607,86 @@ for message in messages(): pass
     assert_eq!(silent, Err(Unsimulated::NoResponse));
     let unknown = integrations.simulate(&id("kitchen"), switched).await;
     assert_eq!(unknown, Err(Unsimulated::UnknownDevice));
+}
+
+fn cover(open: bool, percent: Option<i64>) -> Setting {
+    let position = percent.map(|percent| Position::new(percent).unwrap());
+    Setting::Cover(CoverValue { open, position })
+}
+
+fn thermostat(tenths: i64) -> Setting {
+    Setting::Thermostat(Target::from_tenths(tenths).unwrap())
+}
+
+#[tokio::test]
+async fn plugs_covers_and_thermostats_are_announced_commanded_and_reported() {
+    let folder = TempDir::new().unwrap();
+    install(
+        folder.path(),
+        "house",
+        r#"
+on, shut, warm = {"on": True}, {"open": True, "position": 40}, {"target": 19.5}
+send({"type": "hello", "devices": [
+    {"id": "plug", "name": "Plug", "kind": "plug", "state": on},
+    {"id": "cover", "name": "Cover", "kind": "cover", "state": shut},
+    {"id": "awning", "name": "Awning", "kind": "cover", "state": {"open": False}},
+    {"id": "heating", "name": "Heating", "kind": "thermostat", "state": warm},
+    {"id": "wrong", "name": "Wrong", "kind": "light", "state": warm},
+    {"id": "wrong", "name": "Wrong", "kind": "plug", "state": shut},
+    {"id": "wrong", "name": "Wrong", "kind": "cover", "state": on},
+    {"id": "wrong", "name": "Wrong", "kind": "thermostat", "state": on},
+    {"id": "wrong", "name": "Wrong", "kind": "cover", "state": {"open": True, "position": 101}},
+    {"id": "wrong", "name": "Wrong", "kind": "thermostat", "state": {"target": 4}},
+    {"id": "wrong", "name": "Wrong", "kind": "plug", "state": {}},
+    {"id": "last", "name": "Last", "kind": "plug", "state": {"on": False}}]})
+send({"type": "state", "device": "cover", "state": {"open": False, "position": 0}})
+expected = {
+    "open": {"open": True, "position": 100},
+    "close": {"open": False, "position": 0},
+    "stop": {"open": True, "position": 55}}
+for message in messages():
+    command = message["command"]
+    if command["type"] == "set_position":
+        state = {"open": True, "position": command["percent"]}
+    elif command["type"] == "set_target":
+        state = {"target": command["target"]}
+    else:
+        state = expected[command["type"]]
+    send({"id": message["id"], "type": "confirmed", "state": state})
+"#,
+    );
+
+    let (integrations, mut reports) = started(folder.path(), QUICK);
+    for (device, name, value) in [
+        ("plug", "Plug", Setting::Plug(OnOff::On)),
+        ("cover", "Cover", cover(true, Some(40))),
+        ("awning", "Awning", cover(false, None)),
+        ("heating", "Heating", thermostat(195)),
+        ("last", "Last", Setting::Plug(OnOff::Off)),
+    ] {
+        assert_eq!(
+            next(&mut reports).await,
+            announced_light(device, name, value)
+        );
+    }
+    let closed = Report::State(id("cover"), cover(false, Some(0)));
+    assert_eq!(next(&mut reports).await, closed);
+
+    for (device, command, confirmed) in [
+        ("cover", Command::Open, cover(true, Some(100))),
+        ("cover", Command::Close, cover(false, Some(0))),
+        ("cover", Command::Stop, cover(true, Some(55))),
+        (
+            "cover",
+            Command::SetPosition(Position::new(30).unwrap()),
+            cover(true, Some(30)),
+        ),
+        (
+            "heating",
+            Command::SetTarget(Target::from_tenths(215).unwrap()),
+            thermostat(215),
+        ),
+    ] {
+        assert_eq!(integrations.send(&id(device), command).await, Ok(confirmed));
+    }
 }

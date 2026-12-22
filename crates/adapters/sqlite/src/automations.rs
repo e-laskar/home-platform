@@ -26,7 +26,9 @@ impl AutomationRepository for SqliteAutomations {
         let mut triggers = load_triggers(&connection).map_err(failed)?;
         let mut lights = load_lights(&connection).map_err(failed)?;
         let mut statement = connection
-            .prepare("SELECT id, name, command, percent, alert FROM automations ORDER BY id")
+            .prepare(
+                "SELECT id, name, command, percent, alert, target FROM automations ORDER BY id",
+            )
             .map_err(failed)?;
         let rows = statement
             .query_map([], |row| {
@@ -54,15 +56,17 @@ impl AutomationRepository for SqliteAutomations {
     fn add(&self, automation: Automation) -> Result<AutomationId, StorageFailed> {
         let mut connection = lock(&self.0);
         let connection = connection.transaction().map_err(failed)?;
-        let (command, percent) = command_columns(automation.action.command);
+        let (command, percent, target) = command_columns(automation.action.command);
         connection
             .execute(
-                "INSERT INTO automations (name, command, percent, alert) VALUES (?1, ?2, ?3, ?4)",
+                "INSERT INTO automations (name, command, percent, alert, target)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
                 params![
                     automation.name(),
                     command,
                     percent,
-                    alert_column(&automation)
+                    alert_column(&automation),
+                    target
                 ],
             )
             .map_err(failed)?;
@@ -73,19 +77,21 @@ impl AutomationRepository for SqliteAutomations {
     }
 
     fn replace(&self, id: AutomationId, automation: Automation) -> Result<bool, StorageFailed> {
-        let (command, percent) = command_columns(automation.action.command);
+        let (command, percent, target) = command_columns(automation.action.command);
         let mut connection = lock(&self.0);
         let connection = connection.transaction().map_err(failed)?;
         let changed = connection
             .execute(
-                "UPDATE automations SET name = ?2, command = ?3, percent = ?4, alert = ?5
+                "UPDATE automations SET name = ?2, command = ?3, percent = ?4, alert = ?5,
+                                        target = ?6
                  WHERE id = ?1",
                 params![
                     id.value() as i64,
                     automation.name(),
                     command,
                     percent,
-                    alert_column(&automation)
+                    alert_column(&automation),
+                    target
                 ],
             )
             .map_err(failed)?;
@@ -336,11 +342,16 @@ fn alert_from(row: &Row) -> rusqlite::Result<Option<AlertText>> {
     })
 }
 
-fn command_columns(command: CommandRequest) -> (&'static str, Option<i64>) {
+fn command_columns(command: CommandRequest) -> (&'static str, Option<i64>, Option<i64>) {
     match command {
-        CommandRequest::TurnOn => ("turn_on", None),
-        CommandRequest::TurnOff => ("turn_off", None),
-        CommandRequest::SetBrightness { percent } => ("set_brightness", Some(percent)),
+        CommandRequest::TurnOn => ("turn_on", None, None),
+        CommandRequest::TurnOff => ("turn_off", None, None),
+        CommandRequest::SetBrightness { percent } => ("set_brightness", Some(percent), None),
+        CommandRequest::Open => ("open", None, None),
+        CommandRequest::Close => ("close", None, None),
+        CommandRequest::Stop => ("stop", None, None),
+        CommandRequest::SetPosition { percent } => ("set_position", Some(percent), None),
+        CommandRequest::SetTarget { tenths } => ("set_target", None, Some(tenths)),
     }
 }
 
@@ -350,6 +361,15 @@ fn command_from(row: &Row) -> rusqlite::Result<CommandRequest> {
         "turn_off" => Ok(CommandRequest::TurnOff),
         "set_brightness" => Ok(CommandRequest::SetBrightness {
             percent: row.get(3)?,
+        }),
+        "open" => Ok(CommandRequest::Open),
+        "close" => Ok(CommandRequest::Close),
+        "stop" => Ok(CommandRequest::Stop),
+        "set_position" => Ok(CommandRequest::SetPosition {
+            percent: row.get(3)?,
+        }),
+        "set_target" => Ok(CommandRequest::SetTarget {
+            tenths: row.get(5)?,
         }),
         command => Err(unknown(2, "command", command)),
     }

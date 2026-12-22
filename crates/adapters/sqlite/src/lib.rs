@@ -5,6 +5,7 @@ mod conditions;
 mod history;
 mod keys;
 mod place;
+mod settings;
 
 pub use automations::SqliteAutomations;
 pub use history::SqliteHistory;
@@ -13,10 +14,11 @@ pub use place::SqlitePlace;
 
 use application::ports::{DeviceRepository, StorageFailed};
 use domain::{
-    Brightness, Device, DeviceId, Kind, Level, Levels, LightValue, Measure, Measured, OnOff, Press,
-    Pressed, Reading, Sense, Sensed, State,
+    Device, DeviceId, Kind, Level, Levels, Measure, Measured, Press, Pressed, Reading, Sense,
+    Sensed, State,
 };
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params, types::Type};
+use settings::{Places, SettingColumns, setting_from};
 use std::{
     collections::HashMap,
     fmt,
@@ -25,7 +27,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-const SCHEMA_CHANGES: [&str; 13] = [
+const SCHEMA_CHANGES: [&str; 14] = [
     "CREATE TABLE devices (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -170,9 +172,24 @@ const SCHEMA_CHANGES: [&str; 13] = [
     ALTER TABLE conditions ADD COLUMN threshold INTEGER;",
     "ALTER TABLE automation_triggers ADD COLUMN minutes INTEGER",
     "ALTER TABLE automations ADD COLUMN alert TEXT",
+    "ALTER TABLE devices ADD COLUMN is_open INTEGER;
+    ALTER TABLE devices ADD COLUMN position INTEGER;
+    ALTER TABLE devices ADD COLUMN target INTEGER;
+    ALTER TABLE history ADD COLUMN is_open INTEGER;
+    ALTER TABLE history ADD COLUMN position INTEGER;
+    ALTER TABLE history ADD COLUMN target INTEGER;
+    ALTER TABLE automations ADD COLUMN target INTEGER;",
 ];
 
-const COLUMNS: &str = "id, name, is_on, brightness, reported_at_ms, kind, last_press, reading";
+const COLUMNS: &str = "id, name, is_on, brightness, reported_at_ms, kind, last_press, reading,
+                       is_open, position, target";
+const PLACES: Places = Places {
+    is_on: 2,
+    brightness: 3,
+    is_open: 8,
+    position: 9,
+    target: 10,
+};
 
 pub struct SqliteDevices(Arc<Mutex<Connection>>);
 
@@ -242,35 +259,30 @@ impl DeviceRepository for SqliteDevices {
     }
 
     fn save(&self, device: Device) -> Result<(), StorageFailed> {
-        let (is_on, brightness, reported_at, kind, last_press, reading) = match device.kind() {
-            Kind::Light(State { value, reported_at }) => (
-                Some(value.on_off == OnOff::On),
-                value.brightness.map(Brightness::percent),
-                Some(reported_at),
-                "light",
-                None,
-                None,
-            ),
+        let of_kind = |kind| SettingColumns {
+            kind,
+            ..SettingColumns::default()
+        };
+        let (setting, reported_at, last_press, reading) = match device.kind() {
+            Kind::Controlled(State { value, reported_at }) => {
+                (value.into(), Some(reported_at), None, None)
+            }
             Kind::Button(last_press) => (
-                None,
-                None,
+                of_kind("button"),
                 last_press.map(|pressed| pressed.at),
-                "button",
                 last_press.map(|pressed| press_name(pressed.press)),
                 None,
             ),
             Kind::Sensor { sense, last } => (
-                None,
-                None,
-                last.map(|sensed| sensed.at),
-                match sense {
+                of_kind(match sense {
                     Sense::Contact => "contact",
                     Sense::Motion => "motion",
-                },
+                }),
+                last.map(|sensed| sensed.at),
                 None,
                 last.map(|sensed| reading_name(sensed.reading)),
             ),
-            Kind::Climate => (None, None, None, "climate", None, None),
+            Kind::Climate => (of_kind("climate"), None, None, None),
         };
         let reported_at_ms = reported_at.map(millis_since_epoch).transpose()?;
         let mut connection = self.lock();
@@ -278,8 +290,8 @@ impl DeviceRepository for SqliteDevices {
         transaction
             .execute(
                 "INSERT INTO devices (id, name, is_on, brightness, reported_at_ms, kind, last_press,
-                                      reading)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                                      reading, is_open, position, target)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
                  ON CONFLICT (id) DO UPDATE SET
                      name = excluded.name,
                      is_on = excluded.is_on,
@@ -287,16 +299,22 @@ impl DeviceRepository for SqliteDevices {
                      reported_at_ms = excluded.reported_at_ms,
                      kind = excluded.kind,
                      last_press = excluded.last_press,
-                     reading = excluded.reading",
+                     reading = excluded.reading,
+                     is_open = excluded.is_open,
+                     position = excluded.position,
+                     target = excluded.target",
                 params![
                     device.id().as_str(),
                     device.name(),
-                    is_on,
-                    brightness,
+                    setting.is_on,
+                    setting.brightness,
                     reported_at_ms,
-                    kind,
+                    setting.kind,
                     last_press,
-                    reading
+                    reading,
+                    setting.is_open,
+                    setting.position,
+                    setting.target
                 ],
             )
             .map_err(failed)?;
@@ -400,25 +418,18 @@ pub(crate) fn press_name(press: Press) -> &'static str {
 fn device_from(row: &Row) -> rusqlite::Result<Device> {
     let id = DeviceId::new(row.get::<_, String>(0)?);
     let name: String = row.get(1)?;
-    match row.get::<_, String>(5)?.as_str() {
-        "light" => Ok(Device::light(id, name, light_state_from(row)?)),
+    let kind: String = row.get(5)?;
+    if let Some(value) = setting_from(row, &kind, &PLACES)? {
+        let reported_at = time_from(4, row.get(4)?)?;
+        return Ok(Device::controlled(id, name, State { value, reported_at }));
+    }
+    match kind.as_str() {
         "contact" => Ok(Device::sensor(id, name, Sense::Contact, sensed_from(row)?)),
         "motion" => Ok(Device::sensor(id, name, Sense::Motion, sensed_from(row)?)),
         "climate" => Ok(Device::climate(id, name)),
         "button" => Ok(Device::button(id, name, last_press_from(row)?)),
         kind => Err(unknown(5, "kind", kind)),
     }
-}
-
-fn light_state_from(row: &Row) -> rusqlite::Result<State> {
-    let brightness = match row.get::<_, Option<i64>>(3)? {
-        Some(percent) => Some(Brightness::new(percent).map_err(|error| unreadable(3, error))?),
-        None => None,
-    };
-    let on_off = if row.get(2)? { OnOff::On } else { OnOff::Off };
-    let value = LightValue { on_off, brightness };
-    let reported_at = time_from(4, row.get(4)?)?;
-    Ok(State { value, reported_at })
 }
 
 fn last_press_from(row: &Row) -> rusqlite::Result<Option<Pressed>> {
@@ -510,20 +521,84 @@ mod tests {
     use application::{Place, ports::PlaceRepository};
     use domain::{
         Action, AlertText, Automation, AutomationId, Brightness, CommandRequest, Condition,
-        Crossing, Days, Lasting, Level, LightValue, Location, Measure, Measured, OnOff, Press,
-        Pressed, Reading, Sense, Sensed, State, SunEvent, SunOffset, TimeOfDay, TimeWindow,
-        Trigger, Weekday,
+        CoverValue, Crossing, Days, Lasting, Level, LightValue, Location, Measure, Measured, OnOff,
+        Position, Press, Pressed, Reading, Sense, Sensed, Setting, State, SunEvent, SunOffset,
+        Target, TimeOfDay, TimeWindow, Trigger, Weekday,
     };
     use std::time::{Duration, SystemTime};
     use tempfile::TempDir;
 
     fn light(id: &str, on_off: OnOff, brightness: Option<i64>) -> Device {
-        let value = LightValue {
+        let value = Setting::Light(LightValue {
             on_off,
             brightness: brightness.map(|percent| Brightness::new(percent).unwrap()),
-        };
+        });
         let reported_at = SystemTime::UNIX_EPOCH + Duration::from_millis(1_797_548_000_123);
-        Device::light(DeviceId::new(id), id, State { value, reported_at })
+        Device::controlled(DeviceId::new(id), id, State { value, reported_at })
+    }
+
+    fn controlled(id: &str, value: Setting) -> Device {
+        let reported_at = SystemTime::UNIX_EPOCH + Duration::from_millis(1_797_548_000_123);
+        Device::controlled(DeviceId::new(id), id, State { value, reported_at })
+    }
+
+    fn cover(open: bool, position: Option<i64>) -> Setting {
+        let position = position.map(|percent| Position::new(percent).unwrap());
+        Setting::Cover(CoverValue { open, position })
+    }
+
+    #[test]
+    fn plugs_covers_and_thermostats_are_kept() {
+        let folder = TempDir::new().unwrap();
+        let devices = database(&folder);
+        let target = Setting::Thermostat(Target::from_tenths(195).unwrap());
+        for value in [
+            Setting::Plug(OnOff::On),
+            Setting::Plug(OnOff::Off),
+            cover(true, Some(40)),
+            cover(false, Some(0)),
+            cover(true, None),
+            target,
+        ] {
+            let device = controlled("device", value);
+            devices.save(device.clone()).unwrap();
+            assert_eq!(database(&folder).all(), Ok(vec![device]));
+        }
+
+        for (value, column, corrupt, index) in [
+            (cover(true, Some(40)), "position", 101, 9),
+            (target, "target", 49, 10),
+        ] {
+            devices.save(controlled("device", value)).unwrap();
+            let change = format!("UPDATE devices SET {column} = {corrupt}");
+            devices.lock().execute(&change, []).unwrap();
+            let Err(StorageFailed(reason)) = devices.all() else {
+                panic!("a {column} of {corrupt} cannot be read");
+            };
+            assert!(reason.contains(&format!("index: {index}")), "{reason}");
+        }
+    }
+
+    #[test]
+    fn automations_keep_the_command_they_send() {
+        let folder = TempDir::new().unwrap();
+        let automations = database(&folder).automations();
+        let mut expected = Vec::new();
+        for command in [
+            CommandRequest::TurnOff,
+            CommandRequest::Open,
+            CommandRequest::Close,
+            CommandRequest::Stop,
+            CommandRequest::SetPosition { percent: 40 },
+            CommandRequest::SetTarget { tenths: 195 },
+        ] {
+            let mut automation = after_sunset();
+            automation.action.command = command;
+            let id = automations.add(automation.clone()).unwrap();
+            assert_eq!(automations.replace(id, automation.clone()), Ok(true));
+            expected.push((id, automation));
+        }
+        assert_eq!(database(&folder).automations().all(), Ok(expected));
     }
 
     fn database(folder: &TempDir) -> SqliteDevices {
@@ -604,12 +679,12 @@ mod tests {
     fn a_report_time_before_1970_is_refused_instead_of_stored_as_1970() {
         let folder = TempDir::new().unwrap();
         let devices = database(&folder);
-        let value = LightValue {
+        let value = Setting::Light(LightValue {
             on_off: OnOff::On,
             brightness: None,
-        };
+        });
         let reported_at = SystemTime::UNIX_EPOCH - Duration::from_secs(1);
-        let kitchen = Device::light(
+        let kitchen = Device::controlled(
             DeviceId::new("kitchen"),
             "Kitchen",
             State { value, reported_at },
@@ -626,7 +701,7 @@ mod tests {
         let path = folder.path().join("home.db");
         drop(database(&folder));
         let newer = Connection::open(&path).unwrap();
-        newer.pragma_update(None, "user_version", 14).unwrap();
+        newer.pragma_update(None, "user_version", 15).unwrap();
         drop(newer);
 
         let Err(StorageFailed(reason)) = SqliteDevices::open(&path) else {
@@ -634,7 +709,7 @@ mod tests {
         };
 
         let expected =
-            "the database comes from a newer version (schema 14, this version knows up to 13)";
+            "the database comes from a newer version (schema 15, this version knows up to 14)";
         assert_eq!(reason, expected);
     }
 
@@ -762,6 +837,13 @@ mod tests {
                  ALTER TABLE conditions DROP COLUMN threshold;
                  ALTER TABLE automation_triggers DROP COLUMN minutes;
                  ALTER TABLE automations DROP COLUMN alert;
+                 ALTER TABLE automations DROP COLUMN target;
+                 ALTER TABLE devices DROP COLUMN is_open;
+                 ALTER TABLE devices DROP COLUMN position;
+                 ALTER TABLE devices DROP COLUMN target;
+                 ALTER TABLE history DROP COLUMN is_open;
+                 ALTER TABLE history DROP COLUMN position;
+                 ALTER TABLE history DROP COLUMN target;
                  PRAGMA user_version = 10;",
             )
             .unwrap();

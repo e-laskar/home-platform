@@ -1,6 +1,7 @@
 use application::{Announced, Announcement};
 use domain::{
-    Brightness, Command, DeviceId, Level, LightValue, Measure, OnOff, Press, Reading, Sense,
+    Brightness, Command, CoverValue, DeviceId, Level, LightValue, Measure, OnOff, Position, Press,
+    Reading, Sense, Setting, Target, tenths_of,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -8,7 +9,7 @@ use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Answer {
-    Confirmed(LightValue),
+    Confirmed(Setting),
     Done,
     Failed(String),
 }
@@ -17,7 +18,7 @@ pub(crate) enum Answer {
 #[serde(try_from = "Raw")]
 pub(crate) enum Incoming {
     Hello(Vec<Result<Announcement, String>>),
-    State(DeviceId, LightValue),
+    State(DeviceId, Setting),
     Pressed(DeviceId, Press),
     Sensed(DeviceId, Reading),
     Measured(DeviceId, Vec<Level>),
@@ -61,8 +62,11 @@ enum Raw {
 
 #[derive(Deserialize)]
 struct StateDto {
-    on: bool,
+    on: Option<bool>,
     brightness: Option<i64>,
+    open: Option<bool>,
+    position: Option<i64>,
+    target: Option<f64>,
 }
 
 #[derive(Deserialize)]
@@ -98,6 +102,21 @@ enum DeviceDto {
         name: String,
         state: StateDto,
     },
+    Plug {
+        id: String,
+        name: String,
+        state: StateDto,
+    },
+    Cover {
+        id: String,
+        name: String,
+        state: StateDto,
+    },
+    Thermostat {
+        id: String,
+        name: String,
+        state: StateDto,
+    },
     Button {
         id: String,
         name: String,
@@ -118,16 +137,33 @@ enum DeviceDto {
     },
 }
 
-impl TryFrom<StateDto> for LightValue {
+impl TryFrom<StateDto> for Setting {
     type Error = String;
 
     fn try_from(state: StateDto) -> Result<Self, String> {
-        let brightness = match state.brightness {
-            Some(percent) => Some(Brightness::new(percent).map_err(|invalid| invalid.to_string())?),
-            None => None,
-        };
-        let on_off = if state.on { OnOff::On } else { OnOff::Off };
-        Ok(Self { on_off, brightness })
+        match (state.on, state.open, state.target) {
+            (Some(on), None, None) => {
+                let brightness = state
+                    .brightness
+                    .map(Brightness::new)
+                    .transpose()
+                    .map_err(|invalid| invalid.to_string())?;
+                let on_off = if on { OnOff::On } else { OnOff::Off };
+                Ok(Self::Light(LightValue { on_off, brightness }))
+            }
+            (None, Some(open), None) => {
+                let position = state
+                    .position
+                    .map(Position::new)
+                    .transpose()
+                    .map_err(|invalid| invalid.to_string())?;
+                Ok(Self::Cover(CoverValue { open, position }))
+            }
+            (None, None, Some(target)) => Target::from_tenths(tenths_of(target))
+                .map(Self::Thermostat)
+                .map_err(|invalid| invalid.to_string()),
+            _ => Err("a state is on, open or a target".to_owned()),
+        }
     }
 }
 
@@ -196,11 +232,26 @@ fn announcement(device: Value) -> Result<Announcement, String> {
         device: announced,
         levels,
     } = serde_json::from_value(device.clone()).map_err(not_understood)?;
+    let setting = |state| Setting::try_from(state).map_err(|_| device.to_string());
     let (id, name, kind) = match announced {
-        DeviceDto::Light { id, name, state } => {
-            let value = LightValue::try_from(state).map_err(|_| device.to_string())?;
-            (id, name, Announced::Light(value))
-        }
+        DeviceDto::Light { id, name, state } => match setting(state)? {
+            light @ Setting::Light(_) => (id, name, Announced::Controlled(light)),
+            _ => return Err(device.to_string()),
+        },
+        DeviceDto::Plug { id, name, state } => match setting(state)? {
+            Setting::Light(LightValue { on_off, .. }) => {
+                (id, name, Announced::Controlled(Setting::Plug(on_off)))
+            }
+            _ => return Err(device.to_string()),
+        },
+        DeviceDto::Cover { id, name, state } => match setting(state)? {
+            cover @ Setting::Cover(_) => (id, name, Announced::Controlled(cover)),
+            _ => return Err(device.to_string()),
+        },
+        DeviceDto::Thermostat { id, name, state } => match setting(state)? {
+            thermostat @ Setting::Thermostat(_) => (id, name, Announced::Controlled(thermostat)),
+            _ => return Err(device.to_string()),
+        },
         DeviceDto::Button { id, name } => (id, name, Announced::Button),
         DeviceDto::Contact { id, name, reading } => (id, name, sensor(Sense::Contact, reading)?),
         DeviceDto::Motion { id, name, reading } => (id, name, sensor(Sense::Motion, reading)?),
@@ -230,6 +281,15 @@ pub(crate) fn command_json(id: u64, device: &DeviceId, command: Command) -> Valu
         Command::TurnOff => json!({ "type": "turn_off" }),
         Command::SetBrightness(brightness) => {
             json!({ "type": "set_brightness", "percent": brightness.percent() })
+        }
+        Command::Open => json!({ "type": "open" }),
+        Command::Close => json!({ "type": "close" }),
+        Command::Stop => json!({ "type": "stop" }),
+        Command::SetPosition(position) => {
+            json!({ "type": "set_position", "percent": position.percent() })
+        }
+        Command::SetTarget(target) => {
+            json!({ "type": "set_target", "target": target.degrees() })
         }
     };
     json!({ "id": id, "type": "command", "device": device.as_str(), "command": command })
