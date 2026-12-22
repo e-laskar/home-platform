@@ -9,6 +9,7 @@
 	import History from './History.svelte';
 	import Light from './Light.svelte';
 	import Place from './Place.svelte';
+	import Scenes from './Scenes.svelte';
 	import Sensor from './Sensor.svelte';
 	import Thermostat from './Thermostat.svelte';
 
@@ -131,9 +132,16 @@
 		{:else}
 			<p class="panel muted">No devices yet.</p>
 		{/each}
+		<Scenes
+			scenes={home.scenes}
+			devices={home.devices}
+			{connected}
+			onerror={(message) => (error = message)}
+		/>
 		<div class="panels">
 			<Automations
 				automations={home.automations}
+				scenes={home.scenes}
 				devices={home.devices}
 				{connected}
 				onerror={(message) => (error = message)}

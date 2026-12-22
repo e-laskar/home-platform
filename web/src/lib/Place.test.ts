@@ -13,7 +13,7 @@ afterEach(() => {
 const paris = { latitude: 48.8566, longitude: 2.3522, timeZone: 'Europe/Paris' };
 
 async function serverShows(place: object | null) {
-	FakeSocket.latest.onmessage!({ data: JSON.stringify({ devices: [], automations: [], place }) });
+	FakeSocket.latest.onmessage!({ data: JSON.stringify({ devices: [], automations: [], scenes: [], place }) });
 	await tick();
 }
 

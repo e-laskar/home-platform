@@ -12,11 +12,13 @@
 		type Press,
 		type Reading,
 		type SavedAutomation,
+		type SavedScene,
 		type Sensor,
 		type SunEvent,
 		type Trigger,
 		type Weekday
 	} from './api';
+	import { COMMAND_TYPES, COMMANDS, TAKES, commandOf, ordered } from './commands';
 	import { capitalized, measuredBy, withUnit } from './levels';
 	import { HIGHEST, LOWEST } from './Thermostat.svelte';
 
@@ -49,11 +51,12 @@
 
 	type Props = {
 		automations: SavedAutomation[];
+		scenes: SavedScene[];
 		devices: Device[];
 		connected: boolean;
 		onerror: (message: string) => void;
 	};
-	let { automations, devices, connected, onerror }: Props = $props();
+	let { automations, scenes, devices, connected, onerror }: Props = $props();
 
 	let buttons = $derived(devices.filter((device) => device.kind === 'button'));
 	let sensors = $derived(
@@ -64,29 +67,9 @@
 	);
 	let lights = $derived(devices.filter((device) => device.kind === 'light' || device.kind === 'plug'));
 
-	const TAKES: Record<Command['type'], Device['kind'][]> = {
-		turn_on: ['light', 'plug'],
-		turn_off: ['light', 'plug'],
-		set_brightness: ['light'],
-		open: ['cover'],
-		close: ['cover'],
-		stop: ['cover'],
-		set_position: ['cover'],
-		set_target: ['thermostat']
-	};
-	const COMMANDS: Record<Command['type'], string> = {
-		turn_on: 'Turn on',
-		turn_off: 'Turn off',
-		set_brightness: 'Set the brightness',
-		open: 'Open',
-		close: 'Close',
-		stop: 'Stop',
-		set_position: 'Move to a position',
-		set_target: 'Set the temperature'
-	};
 	const taking = (type: Command['type']) => devices.filter((device) => TAKES[type].includes(device.kind));
 	let possible = $derived(
-		(Object.keys(COMMANDS) as Command['type'][]).filter((type) => TAKES[type].includes('light') || taking(type).length)
+		COMMAND_TYPES.filter((type) => TAKES[type].includes('light') || taking(type).length)
 	);
 
 	type Only = { between: boolean; light: boolean; sensor: boolean; level: boolean; days: boolean };
@@ -139,16 +122,11 @@
 		return `only on ${condition.days.map(capitalized).join(' and ')}`;
 	}
 
-	function ordered(command: Command, chosen: string) {
-		if (command.type === 'set_brightness') return `set ${chosen} to ${command.percent}%`;
-		if (command.type === 'set_position') return `move ${chosen} to ${command.percent}%`;
-		if (command.type === 'set_target') return `set ${chosen} to ${command.target} °C`;
-		return `${COMMANDS[command.type].toLowerCase()} ${chosen}`;
-	}
-
 	function describe({ triggers, action, conditions }: Automation) {
 		const chosen = action.devices.map(nameOf).join(' and ');
 		const steps = action.devices.length ? [ordered(action.command, chosen)] : [];
+		const scene = scenes.find(({ id }) => id === action.scene);
+		if (scene) steps.push(`apply ${scene.name}`);
 		if (action.alert) steps.push(`send “${action.alert}”`);
 		const then = steps.join(' and ');
 		return capitalized([triggers.map(when).join(' or '), then, ...conditions.map(only)].join(', '));
@@ -225,14 +203,6 @@
 		return initial?.type === 'set_target' ? initial.target : 20;
 	}
 
-	function commandFrom(field: (name: string) => string): Command {
-		if (command === 'set_brightness' || command === 'set_position') {
-			return { type: command, percent: Number(field('percent')) };
-		}
-		if (command === 'set_target') return { type: command, target: Number(field('target')) };
-		return { type: command };
-	}
-
 	function automationFrom(form: HTMLFormElement): Automation {
 		const fields = new FormData(form);
 		const field = (name: string) => String(fields.get(name));
@@ -256,8 +226,9 @@
 			triggers: triggers.map(triggerFrom),
 			action: {
 				devices: fields.getAll('device') as string[],
-				command: commandFrom(field),
-				alert: field('alert') || undefined
+				command: commandOf(command, Number(field('percent')), Number(field('target'))),
+				alert: field('alert') || undefined,
+				scene: Number(fields.get('scene')) || undefined
 			},
 			conditions
 		};
@@ -445,6 +416,15 @@
 					step="0.5"
 					value={targetOf(editing.automation?.action.command)}
 				/>
+			{/if}
+			{#if scenes.length}
+				<label for="automation-scene">Scene (optional)</label>
+				<select id="automation-scene" name="scene" value={editing.automation?.action.scene ?? ''}>
+					<option value="">None</option>
+					{#each scenes as scene (scene.id)}
+						<option value={scene.id}>{scene.name}</option>
+					{/each}
+				</select>
 			{/if}
 			<label for="automation-alert">Alert on the phones (optional)</label>
 			<input

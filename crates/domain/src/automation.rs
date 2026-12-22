@@ -1,6 +1,6 @@
 use crate::{
     CommandRequest, Condition, Crossing, Device, DeviceId, InvalidName, Kind, Lasting, Level,
-    LocalMoment, Location, Moved, Press, Reading, Refusal, SunEvent, SunOffset, TimeOfDay,
+    LocalMoment, Location, Moved, Press, Reading, Refusal, SceneId, SunEvent, SunOffset, TimeOfDay,
     device::checked_name, sun_time_in_utc_minutes,
 };
 use std::{fmt, time::SystemTime};
@@ -50,6 +50,7 @@ pub struct Action {
     pub devices: Vec<DeviceId>,
     pub command: CommandRequest,
     pub alert: Option<AlertText>,
+    pub scene: Option<SceneId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -179,7 +180,13 @@ impl Automation {
         if self.triggers.is_empty() {
             return Err(AutomationRefusal::NoTrigger);
         }
-        if self.action.devices.is_empty() && self.action.alert.is_none() {
+        let Action {
+            devices: commanded,
+            alert,
+            scene,
+            ..
+        } = &self.action;
+        if commanded.is_empty() && alert.is_none() && scene.is_none() {
             return Err(AutomationRefusal::NoAction);
         }
         let find = |id: &DeviceId| {
@@ -213,7 +220,7 @@ impl Automation {
                 Trigger::At(_) | Trigger::Sun { .. } => {}
             }
         }
-        for light in &self.action.devices {
+        for light in commanded {
             find(light)?
                 .command_for(self.action.command)
                 .map_err(|refusal| AutomationRefusal::Command(light.clone(), refusal))?;
@@ -302,7 +309,17 @@ mod tests {
             devices: lights.iter().map(|light| id(light)).collect(),
             command,
             alert: None,
+            scene: None,
         }
+    }
+
+    #[test]
+    fn a_scene_is_enough_of_an_action() {
+        let mut action = on(&[], CommandRequest::TurnOn);
+        let at_seven = |action: Action| when(vec![at(7, 0)], action).check(&[]);
+        assert_eq!(at_seven(action.clone()), Err(AutomationRefusal::NoAction));
+        action.scene = Some(SceneId::new(1));
+        assert_eq!(at_seven(action), Ok(()));
     }
 
     fn turn_on_kitchen() -> Action {

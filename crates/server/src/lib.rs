@@ -116,6 +116,7 @@ pub fn app(settings: &Settings) -> Result<Started, StorageFailed> {
         automations: Arc::new(devices.automations()),
         place: Arc::new(devices.place()),
         history: Arc::new(devices.history()),
+        scenes: Arc::new(devices.scenes()),
         devices: Arc::new(devices),
     };
     let home = Home::new(

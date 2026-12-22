@@ -2,7 +2,8 @@
 
 use crate::Place;
 use domain::{
-    Automation, AutomationId, Command, Device, DeviceId, Entry, Event, LocalMoment, Setting,
+    Automation, AutomationId, Command, Device, DeviceId, Entry, Event, LocalMoment, Scene, SceneId,
+    Setting,
 };
 use std::{fmt, future::Future, pin::Pin, time::SystemTime};
 
@@ -46,6 +47,13 @@ pub trait AutomationRepository: Send + Sync {
     fn add(&self, automation: Automation) -> Result<AutomationId, StorageFailed>;
     fn replace(&self, id: AutomationId, automation: Automation) -> Result<bool, StorageFailed>;
     fn remove(&self, id: AutomationId) -> Result<bool, StorageFailed>;
+}
+
+pub trait SceneRepository: Send + Sync {
+    fn all(&self) -> Result<Vec<(SceneId, Scene)>, StorageFailed>;
+    fn add(&self, scene: Scene) -> Result<SceneId, StorageFailed>;
+    fn replace(&self, id: SceneId, scene: Scene) -> Result<bool, StorageFailed>;
+    fn remove(&self, id: SceneId) -> Result<bool, StorageFailed>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

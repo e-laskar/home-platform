@@ -36,7 +36,7 @@ const turnOnKitchen = {
 
 async function serverShows(automations: object[]) {
 	const sent = automations.map((automation) => ({ conditions: [], ...automation }));
-	FakeSocket.latest.onmessage!({ data: JSON.stringify({ devices, automations: sent }) });
+	FakeSocket.latest.onmessage!({ data: JSON.stringify({ devices, automations: sent, scenes: [] }) });
 	await tick();
 }
 
@@ -534,7 +534,7 @@ const sensors = [
 ];
 
 async function serverShowsSensors(automations: object[]) {
-	const data = JSON.stringify({ devices: [...devices, ...sensors], automations });
+	const data = JSON.stringify({ devices: [...devices, ...sensors], automations, scenes: [] });
 	FakeSocket.latest.onmessage!({ data });
 	await tick();
 }
@@ -610,7 +610,7 @@ const measuring = [
 ];
 
 async function serverShowsLevels(automations: object[]) {
-	const data = JSON.stringify({ devices: [...devices, ...measuring], automations });
+	const data = JSON.stringify({ devices: [...devices, ...measuring], automations, scenes: [] });
 	FakeSocket.latest.onmessage!({ data });
 	await tick();
 }
@@ -709,7 +709,7 @@ test('conditions on sensors and levels are told as sentences', async () => {
 	];
 	const data = JSON.stringify({
 		devices: [...devices, ...sensors, measuring[0]],
-		automations: [{ ...turnOnKitchen, conditions }]
+		automations: [{ ...turnOnKitchen, conditions }], scenes: []
 	});
 	FakeSocket.latest.onmessage!({ data });
 	await tick();
@@ -882,7 +882,7 @@ const house = [
 ];
 
 async function houseShows(automations: object[]) {
-	FakeSocket.latest.onmessage!({ data: JSON.stringify({ devices: house, automations, alerts: true }) });
+	FakeSocket.latest.onmessage!({ data: JSON.stringify({ devices: house, automations, scenes: [], alerts: true }) });
 	await tick();
 }
 
@@ -968,7 +968,7 @@ test('commands of a home with only lights are the ones lights take', async () =>
 
 test('a home without lights still offers their commands, so an automation can only send an alert', async () => {
 	render(Dashboard);
-	const data = JSON.stringify({ devices: [devices[0]], automations: [], alerts: true });
+	const data = JSON.stringify({ devices: [devices[0]], automations: [], scenes: [], alerts: true });
 	FakeSocket.latest.onmessage!({ data });
 	await tick();
 	await fireEvent.click(button('Add an automation'));
@@ -1012,4 +1012,42 @@ test('changing an automation starts from the position or temperature it sets', a
 	expect(sharedNumber('Brightness').min).toBe('1');
 	await fireEvent.change(choose('Command'), { target: { value: 'set_position' } });
 	expect(sharedNumber('Position').value).toBe('100');
+});
+
+test('an automation can apply a scene, on its own or not', async () => {
+	fetchMock.mockImplementation(async () => new Response(JSON.stringify(turnOnKitchen)));
+	const steps = [{ device: 'kitchen', command: { type: 'turn_off' } }];
+	const scenes = [
+		{ id: 4, name: 'Evening', steps },
+		{ id: 7, name: 'Night', steps }
+	];
+	const applying = { ...turnOnKitchen, action: { devices: [], command: { type: 'turn_on' }, scene: 7 } };
+	const both = { ...turnOnKitchen, id: 2, name: 'Both', action: { ...turnOnKitchen.action, scene: 4 } };
+	render(Dashboard);
+	const data = JSON.stringify({ devices, automations: [applying, both], scenes, alerts: false });
+	FakeSocket.latest.onmessage!({ data });
+	await tick();
+	expect(section().getByText('When Hall button gets a double press, apply Night')).toBeTruthy();
+	expect(section().getByText('When Hall button gets a double press, turn on Kitchen and apply Evening')).toBeTruthy();
+
+	await fireEvent.click(button('Edit Night light'));
+	const scene = () => choose('Scene (optional)');
+	expect([...scene().options].map((option) => option.textContent)).toEqual(['None', 'Evening', 'Night']);
+	expect(scene().value).toBe('7');
+	await fireEvent.change(scene(), { target: { value: '4' } });
+	await fireEvent.click(button('Save automation'));
+	expect(sentAutomation().action.scene).toBe(4);
+
+	await vi.waitFor(() => expect(button('Add an automation').disabled).toBe(false));
+	await fireEvent.click(button('Add an automation'));
+	expect(scene().value).toBe('');
+	await fireEvent.click(button('Save automation'));
+	expect(sentAutomation().action).not.toHaveProperty('scene');
+});
+
+test('a home without scenes offers none to its automations', async () => {
+	render(Dashboard);
+	await serverShows([]);
+	await fireEvent.click(button('Add an automation'));
+	expect(section().queryByRole('combobox', { name: 'Scene (optional)' })).toBeNull();
 });

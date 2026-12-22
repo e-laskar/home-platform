@@ -3,12 +3,12 @@ use application::{
     Home, Place, Storage,
     ports::{
         AutomationRepository, BoxFuture, Calendar, Clock, DeviceGateway, DeviceRepository, History,
-        HistoryQuery, NoResponse, PlaceRepository, StorageFailed,
+        HistoryQuery, NoResponse, PlaceRepository, SceneRepository, StorageFailed,
     },
 };
 use domain::{
-    Automation, AutomationId, Command, Date, Device, DeviceId, Entry, LocalMoment, Setting,
-    TimeOfDay,
+    Automation, AutomationId, Command, Date, Device, DeviceId, Entry, LocalMoment, Scene, SceneId,
+    Setting, TimeOfDay,
 };
 use std::{sync::Arc, time::SystemTime};
 
@@ -75,6 +75,21 @@ impl AutomationRepository for FailingStorage {
     }
 }
 
+impl SceneRepository for FailingStorage {
+    fn all(&self) -> Result<Vec<(SceneId, Scene)>, StorageFailed> {
+        self.failure()
+    }
+    fn add(&self, _: Scene) -> Result<SceneId, StorageFailed> {
+        self.failure()
+    }
+    fn replace(&self, _: SceneId, _: Scene) -> Result<bool, StorageFailed> {
+        self.failure()
+    }
+    fn remove(&self, _: SceneId) -> Result<bool, StorageFailed> {
+        self.failure()
+    }
+}
+
 impl PlaceRepository for FailingStorage {
     fn get(&self) -> Result<Option<Place>, StorageFailed> {
         self.failure()
@@ -104,6 +119,7 @@ pub(crate) fn api_whose_storage_fails_with(reason: &str) -> Api {
         Storage {
             devices: storage.clone(),
             automations: storage.clone(),
+            scenes: storage.clone(),
             place: storage.clone(),
             history: storage,
         },

@@ -20,7 +20,7 @@ const plug = (name: string, room?: string) => ({
 });
 
 async function serverShows(...devices: object[]) {
-	FakeSocket.latest.onmessage!({ data: JSON.stringify({ devices, automations: [], place: null, alerts: false }) });
+	FakeSocket.latest.onmessage!({ data: JSON.stringify({ devices, automations: [], scenes: [], place: null, alerts: false }) });
 	await tick();
 }
 

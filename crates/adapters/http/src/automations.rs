@@ -98,6 +98,7 @@ mod tests {
             devices: vec![DeviceId::new("living-room")],
             command: CommandRequest::SetBrightness { percent: 40 },
             alert: None,
+            scene: None,
         };
         Automation::new("Reading light", vec![trigger], action).unwrap()
     }

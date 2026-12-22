@@ -686,7 +686,10 @@ fn spoken(command: &Value, devices: &str) -> String {
         "open" => format!("open {devices}"),
         "close" => format!("close {devices}"),
         "set_position" => format!("move {devices} to {}%", command["percent"]),
-        "set_target" => format!("set {devices} to {} °C", command["target"]),
+        "set_target" => format!(
+            "set {devices} to {} °C",
+            command["target"].as_f64().unwrap()
+        ),
         other => panic!("unexpected command {other}"),
     }
 }

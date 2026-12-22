@@ -10,6 +10,7 @@ mod event;
 mod history;
 mod level;
 mod light;
+mod scene;
 mod sensor;
 mod setting;
 mod sun;
@@ -27,6 +28,7 @@ pub use event::Event;
 pub use history::{Cause, Change, Entry, InvalidRetention, Retention};
 pub use level::{Crossing, InvalidLevel, Level, Measure, Measured, Moved};
 pub use light::{Brightness, InvalidBrightness, LightValue, OnOff};
+pub use scene::{Scene, SceneId, SceneRefusal, SceneStep};
 pub use sensor::{InvalidLasting, Lasting, Reading, Sense, Sensed};
 pub use setting::{
     CoverValue, InvalidPosition, InvalidTarget, Position, Setting, Target, tenths_of,
