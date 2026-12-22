@@ -29,7 +29,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-const SCHEMA_CHANGES: [&str; 16] = [
+const SCHEMA_CHANGES: [&str; 17] = [
     "CREATE TABLE devices (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -196,16 +196,27 @@ const SCHEMA_CHANGES: [&str; 16] = [
         PRIMARY KEY (scene, position)
     ) STRICT;
     ALTER TABLE automations ADD COLUMN scene INTEGER;",
+    "ALTER TABLE devices ADD COLUMN kelvin INTEGER;
+    ALTER TABLE devices ADD COLUMN warmest INTEGER;
+    ALTER TABLE devices ADD COLUMN coolest INTEGER;
+    ALTER TABLE history ADD COLUMN kelvin INTEGER;
+    ALTER TABLE history ADD COLUMN warmest INTEGER;
+    ALTER TABLE history ADD COLUMN coolest INTEGER;
+    ALTER TABLE automations ADD COLUMN kelvin INTEGER;
+    ALTER TABLE scene_steps ADD COLUMN kelvin INTEGER;",
 ];
 
 const COLUMNS: &str = "id, name, is_on, brightness, reported_at_ms, kind, last_press, reading,
-                       is_open, position, target, room";
+                       is_open, position, target, room, kelvin, warmest, coolest";
 const PLACES: Places = Places {
     is_on: 2,
     brightness: 3,
     is_open: 8,
     position: 9,
     target: 10,
+    kelvin: 12,
+    warmest: 13,
+    coolest: 14,
 };
 
 pub struct SqliteDevices(Arc<Mutex<Connection>>);
@@ -311,8 +322,9 @@ impl DeviceRepository for SqliteDevices {
         transaction
             .execute(
                 "INSERT INTO devices (id, name, is_on, brightness, reported_at_ms, kind, last_press,
-                                      reading, is_open, position, target, room)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                                      reading, is_open, position, target, room, kelvin,
+                                      warmest, coolest)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
                  ON CONFLICT (id) DO UPDATE SET
                      name = excluded.name,
                      is_on = excluded.is_on,
@@ -324,7 +336,10 @@ impl DeviceRepository for SqliteDevices {
                      is_open = excluded.is_open,
                      position = excluded.position,
                      target = excluded.target,
-                     room = excluded.room",
+                     room = excluded.room,
+                     kelvin = excluded.kelvin,
+                     warmest = excluded.warmest,
+                     coolest = excluded.coolest",
                 params![
                     device.id().as_str(),
                     device.name(),
@@ -337,7 +352,10 @@ impl DeviceRepository for SqliteDevices {
                     setting.is_open,
                     setting.position,
                     setting.target,
-                    device.room()
+                    device.room(),
+                    setting.kelvin,
+                    setting.warmest,
+                    setting.coolest
                 ],
             )
             .map_err(failed)?;
@@ -559,6 +577,7 @@ mod tests {
         let value = Setting::Light(LightValue {
             on_off,
             brightness: brightness.map(|percent| Brightness::new(percent).unwrap()),
+            white: None,
         });
         let reported_at = SystemTime::UNIX_EPOCH + Duration::from_millis(1_797_548_000_123);
         Device::controlled(DeviceId::new(id), id, State { value, reported_at })
@@ -584,6 +603,53 @@ mod tests {
             devices.save(light.clone()).unwrap();
             assert_eq!(devices.all(), Ok(vec![light.clone()]));
             assert_eq!(devices.find(light.id()).unwrap(), Some(light));
+        }
+    }
+
+    fn white_light(percent: Option<i64>, kelvin: i64, tones: (i64, i64)) -> Setting {
+        let temperature = |kelvin| domain::ColorTemperature::new(kelvin).unwrap();
+        let tones = domain::WhiteTones::new(temperature(tones.0), temperature(tones.1)).unwrap();
+        Setting::Light(LightValue {
+            on_off: OnOff::On,
+            brightness: percent.map(|percent| Brightness::new(percent).unwrap()),
+            white: Some(domain::White {
+                tones,
+                temperature: temperature(kelvin),
+            }),
+        })
+    }
+
+    #[test]
+    fn lights_with_white_tones_are_kept_with_their_white() {
+        let folder = TempDir::new().unwrap();
+        let devices = database(&folder);
+        for value in [
+            white_light(Some(40), 2700, (2200, 6500)),
+            white_light(None, 4000, (2700, 4000)),
+        ] {
+            let device = controlled("lamp", value);
+            devices.save(device.clone()).unwrap();
+            assert_eq!(database(&folder).all(), Ok(vec![device]));
+        }
+
+        for (change, index) in [
+            ("kelvin = 999", 12),
+            ("warmest = 99999", 13),
+            ("coolest = 0", 14),
+            ("warmest = 5000, coolest = 3000", 13),
+        ] {
+            devices
+                .save(controlled(
+                    "lamp",
+                    white_light(Some(40), 2700, (2200, 6500)),
+                ))
+                .unwrap();
+            let corrupt = format!("UPDATE devices SET {change}");
+            devices.lock().execute(&corrupt, []).unwrap();
+            let Err(StorageFailed(reason)) = devices.all() else {
+                panic!("a light with {change} cannot be read");
+            };
+            assert!(reason.contains(&format!("index: {index}")), "{reason}");
         }
     }
 
@@ -631,6 +697,14 @@ mod tests {
             CommandRequest::Stop,
             CommandRequest::SetPosition { percent: 40 },
             CommandRequest::SetTarget { tenths: 195 },
+            CommandRequest::SetColorTemperature {
+                kelvin: 2700,
+                percent: None,
+            },
+            CommandRequest::SetColorTemperature {
+                kelvin: 2200,
+                percent: Some(40),
+            },
         ] {
             let mut automation = after_sunset();
             automation.action.command = command;
@@ -722,6 +796,7 @@ mod tests {
         let value = Setting::Light(LightValue {
             on_off: OnOff::On,
             brightness: None,
+            white: None,
         });
         let reported_at = SystemTime::UNIX_EPOCH - Duration::from_secs(1);
         let kitchen = Device::controlled(
@@ -741,7 +816,7 @@ mod tests {
         let path = folder.path().join("home.db");
         drop(database(&folder));
         let newer = Connection::open(&path).unwrap();
-        newer.pragma_update(None, "user_version", 17).unwrap();
+        newer.pragma_update(None, "user_version", 18).unwrap();
         drop(newer);
 
         let Err(StorageFailed(reason)) = SqliteDevices::open(&path) else {
@@ -749,7 +824,7 @@ mod tests {
         };
 
         let expected =
-            "the database comes from a newer version (schema 17, this version knows up to 16)";
+            "the database comes from a newer version (schema 18, this version knows up to 17)";
         assert_eq!(reason, expected);
     }
 
@@ -869,7 +944,14 @@ mod tests {
         devices
             .lock()
             .execute_batch(
-                "ALTER TABLE levels DROP COLUMN recent_high;
+                "ALTER TABLE devices DROP COLUMN kelvin;
+                 ALTER TABLE devices DROP COLUMN warmest;
+                 ALTER TABLE devices DROP COLUMN coolest;
+                 ALTER TABLE history DROP COLUMN kelvin;
+                 ALTER TABLE history DROP COLUMN warmest;
+                 ALTER TABLE history DROP COLUMN coolest;
+                 ALTER TABLE automations DROP COLUMN kelvin;
+                 ALTER TABLE levels DROP COLUMN recent_high;
                  ALTER TABLE levels DROP COLUMN recent_low;
                  ALTER TABLE conditions DROP COLUMN reading;
                  ALTER TABLE conditions DROP COLUMN measure;

@@ -39,6 +39,7 @@ impl DeviceGateway for Lights {
             Command::TurnOff => Ok(Setting::Light(LightValue {
                 on_off: OnOff::Off,
                 brightness: None,
+                white: None,
             })),
             Command::SetBrightness(brightness) => Ok(on_at(Some(brightness))),
             other => panic!("no light takes {other:?}"),
@@ -51,6 +52,7 @@ fn on_at(brightness: Option<Brightness>) -> Setting {
     Setting::Light(LightValue {
         on_off: OnOff::On,
         brightness,
+        white: None,
     })
 }
 
@@ -222,6 +224,7 @@ fn devices() -> Vec<Device> {
         let value = Setting::Light(LightValue {
             on_off: OnOff::Off,
             brightness,
+            white: None,
         });
         let reported_at = SystemTime::UNIX_EPOCH;
         Device::controlled(DeviceId::new(id), name, State { value, reported_at })
@@ -957,6 +960,7 @@ fn each_change_of_a_device_is_kept_with_what_caused_it() {
     let off = Setting::Light(LightValue {
         on_off: OnOff::Off,
         brightness: None,
+        white: None,
     });
     fixture.home.record_state(&living_room, off).unwrap();
     fixture
@@ -977,6 +981,7 @@ fn each_change_of_a_device_is_kept_with_what_caused_it() {
     let living_room_off = Setting::Light(LightValue {
         on_off: OnOff::Off,
         brightness: Some(Brightness::FULL),
+        white: None,
     });
     assert_eq!(
         kept(&fixture, &everything(10)),
@@ -1188,6 +1193,7 @@ fn a_known_device_announced_as_it_is_kept_changes_nothing() {
     let off = Setting::Light(LightValue {
         on_off: OnOff::Off,
         brightness: None,
+        white: None,
     });
     fixture
         .home

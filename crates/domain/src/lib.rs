@@ -27,7 +27,10 @@ pub use device::{Device, DeviceId, InvalidName, Kind, Levels, State, checked_nam
 pub use event::Event;
 pub use history::{Cause, Change, Entry, InvalidRetention, Retention};
 pub use level::{Crossing, InvalidLevel, Level, Measure, Measured, Moved};
-pub use light::{Brightness, InvalidBrightness, LightValue, OnOff};
+pub use light::{
+    Brightness, ColorTemperature, InvalidBrightness, InvalidColorTemperature, InvalidWhiteTones,
+    LightValue, OnOff, White, WhiteTones,
+};
 pub use scene::{Scene, SceneId, SceneRefusal, SceneStep};
 pub use sensor::{InvalidLasting, Lasting, Reading, Sense, Sensed};
 pub use setting::{

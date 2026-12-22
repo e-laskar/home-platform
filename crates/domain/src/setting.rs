@@ -113,7 +113,12 @@ impl Setting {
                 let brightness = known
                     .brightness
                     .map(|known| told.brightness.unwrap_or(known));
-                Some(Self::Light(LightValue { brightness, ..told }))
+                let white = known.white.map(|known| told.white.unwrap_or(known));
+                Some(Self::Light(LightValue {
+                    brightness,
+                    white,
+                    ..told
+                }))
             }
             (Self::Plug(_), Self::Light(told)) => Some(Self::Plug(told.on_off)),
             (Self::Cover(known), Self::Cover(told)) => {
@@ -140,6 +145,30 @@ impl Setting {
             ) => Brightness::new(percent)
                 .map(Command::SetBrightness)
                 .map_err(|InvalidBrightness| Refusal::InvalidBrightness(InvalidBrightness)),
+            (
+                Self::Light(LightValue {
+                    white: Some(white),
+                    brightness: dimmable,
+                    ..
+                }),
+                CommandRequest::SetColorTemperature { kelvin, percent },
+            ) => {
+                let brightness = match percent {
+                    None => None,
+                    Some(_) if dimmable.is_none() => return Err(Refusal::NotSupported),
+                    Some(percent) => {
+                        Some(Brightness::new(percent).map_err(Refusal::InvalidBrightness)?)
+                    }
+                };
+                let temperature = white
+                    .tones
+                    .take(kelvin)
+                    .ok_or(Refusal::OutOfWhiteTones(white.tones))?;
+                Ok(Command::SetColorTemperature {
+                    temperature,
+                    brightness,
+                })
+            }
             (Self::Cover(_), CommandRequest::Open) => Ok(Command::Open),
             (Self::Cover(_), CommandRequest::Close) => Ok(Command::Close),
             (Self::Cover(_), CommandRequest::Stop) => Ok(Command::Stop),
@@ -164,6 +193,7 @@ impl Setting {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{ColorTemperature, WhiteTones};
 
     fn cover(open: bool, position: Option<i64>) -> Setting {
         let position = position.map(|percent| Position::new(percent).unwrap());
@@ -172,7 +202,97 @@ mod tests {
 
     fn light(on_off: OnOff, brightness: Option<i64>) -> Setting {
         let brightness = brightness.map(|percent| Brightness::new(percent).unwrap());
-        Setting::Light(LightValue { on_off, brightness })
+        Setting::Light(LightValue {
+            on_off,
+            brightness,
+            white: None,
+        })
+    }
+
+    fn white(kelvin: i64) -> crate::White {
+        let tones = WhiteTones::new(
+            ColorTemperature::new(2200).unwrap(),
+            ColorTemperature::new(6500).unwrap(),
+        )
+        .unwrap();
+        crate::White {
+            tones,
+            temperature: ColorTemperature::new(kelvin).unwrap(),
+        }
+    }
+
+    fn white_light(brightness: Option<i64>, kelvin: i64) -> Setting {
+        let brightness = brightness.map(|percent| Brightness::new(percent).unwrap());
+        Setting::Light(LightValue {
+            on_off: OnOff::On,
+            brightness,
+            white: Some(white(kelvin)),
+        })
+    }
+
+    fn warm(kelvin: i64, percent: Option<i64>) -> CommandRequest {
+        CommandRequest::SetColorTemperature { kelvin, percent }
+    }
+
+    #[test]
+    fn a_light_with_white_tones_takes_a_color_temperature_and_maybe_a_brightness() {
+        let dimmable = white_light(Some(100), 4000);
+        let temperature = ColorTemperature::new(2700).unwrap();
+        assert_eq!(
+            dimmable.command_for(warm(2700, None)),
+            Ok(Command::SetColorTemperature {
+                temperature,
+                brightness: None
+            })
+        );
+        assert_eq!(
+            dimmable.command_for(warm(2700, Some(40))),
+            Ok(Command::SetColorTemperature {
+                temperature,
+                brightness: Some(Brightness::new(40).unwrap())
+            })
+        );
+        assert_eq!(
+            dimmable.command_for(warm(2700, Some(0))),
+            Err(Refusal::InvalidBrightness(InvalidBrightness))
+        );
+        let tones = white(4000).tones;
+        for out_of_range in [2199, 6501] {
+            assert_eq!(
+                dimmable.command_for(warm(out_of_range, None)),
+                Err(Refusal::OutOfWhiteTones(tones))
+            );
+        }
+        let not_dimmable = white_light(None, 4000);
+        assert!(not_dimmable.command_for(warm(2700, None)).is_ok());
+        assert_eq!(
+            not_dimmable.command_for(warm(2700, Some(40))),
+            Err(Refusal::NotSupported)
+        );
+        for without_white in [light(OnOff::On, Some(40)), Setting::Plug(OnOff::On)] {
+            assert_eq!(
+                without_white.command_for(warm(2700, None)),
+                Err(Refusal::NotSupported)
+            );
+        }
+    }
+
+    #[test]
+    fn a_light_with_white_tones_keeps_its_white_when_a_report_leaves_it_out() {
+        let known = white_light(Some(40), 4000);
+        assert_eq!(
+            known.once_told(white_light(Some(60), 2700)),
+            Some(white_light(Some(60), 2700))
+        );
+        let without_white = light(OnOff::On, Some(60));
+        assert_eq!(
+            known.once_told(without_white),
+            Some(white_light(Some(60), 4000))
+        );
+        assert_eq!(
+            light(OnOff::On, Some(40)).once_told(white_light(Some(60), 2700)),
+            Some(light(OnOff::On, Some(60)))
+        );
     }
 
     fn thermostat(tenths: i64) -> Setting {

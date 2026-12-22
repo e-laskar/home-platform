@@ -269,6 +269,7 @@ mod tests {
             value: Setting::Light(LightValue {
                 on_off,
                 brightness: None,
+                white: None,
             }),
             reported_at: SystemTime::UNIX_EPOCH + Duration::from_secs(seconds),
         }
@@ -305,7 +306,11 @@ mod tests {
     fn dimmed(state: State, percent: i64) -> State {
         let brightness = Some(Brightness::new(percent).unwrap());
         let on_off = state.value.on_off().unwrap();
-        let value = Setting::Light(LightValue { on_off, brightness });
+        let value = Setting::Light(LightValue {
+            on_off,
+            brightness,
+            white: None,
+        });
         State { value, ..state }
     }
 

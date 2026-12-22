@@ -4,8 +4,8 @@ use application::{
     ports::{DeviceGateway, NoResponse},
 };
 use domain::{
-    Brightness, Command, CoverValue, DeviceId, Level, LightValue, Measure, OnOff, Position, Press,
-    Reading, Sense, Setting, Target,
+    Brightness, ColorTemperature, Command, CoverValue, DeviceId, Level, LightValue, Measure, OnOff,
+    Position, Press, Reading, Sense, Setting, Target, White, WhiteTones,
 };
 use serde_json::json;
 use std::{collections::BTreeMap, fs, os::unix::fs::PermissionsExt, path::Path, time::Duration};
@@ -87,7 +87,11 @@ fn id(name: &str) -> DeviceId {
 
 fn value(on_off: OnOff, percent: Option<i64>) -> Setting {
     let brightness = percent.map(|percent| Brightness::new(percent).unwrap());
-    Setting::Light(LightValue { on_off, brightness })
+    Setting::Light(LightValue {
+        on_off,
+        brightness,
+        white: None,
+    })
 }
 
 fn announced_light(device: &str, name: &str, value: Setting) -> Report {
@@ -689,4 +693,80 @@ for message in messages():
     ] {
         assert_eq!(integrations.send(&id(device), command).await, Ok(confirmed));
     }
+}
+
+fn white_light(percent: Option<i64>, kelvin: i64, warmest: i64, coolest: i64) -> Setting {
+    let temperature = |kelvin| ColorTemperature::new(kelvin).unwrap();
+    Setting::Light(LightValue {
+        on_off: OnOff::On,
+        brightness: percent.map(|percent| Brightness::new(percent).unwrap()),
+        white: Some(White {
+            tones: WhiteTones::new(temperature(warmest), temperature(coolest)).unwrap(),
+            temperature: temperature(kelvin),
+        }),
+    })
+}
+
+#[tokio::test]
+async fn lights_with_white_tones_are_announced_and_take_a_color_temperature() {
+    let folder = TempDir::new().unwrap();
+    install(
+        folder.path(),
+        "whites",
+        r#"
+white = {"kelvin": 4000, "warmest": 2200, "coolest": 6500}
+send({"type": "hello", "devices": [
+    {"id": "lamp", "name": "Lamp", "kind": "light", "state": {"on": True, "brightness": 100, "white": white}},
+    {"id": "wrong", "name": "Wrong", "kind": "light", "state": {"on": True, "white": {"kelvin": 999, "warmest": 2200, "coolest": 6500}}},
+    {"id": "wrong", "name": "Wrong", "kind": "light", "state": {"on": True, "white": {"kelvin": 3000, "warmest": 6500, "coolest": 2200}}},
+    {"id": "wrong", "name": "Wrong", "kind": "light", "state": {"on": True, "white": {"kelvin": 3000, "warmest": 2200, "coolest": 99999}}},
+    {"id": "bulb", "name": "Bulb", "kind": "light", "state": {"on": False, "white": white}}]})
+for message in messages():
+    command = message["command"]
+    state = {"on": True, "brightness": command.get("percent", 100),
+             "white": dict(white, kelvin=command["kelvin"])}
+    send({"id": message["id"], "type": "confirmed", "state": state})
+"#,
+    );
+
+    let (integrations, mut reports) = started(folder.path(), QUICK);
+    let lamp = white_light(Some(100), 4000, 2200, 6500);
+    assert_eq!(
+        next(&mut reports).await,
+        announced_light("lamp", "Lamp", lamp)
+    );
+    let bulb = Setting::Light(LightValue {
+        on_off: OnOff::Off,
+        brightness: None,
+        ..match white_light(None, 4000, 2200, 6500) {
+            Setting::Light(light) => light,
+            _ => unreachable!(),
+        }
+    });
+    assert_eq!(
+        next(&mut reports).await,
+        announced_light("bulb", "Bulb", bulb)
+    );
+
+    let warm = |kelvin| ColorTemperature::new(kelvin).unwrap();
+    let warmed = integrations
+        .send(
+            &id("lamp"),
+            Command::SetColorTemperature {
+                temperature: warm(2700),
+                brightness: None,
+            },
+        )
+        .await;
+    assert_eq!(warmed, Ok(white_light(Some(100), 2700, 2200, 6500)));
+    let dimmed = integrations
+        .send(
+            &id("lamp"),
+            Command::SetColorTemperature {
+                temperature: warm(2200),
+                brightness: Some(Brightness::new(40).unwrap()),
+            },
+        )
+        .await;
+    assert_eq!(dimmed, Ok(white_light(Some(40), 2200, 2200, 6500)));
 }

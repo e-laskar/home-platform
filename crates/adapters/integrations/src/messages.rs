@@ -1,7 +1,7 @@
 use application::{Announced, Announcement};
 use domain::{
-    Brightness, Command, CoverValue, DeviceId, Level, LightValue, Measure, OnOff, Position, Press,
-    Reading, Sense, Setting, Target, tenths_of,
+    Brightness, ColorTemperature, Command, CoverValue, DeviceId, Level, LightValue, Measure, OnOff,
+    Position, Press, Reading, Sense, Setting, Target, White, WhiteTones, tenths_of,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -67,6 +67,29 @@ struct StateDto {
     open: Option<bool>,
     position: Option<i64>,
     target: Option<f64>,
+    white: Option<WhiteDto>,
+}
+
+#[derive(Deserialize)]
+struct WhiteDto {
+    kelvin: i64,
+    warmest: i64,
+    coolest: i64,
+}
+
+impl TryFrom<WhiteDto> for White {
+    type Error = String;
+
+    fn try_from(white: WhiteDto) -> Result<Self, String> {
+        let temperature =
+            |kelvin| ColorTemperature::new(kelvin).map_err(|invalid| invalid.to_string());
+        let tones = WhiteTones::new(temperature(white.warmest)?, temperature(white.coolest)?)
+            .map_err(|invalid| invalid.to_string())?;
+        Ok(Self {
+            tones,
+            temperature: temperature(white.kelvin)?,
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -148,8 +171,13 @@ impl TryFrom<StateDto> for Setting {
                     .map(Brightness::new)
                     .transpose()
                     .map_err(|invalid| invalid.to_string())?;
+                let white = state.white.map(White::try_from).transpose()?;
                 let on_off = if on { OnOff::On } else { OnOff::Off };
-                Ok(Self::Light(LightValue { on_off, brightness }))
+                Ok(Self::Light(LightValue {
+                    on_off,
+                    brightness,
+                    white,
+                }))
             }
             (None, Some(open), None) => {
                 let position = state
@@ -290,6 +318,17 @@ pub(crate) fn command_json(id: u64, device: &DeviceId, command: Command) -> Valu
         }
         Command::SetTarget(target) => {
             json!({ "type": "set_target", "target": target.degrees() })
+        }
+        Command::SetColorTemperature {
+            temperature,
+            brightness,
+        } => {
+            let mut command =
+                json!({ "type": "set_color_temperature", "kelvin": temperature.kelvin() });
+            if let Some(brightness) = brightness {
+                command["percent"] = json!(brightness.percent());
+            }
+            command
         }
     };
     json!({ "id": id, "type": "command", "device": device.as_str(), "command": command })

@@ -1,5 +1,5 @@
 use crate::{
-    automations::{command_columns, command_from},
+    automations::{CommandPlaces, command_columns, command_from},
     failed, lock,
 };
 use application::ports::{SceneRepository, StorageFailed};
@@ -68,13 +68,22 @@ impl SceneRepository for SqliteScenes {
 fn load(connection: &Connection) -> rusqlite::Result<Vec<(SceneId, Scene)>> {
     let mut steps: HashMap<i64, Vec<SceneStep>> = HashMap::new();
     let mut statement = connection.prepare(
-        "SELECT scene, device, command, percent, target FROM scene_steps ORDER BY scene, position",
+        "SELECT scene, device, command, percent, target, kelvin FROM scene_steps
+         ORDER BY scene, position",
     )?;
     let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
         let step = SceneStep {
             device: DeviceId::new(row.get::<_, String>(1)?),
-            command: command_from(row, 2, 3, 4)?,
+            command: command_from(
+                row,
+                &CommandPlaces {
+                    name: 2,
+                    percent: 3,
+                    target: 4,
+                    kelvin: 5,
+                },
+            )?,
         };
         steps.entry(row.get(0)?).or_default().push(step);
     }
@@ -93,17 +102,18 @@ fn load(connection: &Connection) -> rusqlite::Result<Vec<(SceneId, Scene)>> {
 fn save_steps(connection: &Connection, scene: i64, steps: &[SceneStep]) -> rusqlite::Result<()> {
     connection.execute("DELETE FROM scene_steps WHERE scene = ?1", [scene])?;
     for (position, SceneStep { device, command }) in steps.iter().enumerate() {
-        let (command, percent, target) = command_columns(*command);
+        let command = command_columns(*command);
         connection.execute(
-            "INSERT INTO scene_steps (scene, position, device, command, percent, target)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO scene_steps (scene, position, device, command, percent, target, kelvin)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 scene,
                 position as i64,
                 device.as_str(),
-                command,
-                percent,
-                target
+                command.name,
+                command.percent,
+                command.target,
+                command.kelvin
             ],
         )?;
     }
@@ -136,6 +146,20 @@ mod tests {
                 ("living-room", CommandRequest::SetBrightness { percent: 40 }),
                 ("heating", CommandRequest::SetTarget { tenths: 195 }),
                 ("kitchen", CommandRequest::TurnOff),
+                (
+                    "desk-lamp",
+                    CommandRequest::SetColorTemperature {
+                        kelvin: 2700,
+                        percent: Some(40),
+                    },
+                ),
+                (
+                    "bedside",
+                    CommandRequest::SetColorTemperature {
+                        kelvin: 2200,
+                        percent: None,
+                    },
+                ),
             ],
         )
     }
@@ -169,7 +193,7 @@ mod tests {
 
         assert_eq!(scenes.replace(unknown, night.clone()), Ok(false));
         assert_eq!(scenes.remove(unknown), Ok(false));
-        assert_eq!(steps_kept(), 3);
+        assert_eq!(steps_kept(), 5);
         assert_eq!(scenes.all(), Ok(vec![(id, evening())]));
 
         assert_eq!(scenes.replace(id, night.clone()), Ok(true));

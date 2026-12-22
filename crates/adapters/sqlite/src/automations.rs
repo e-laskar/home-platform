@@ -27,7 +27,7 @@ impl AutomationRepository for SqliteAutomations {
         let mut lights = load_lights(&connection).map_err(failed)?;
         let mut statement = connection
             .prepare(
-                "SELECT id, name, command, percent, alert, target, scene FROM automations
+                "SELECT id, name, command, percent, alert, target, scene, kelvin FROM automations
                  ORDER BY id",
             )
             .map_err(failed)?;
@@ -36,7 +36,15 @@ impl AutomationRepository for SqliteAutomations {
                 let id: i64 = row.get(0)?;
                 let action = Action {
                     devices: lights.remove(&id).unwrap_or_default(),
-                    command: command_from(row, 2, 3, 5)?,
+                    command: command_from(
+                        row,
+                        &CommandPlaces {
+                            name: 2,
+                            percent: 3,
+                            target: 5,
+                            kelvin: 7,
+                        },
+                    )?,
                     alert: alert_from(row)?,
                     scene: row
                         .get::<_, Option<i64>>(6)?
@@ -60,18 +68,19 @@ impl AutomationRepository for SqliteAutomations {
     fn add(&self, automation: Automation) -> Result<AutomationId, StorageFailed> {
         let mut connection = lock(&self.0);
         let connection = connection.transaction().map_err(failed)?;
-        let (command, percent, target) = command_columns(automation.action.command);
+        let command = command_columns(automation.action.command);
         connection
             .execute(
-                "INSERT INTO automations (name, command, percent, alert, target, scene)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                "INSERT INTO automations (name, command, percent, alert, target, scene, kelvin)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                 params![
                     automation.name(),
-                    command,
-                    percent,
+                    command.name,
+                    command.percent,
                     alert_column(&automation),
-                    target,
-                    scene_column(&automation)
+                    command.target,
+                    scene_column(&automation),
+                    command.kelvin
                 ],
             )
             .map_err(failed)?;
@@ -82,22 +91,23 @@ impl AutomationRepository for SqliteAutomations {
     }
 
     fn replace(&self, id: AutomationId, automation: Automation) -> Result<bool, StorageFailed> {
-        let (command, percent, target) = command_columns(automation.action.command);
+        let command = command_columns(automation.action.command);
         let mut connection = lock(&self.0);
         let connection = connection.transaction().map_err(failed)?;
         let changed = connection
             .execute(
                 "UPDATE automations SET name = ?2, command = ?3, percent = ?4, alert = ?5,
-                                        target = ?6, scene = ?7
+                                        target = ?6, scene = ?7, kelvin = ?8
                  WHERE id = ?1",
                 params![
                     id.value() as i64,
                     automation.name(),
-                    command,
-                    percent,
+                    command.name,
+                    command.percent,
                     alert_column(&automation),
-                    target,
-                    scene_column(&automation)
+                    command.target,
+                    scene_column(&automation),
+                    command.kelvin
                 ],
             )
             .map_err(failed)?;
@@ -352,25 +362,62 @@ fn alert_from(row: &Row) -> rusqlite::Result<Option<AlertText>> {
     })
 }
 
-pub(crate) fn command_columns(command: CommandRequest) -> (&'static str, Option<i64>, Option<i64>) {
+/// The columns of a command: its name, a percentage, a target in tenths of a degree, kelvins.
+pub(crate) struct CommandColumns {
+    pub(crate) name: &'static str,
+    pub(crate) percent: Option<i64>,
+    pub(crate) target: Option<i64>,
+    pub(crate) kelvin: Option<i64>,
+}
+
+pub(crate) fn command_columns(command: CommandRequest) -> CommandColumns {
+    let named = |name| CommandColumns {
+        name,
+        percent: None,
+        target: None,
+        kelvin: None,
+    };
     match command {
-        CommandRequest::TurnOn => ("turn_on", None, None),
-        CommandRequest::TurnOff => ("turn_off", None, None),
-        CommandRequest::SetBrightness { percent } => ("set_brightness", Some(percent), None),
-        CommandRequest::Open => ("open", None, None),
-        CommandRequest::Close => ("close", None, None),
-        CommandRequest::Stop => ("stop", None, None),
-        CommandRequest::SetPosition { percent } => ("set_position", Some(percent), None),
-        CommandRequest::SetTarget { tenths } => ("set_target", None, Some(tenths)),
+        CommandRequest::TurnOn => named("turn_on"),
+        CommandRequest::TurnOff => named("turn_off"),
+        CommandRequest::SetBrightness { percent } => CommandColumns {
+            percent: Some(percent),
+            ..named("set_brightness")
+        },
+        CommandRequest::Open => named("open"),
+        CommandRequest::Close => named("close"),
+        CommandRequest::Stop => named("stop"),
+        CommandRequest::SetPosition { percent } => CommandColumns {
+            percent: Some(percent),
+            ..named("set_position")
+        },
+        CommandRequest::SetTarget { tenths } => CommandColumns {
+            target: Some(tenths),
+            ..named("set_target")
+        },
+        CommandRequest::SetColorTemperature { kelvin, percent } => CommandColumns {
+            percent,
+            kelvin: Some(kelvin),
+            ..named("set_color_temperature")
+        },
     }
 }
 
-pub(crate) fn command_from(
-    row: &Row,
-    command: usize,
-    percent: usize,
-    target: usize,
-) -> rusqlite::Result<CommandRequest> {
+/// Where the columns of a command are in a row.
+pub(crate) struct CommandPlaces {
+    pub(crate) name: usize,
+    pub(crate) percent: usize,
+    pub(crate) target: usize,
+    pub(crate) kelvin: usize,
+}
+
+pub(crate) fn command_from(row: &Row, places: &CommandPlaces) -> rusqlite::Result<CommandRequest> {
+    let CommandPlaces {
+        name: command,
+        percent,
+        target,
+        kelvin,
+    } = *places;
     match row.get::<_, String>(command)?.as_str() {
         "turn_on" => Ok(CommandRequest::TurnOn),
         "turn_off" => Ok(CommandRequest::TurnOff),
@@ -385,6 +432,10 @@ pub(crate) fn command_from(
         }),
         "set_target" => Ok(CommandRequest::SetTarget {
             tenths: row.get(target)?,
+        }),
+        "set_color_temperature" => Ok(CommandRequest::SetColorTemperature {
+            kelvin: row.get(kelvin)?,
+            percent: row.get(percent)?,
         }),
         name => Err(unknown(command, "command", name)),
     }

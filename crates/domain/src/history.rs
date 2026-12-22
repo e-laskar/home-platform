@@ -156,6 +156,7 @@ mod tests {
         let value = Setting::Light(LightValue {
             on_off: OnOff::On,
             brightness: Some(Brightness::new(40).unwrap()),
+            white: None,
         });
         let kitchen = DeviceId::new("kitchen");
         let changed = Event::StateChanged {

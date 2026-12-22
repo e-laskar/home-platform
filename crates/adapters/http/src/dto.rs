@@ -35,6 +35,8 @@ enum KindDto {
         on: bool,
         /// Percentage, or null if the light cannot be dimmed.
         brightness: Option<u8>,
+        /// Its white, or null if it has no white tones to set.
+        white: Option<WhiteDto>,
         /// Milliseconds since the Unix epoch.
         reported_at: u64,
     },
@@ -129,9 +131,14 @@ impl From<Device> for DeviceDto {
             Kind::Controlled(domain::State { value, reported_at }) => {
                 let reported_at = millis_since_epoch(reported_at);
                 match value {
-                    Setting::Light(LightValue { on_off, brightness }) => KindDto::Light {
+                    Setting::Light(LightValue {
+                        on_off,
+                        brightness,
+                        white,
+                    }) => KindDto::Light {
                         on: on_off == OnOff::On,
                         brightness: brightness.map(Brightness::percent),
+                        white: white.map(WhiteDto::from),
                         reported_at,
                     },
                     Setting::Plug(on_off) => KindDto::Plug {
@@ -720,12 +727,42 @@ impl From<(SceneId, Scene)> for SavedSceneDto {
 pub(crate) enum CommandDto {
     TurnOn,
     TurnOff,
-    SetBrightness { percent: i64 },
+    SetBrightness {
+        percent: i64,
+    },
     Open,
     Close,
     Stop,
-    SetPosition { percent: i64 },
-    SetTarget { target: f64 },
+    SetPosition {
+        percent: i64,
+    },
+    SetTarget {
+        target: f64,
+    },
+    SetColorTemperature {
+        kelvin: i64,
+        /// The brightness to set too, if any.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        percent: Option<i64>,
+    },
+}
+
+/// The white of a light: its color temperature and the range it takes, in kelvins.
+#[derive(Serialize)]
+pub(crate) struct WhiteDto {
+    kelvin: u16,
+    warmest: u16,
+    coolest: u16,
+}
+
+impl From<domain::White> for WhiteDto {
+    fn from(white: domain::White) -> Self {
+        Self {
+            kelvin: white.temperature.kelvin(),
+            warmest: white.tones.warmest().kelvin(),
+            coolest: white.tones.coolest().kelvin(),
+        }
+    }
 }
 
 impl From<CommandDto> for CommandRequest {
@@ -741,6 +778,9 @@ impl From<CommandDto> for CommandRequest {
             CommandDto::SetTarget { target } => Self::SetTarget {
                 tenths: tenths_of(target),
             },
+            CommandDto::SetColorTemperature { kelvin, percent } => {
+                Self::SetColorTemperature { kelvin, percent }
+            }
         }
     }
 }
@@ -758,6 +798,9 @@ impl From<CommandRequest> for CommandDto {
             CommandRequest::SetTarget { tenths } => Self::SetTarget {
                 target: tenths as f64 / 10.0,
             },
+            CommandRequest::SetColorTemperature { kelvin, percent } => {
+                Self::SetColorTemperature { kelvin, percent }
+            }
         }
     }
 }
@@ -808,6 +851,7 @@ mod tests {
         let value = Setting::Light(LightValue {
             on_off: OnOff::On,
             brightness: Some(Brightness::new(40).unwrap()),
+            white: None,
         });
         let reported_at = at_millis(1_797_548_000_123);
         let id = DeviceId::new("living-room");
@@ -819,9 +863,59 @@ mod tests {
             "kind": "light",
             "on": true,
             "brightness": 40,
+            "white": null,
             "reportedAt": 1_797_548_000_123_u64
         });
         assert_eq!(json_of(light), expected);
+    }
+
+    #[test]
+    fn a_light_with_white_tones_shows_its_white() {
+        let temperature = |kelvin| domain::ColorTemperature::new(kelvin).unwrap();
+        let value = Setting::Light(LightValue {
+            on_off: OnOff::Off,
+            brightness: None,
+            white: Some(domain::White {
+                tones: domain::WhiteTones::new(temperature(2200), temperature(6500)).unwrap(),
+                temperature: temperature(2700),
+            }),
+        });
+        let reported_at = at_millis(1_797_548_000_123);
+        let lamp = Device::controlled(DeviceId::new("lamp"), "Lamp", State { value, reported_at });
+
+        let shown = json_of(lamp);
+
+        let white = json!({ "kelvin": 2700, "warmest": 2200, "coolest": 6500 });
+        assert_eq!(shown["white"], white);
+        assert_eq!(shown["brightness"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn a_color_temperature_is_set_with_a_brightness_or_without() {
+        let commands = [
+            (
+                json!({ "type": "set_color_temperature", "kelvin": 2700 }),
+                CommandRequest::SetColorTemperature {
+                    kelvin: 2700,
+                    percent: None,
+                },
+            ),
+            (
+                json!({ "type": "set_color_temperature", "kelvin": 2200, "percent": 40 }),
+                CommandRequest::SetColorTemperature {
+                    kelvin: 2200,
+                    percent: Some(40),
+                },
+            ),
+        ];
+        for (json, request) in commands {
+            let read: CommandDto = serde_json::from_value(json.clone()).unwrap();
+            assert_eq!(CommandRequest::from(read), request);
+            assert_eq!(
+                serde_json::to_value(CommandDto::from(request)).unwrap(),
+                json
+            );
+        }
     }
 
     #[test]

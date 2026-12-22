@@ -210,6 +210,7 @@ mod tests {
             value: Setting::Light(LightValue {
                 on_off: OnOff::On,
                 brightness: None,
+                white: None,
             }),
             reported_at: at_noon,
         };

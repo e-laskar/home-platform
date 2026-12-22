@@ -9,7 +9,8 @@ use domain::{
     Automation, AutomationId, AutomationRefusal, Cause, CommandRequest, Condition, Device,
     DeviceId, Entry, Event, InvalidBrightness, InvalidName, InvalidPosition, InvalidTarget, Kind,
     Level, LocalMoment, Location, Measure, Moved, Press, Pressed, Reading, Refusal, Retention,
-    Scene, SceneId, SceneRefusal, SceneStep, Sense, Sensed, Setting, State, Trigger, checked_name,
+    Scene, SceneId, SceneRefusal, SceneStep, Sense, Sensed, Setting, State, Trigger, WhiteTones,
+    checked_name,
 };
 use ports::{
     AlertFailed, Alerts, AutomationRepository, Calendar, Clock, DeviceGateway, DeviceRepository,
@@ -78,6 +79,7 @@ pub enum Error {
     InvalidBrightness(InvalidBrightness),
     InvalidPosition(InvalidPosition),
     InvalidTarget(InvalidTarget),
+    OutOfWhiteTones { name: String, tones: WhiteTones },
     InvalidName(InvalidName),
     UnknownTimeZone(String),
     NoPlace,
@@ -113,6 +115,12 @@ impl fmt::Display for Error {
             Self::InvalidBrightness(invalid) => invalid.fmt(f),
             Self::InvalidPosition(invalid) => invalid.fmt(f),
             Self::InvalidTarget(invalid) => invalid.fmt(f),
+            Self::OutOfWhiteTones { name, tones } => write!(
+                f,
+                "{name} takes a color temperature between {} and {}",
+                tones.warmest(),
+                tones.coolest()
+            ),
             Self::InvalidName(invalid) => invalid.fmt(f),
             Self::UnknownTimeZone(name) => write!(f, "Unknown time zone {name}"),
             Self::NoPlace => f.write_str("Set where the home is to use sunrise or sunset"),
@@ -660,6 +668,7 @@ fn command_refused(name: String, refusal: Refusal) -> Error {
         Refusal::InvalidBrightness(invalid) => Error::InvalidBrightness(invalid),
         Refusal::InvalidPosition(invalid) => Error::InvalidPosition(invalid),
         Refusal::InvalidTarget(invalid) => Error::InvalidTarget(invalid),
+        Refusal::OutOfWhiteTones(tones) => Error::OutOfWhiteTones { name, tones },
     }
 }
 
