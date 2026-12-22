@@ -16,6 +16,7 @@ Code, scenarios and the dashboard use these words with exactly these meanings.
 | **Action** | A command an automation sends, such as "turn on Kitchen" |
 | **History** | What happened to the devices: a light that changed or a button that got a press, with when and its cause. Kept for 30 days unless set otherwise |
 | **Cause** | What made a device change: the dashboard, an automation (kept with its name at that time), or the device itself, such as a switch on the wall |
-| **Integration** | Translator to an outside system |
+| **Integration** | A program of its own that brings devices to the home and translates for them, such as simulated lights or a Zigbee stick. It speaks [the integration protocol](integration-protocol.md) |
+| **Announce** | What an integration does when it starts: list its devices with their actual state, which replaces the stored one |
 
 State is always *confirmed* by the device. Sending a command never changes state by itself.
