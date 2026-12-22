@@ -120,9 +120,14 @@ jobs:
           done
           docker logs demo
           exit 1
-      - if: github.ref == 'refs/heads/main'
+      - name: Push the image, trying again if the registry fails
+        if: github.ref == 'refs/heads/main'
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          for pause in 10 30 60; do
+            docker push "$IMAGE:${{ github.sha }}-${{ matrix.arch }}" && exit 0
+            sleep "$pause"
+          done
           docker push "$IMAGE:${{ github.sha }}-${{ matrix.arch }}"
   publish:
     if: github.ref == 'refs/heads/main'
