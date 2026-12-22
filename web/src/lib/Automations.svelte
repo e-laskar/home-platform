@@ -6,7 +6,9 @@
 		type Automation,
 		type Command,
 		type Condition,
+		type Crossing,
 		type Device,
+		type Measure,
 		type Press,
 		type Reading,
 		type SavedAutomation,
@@ -15,6 +17,7 @@
 		type Trigger,
 		type Weekday
 	} from './api';
+	import { capitalized, measuredBy, withUnit } from './levels';
 
 	const WEEKDAYS: Weekday[] = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
 
@@ -29,6 +32,8 @@
 		motion: ['motion', 'no_motion']
 	};
 
+	const CROSSES: Record<Crossing, string> = { above: 'rises above', below: 'falls below' };
+
 	type Props = {
 		automations: SavedAutomation[];
 		devices: Device[];
@@ -41,6 +46,9 @@
 	let sensors = $derived(
 		devices.filter((device): device is Sensor => device.kind === 'contact' || device.kind === 'motion')
 	);
+	let levels = $derived(
+		devices.flatMap((device) => measuredBy(device).map((measure) => ({ device, measure })))
+	);
 	let lights = $derived(devices.filter((device) => device.kind === 'light'));
 
 	type Only = { between: boolean; light: boolean; days: boolean };
@@ -48,6 +56,9 @@
 		type: Trigger['type'];
 		button?: string;
 		sensed?: string;
+		measured?: string;
+		crossing: Crossing;
+		threshold: number | null;
 		press: Press;
 		at: string;
 		event: SunEvent;
@@ -64,14 +75,14 @@
 	function when(trigger: Trigger) {
 		if (trigger.type === 'press') return `when ${nameOf(trigger.device)} gets a ${trigger.press} press`;
 		if (trigger.type === 'sensor') return `when ${nameOf(trigger.device)} ${HAPPENS[trigger.reading]}`;
+		if (trigger.type === 'level') {
+			const threshold = withUnit(trigger.measure, trigger.threshold);
+			return `when ${nameOf(trigger.device)} ${trigger.measure} ${CROSSES[trigger.crossing]} ${threshold}`;
+		}
 		if (trigger.type === 'time') return `at ${trigger.at}`;
 		const minutes = trigger.offsetMinutes;
 		const offset = minutes < 0 ? `${-minutes} minutes before ` : minutes > 0 ? `${minutes} minutes after ` : 'at ';
 		return `${offset}${trigger.event}`;
-	}
-
-	function capitalized(text: string) {
-		return text[0].toUpperCase() + text.slice(1);
 	}
 
 	function only(condition: Condition) {
@@ -106,10 +117,22 @@
 	}
 
 	function draftOf(trigger?: Trigger): TriggerDraft {
-		const draft: TriggerDraft = { type: 'press', press: 'short', at: '', event: 'sunrise', offsetMinutes: 0 };
+		const draft: TriggerDraft = {
+			type: 'press',
+			press: 'short',
+			crossing: 'above',
+			threshold: null,
+			at: '',
+			event: 'sunrise',
+			offsetMinutes: 0
+		};
 		if (trigger?.type === 'press') return { ...draft, button: trigger.device, press: trigger.press };
 		if (trigger?.type === 'sensor') {
 			return { ...draft, type: 'sensor', sensed: sensedValue(trigger.reading, trigger.device) };
+		}
+		if (trigger?.type === 'level') {
+			const { type, device, measure, crossing, threshold } = trigger;
+			return { ...draft, type, measured: measuredValue(measure, device), crossing, threshold };
 		}
 		return { ...draft, ...trigger };
 	}
@@ -118,10 +141,16 @@
 		return JSON.stringify({ device, reading });
 	}
 
-	function triggerFrom({ type, button, sensed, press, at, event, offsetMinutes }: TriggerDraft): Trigger {
+	function measuredValue(measure: Measure, device: string) {
+		return JSON.stringify({ device, measure });
+	}
+
+	function triggerFrom(draft: TriggerDraft): Trigger {
+		const { type, button, sensed, measured, crossing, threshold, press, at, event, offsetMinutes } = draft;
 		if (type === 'time') return { type, at };
 		if (type === 'sun') return { type, event, offsetMinutes: Number(offsetMinutes) };
 		if (type === 'sensor') return { type, ...JSON.parse(sensed!) };
+		if (type === 'level') return { type, ...JSON.parse(measured!), crossing, threshold };
 		return { type, device: button!, press };
 	}
 
@@ -215,6 +244,9 @@
 							{#if sensors.length}
 								<option value="sensor">A sensor</option>
 							{/if}
+							{#if levels.length}
+								<option value="level">A level</option>
+							{/if}
 							<option value="time">A time of day</option>
 							<option value="sun">Sunrise or sunset</option>
 						</select>
@@ -241,6 +273,20 @@
 								{/each}
 							{/each}
 						</select>
+					{:else if trigger.type === 'level'}
+						<label for="{id}-level">Level</label>
+						<select id="{id}-level" bind:value={trigger.measured}>
+							{#each levels as { device, measure } (measuredValue(measure, device.id))}
+								<option value={measuredValue(measure, device.id)}>{device.name} {measure}</option>
+							{/each}
+						</select>
+						<label for="{id}-crossing">Crossing</label>
+						<select id="{id}-crossing" bind:value={trigger.crossing}>
+							<option value="above">Rises above</option>
+							<option value="below">Falls below</option>
+						</select>
+						<label for="{id}-threshold">Threshold</label>
+						<input id="{id}-threshold" type="number" step="0.1" required bind:value={trigger.threshold} />
 					{:else if trigger.type === 'sun'}
 						<label for="{id}-sun">Sun</label>
 						<select id="{id}-sun" bind:value={trigger.event}>

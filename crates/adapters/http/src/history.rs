@@ -43,6 +43,7 @@ enum ChangeDto {
     Light { on: bool, brightness: Option<u8> },
     Press { press: PressDto },
     Reading { reading: ReadingDto },
+    Level { measure: &'static str, value: f64 },
 }
 
 #[derive(Serialize)]
@@ -105,6 +106,10 @@ impl From<(u64, Entry)> for EntryDto {
             Change::Reading(reading) => ChangeDto::Reading {
                 reading: reading.into(),
             },
+            Change::Level(level) => ChangeDto::Level {
+                measure: level.measure().name(),
+                value: level.value(),
+            },
         };
         let cause = match entry.cause {
             Cause::Dashboard => CauseDto::Dashboard,
@@ -129,7 +134,7 @@ mod tests {
     use super::*;
     use crate::testing::api_whose_storage_fails_with;
     use axum::body::to_bytes;
-    use domain::{AutomationId, Brightness, LightValue, Press, Reading};
+    use domain::{AutomationId, Brightness, Level, LightValue, Measure, Press, Reading};
     use serde_json::{Value, json};
     use std::time::{Duration, SystemTime};
 
@@ -190,6 +195,15 @@ mod tests {
                 },
             ),
             (
+                11,
+                Entry {
+                    device: DeviceId::new("bedroom"),
+                    at: at(1_797_548_000_040),
+                    change: Change::Level(Level::new(Measure::Temperature, 21.5).unwrap()),
+                    cause: Cause::Device,
+                },
+            ),
+            (
                 7,
                 Entry {
                     device: DeviceId::new("kitchen"),
@@ -222,6 +236,13 @@ mod tests {
                 "device": "front-door",
                 "at": 1_797_548_000_050_u64,
                 "change": { "type": "reading", "reading": "open" },
+                "cause": { "type": "device" }
+            },
+            {
+                "id": 11,
+                "device": "bedroom",
+                "at": 1_797_548_000_040_u64,
+                "change": { "type": "level", "measure": "temperature", "value": 21.5 },
                 "cause": { "type": "device" }
             },
             {

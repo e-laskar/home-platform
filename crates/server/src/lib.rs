@@ -15,7 +15,7 @@ use application::{
 };
 use axum::Router;
 use calendar::ZonedCalendar;
-use domain::{InvalidRetention, Retention, Trigger};
+use domain::{InvalidRetention, Moved, Retention, Trigger};
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -146,6 +146,12 @@ pub fn app(settings: &Settings) -> Result<Started, StorageFailed> {
 
 pub(crate) async fn run_automations(home: Arc<Home>, happened: Trigger) {
     for failure in home.run_automations(&happened).await {
+        eprintln!("an automation failed: {failure}");
+    }
+}
+
+pub(crate) async fn run_crossed_automations(home: Arc<Home>, moved: Moved) {
+    for failure in home.run_crossed_automations(&moved).await {
         eprintln!("an automation failed: {failure}");
     }
 }

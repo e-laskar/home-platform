@@ -107,7 +107,7 @@ fn buttons_are_announced_at_once_and_lights_are_asked_their_state() {
             mqtt("zigbee2mqtt/Desk lamp/get", json!({ "state": "" })),
             mqtt("zigbee2mqtt/Bulb/get", json!({ "state": "" })),
             home(json!({ "type": "hello", "devices": [
-                { "id": REMOTE, "name": "Remote", "kind": "button" }
+                { "id": REMOTE, "name": "Remote", "kind": "button", "levels": { "battery": null } }
             ]})),
         ]
     );
@@ -139,7 +139,7 @@ fn devices_it_cannot_use_are_left_out() {
     let sensor = device(
         "0x2",
         "Sensor",
-        json!([{ "type": "numeric", "name": "temperature", "property": "temperature" }]),
+        json!([{ "type": "numeric", "name": "pressure", "property": "pressure" }]),
     );
     let unknown = json!({ "ieee_address": "0x3", "friendly_name": "New", "type": "EndDevice", "supported": true, "interview_completed": false });
 
@@ -441,14 +441,14 @@ fn button_actions_become_presses_and_the_others_are_ignored() {
         let said = heard(
             &mut translator,
             "zigbee2mqtt/Remote",
-            json!({ "action": action, "battery": 90 }),
+            json!({ "action": action, "linkquality": 90 }),
         );
         assert_eq!(said, [pressed(press)], "{action}");
     }
     for ignored in [
         json!({ "action": "release" }),
         json!({ "action": "" }),
-        json!({ "battery": 80 }),
+        json!({ "linkquality": 80 }),
         json!({ "action": 3 }),
     ] {
         assert_eq!(
@@ -549,15 +549,15 @@ fn sensors_are_announced_at_once_without_a_reading() {
     assert_eq!(
         said,
         [home(json!({ "type": "hello", "devices": [
-            { "id": "0x1", "name": "Door", "kind": "contact", "reading": null },
-            { "id": "0x2", "name": "Hallway", "kind": "motion", "reading": null },
-            { "id": "0x3", "name": "Office", "kind": "motion", "reading": null }
+            { "id": "0x1", "name": "Door", "kind": "contact", "reading": null, "levels": { "battery": null } },
+            { "id": "0x2", "name": "Hallway", "kind": "motion", "reading": null, "levels": { "battery": null } },
+            { "id": "0x3", "name": "Office", "kind": "motion", "reading": null, "levels": { "battery": null } }
         ]}))]
     );
 }
 
 #[test]
-fn sensors_report_their_readings_and_a_battery_alone_says_nothing() {
+fn sensors_report_their_readings() {
     let (mut translator, _) = paired(json!([
         sensor("0x1", "Door", "contact"),
         sensor("0x2", "Hallway", "occupancy"),
@@ -569,7 +569,7 @@ fn sensors_report_their_readings_and_a_battery_alone_says_nothing() {
         (
             "Door",
             "0x1",
-            json!({ "contact": true, "battery": 90 }),
+            json!({ "contact": true, "linkquality": 90 }),
             "closed",
         ),
         ("Hallway", "0x2", json!({ "occupancy": true }), "motion"),
@@ -581,8 +581,90 @@ fn sensors_report_their_readings_and_a_battery_alone_says_nothing() {
         assert_eq!(said, [home(sensed)]);
     }
     for name in ["Door", "Hallway", "Office"] {
-        let battery = json!({ "battery": 90 });
-        let said = heard(&mut translator, &format!("zigbee2mqtt/{name}"), battery);
+        let quality = json!({ "linkquality": 90 });
+        let said = heard(&mut translator, &format!("zigbee2mqtt/{name}"), quality);
         assert_eq!(said, []);
     }
+}
+
+fn measuring(ieee: &str, name: &str, measures: &[&str]) -> Value {
+    let exposes: Vec<_> = measures
+        .iter()
+        .map(|measure| json!({ "type": "numeric", "name": measure, "property": measure }))
+        .collect();
+    device(ieee, name, json!(exposes))
+}
+
+#[test]
+fn a_device_that_only_measures_is_a_climate_sensor_unless_it_has_just_a_battery() {
+    let (_, said) = paired(json!([
+        measuring("0x1", "Cellar", &["battery", "temperature", "humidity"]),
+        measuring("0x2", "Attic", &["humidity"]),
+        measuring("0x3", "Freezer", &["temperature", "pressure"]),
+        measuring("0x4", "Leak", &["battery"]),
+    ]));
+
+    assert_eq!(
+        said,
+        [home(json!({ "type": "hello", "devices": [
+            { "id": "0x1", "name": "Cellar", "kind": "climate",
+              "levels": { "temperature": null, "humidity": null, "battery": null } },
+            { "id": "0x2", "name": "Attic", "kind": "climate", "levels": { "humidity": null } },
+            { "id": "0x3", "name": "Freezer", "kind": "climate", "levels": { "temperature": null } }
+        ]}))]
+    );
+}
+
+#[test]
+fn each_level_told_is_reported_on_its_own_after_what_happened() {
+    let mut lamp = device("0x2", "Lamp", light_exposes(false));
+    lamp["definition"]["exposes"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "type": "numeric", "name": "temperature", "property": "temperature" }));
+    let (mut translator, _) = paired(json!([
+        measuring("0x1", "Cellar", &["battery", "temperature", "humidity"]),
+        remote(),
+        lamp
+    ]));
+    let measured = |device: &str, levels: Value| {
+        home(json!({ "type": "measured", "device": device, "levels": levels }))
+    };
+
+    let cellar = heard(
+        &mut translator,
+        "zigbee2mqtt/Cellar",
+        json!({ "temperature": 12.34, "humidity": 71, "battery": null, "pressure": 1013 }),
+    );
+    let pressed = heard(
+        &mut translator,
+        "zigbee2mqtt/Remote",
+        json!({ "action": "single", "battery": 80, "temperature": 20 }),
+    );
+    let lamp = heard(
+        &mut translator,
+        "zigbee2mqtt/Lamp",
+        json!({ "state": "ON", "temperature": 40 }),
+    );
+
+    assert_eq!(
+        cellar,
+        [
+            measured("0x1", json!({ "temperature": 12.34 })),
+            measured("0x1", json!({ "humidity": 71 }))
+        ]
+    );
+    let press = json!({ "type": "pressed", "device": REMOTE, "press": "short" });
+    assert_eq!(
+        pressed,
+        [home(press), measured(REMOTE, json!({ "battery": 80 }))]
+    );
+    let hello = json!({ "type": "hello", "devices": [
+        { "id": "0x2", "name": "Lamp", "kind": "light",
+          "state": { "on": true, "brightness": null }, "levels": { "temperature": null } }
+    ]});
+    assert_eq!(
+        lamp,
+        [home(hello), measured("0x2", json!({ "temperature": 40 }))]
+    );
 }

@@ -23,8 +23,12 @@ fn hello(kitchen: Value, living_room: Value) -> Value {
     json!({ "type": "hello", "devices": [
         { "id": "kitchen", "name": "Kitchen", "kind": "light", "state": kitchen },
         { "id": "living-room", "name": "Living room", "kind": "light", "state": living_room },
-        { "id": "front-door", "name": "Front door", "kind": "contact", "reading": null },
-        { "id": "hallway", "name": "Hallway", "kind": "motion", "reading": null },
+        { "id": "front-door", "name": "Front door", "kind": "contact", "reading": null,
+          "levels": { "battery": null } },
+        { "id": "hallway", "name": "Hallway", "kind": "motion", "reading": null,
+          "levels": { "battery": null } },
+        { "id": "bedroom", "name": "Bedroom", "kind": "climate",
+          "levels": { "temperature": null, "humidity": null } },
         { "id": "hall-button", "name": "Hall button", "kind": "button" }
     ]})
 }
@@ -54,7 +58,7 @@ fn failed(id: u64, reason: &str) -> Value {
 }
 
 #[test]
-fn it_announces_two_lights_off_two_sensors_and_a_button_the_first_time() {
+fn it_announces_two_lights_off_three_sensors_and_a_button_the_first_time() {
     let folder = TempDir::new().unwrap();
 
     assert_eq!(
@@ -240,6 +244,50 @@ fn the_sensors_report_what_they_can_sense() {
             failed(6, "hallway cannot simulate sense"),
             failed(7, "kitchen cannot simulate sense"),
             failed(8, "hallway cannot simulate press"),
+        ]
+    );
+}
+
+#[test]
+fn devices_report_the_levels_they_measure() {
+    let folder = TempDir::new().unwrap();
+    let measure =
+        |id, device, levels| simulate(id, device, json!({ "type": "measure", "levels": levels }));
+    let climate = json!({ "temperature": 21.5, "humidity": 45 });
+    let battery = json!({ "battery": 14 });
+
+    let heard = said(
+        &folder,
+        &[
+            measure(1, "bedroom", climate.clone()),
+            measure(2, "front-door", battery.clone()),
+            measure(3, "hallway", battery.clone()),
+            measure(4, "bedroom", battery.clone()),
+            measure(5, "front-door", json!({ "battery": 14, "humidity": 45 })),
+            measure(6, "kitchen", battery.clone()),
+            measure(7, "bedroom", json!({ "humidity": "wet" })),
+            measure(8, "bedroom", json!({})),
+            simulate(9, "bedroom", json!({ "type": "press", "levels": climate })),
+        ],
+    );
+
+    let measured =
+        |device, levels| json!({ "type": "measured", "device": device, "levels": levels });
+    assert_eq!(
+        heard[1..],
+        [
+            done(1),
+            measured("bedroom", climate),
+            done(2),
+            measured("front-door", battery.clone()),
+            done(3),
+            measured("hallway", battery),
+            failed(4, "bedroom cannot simulate measure"),
+            failed(5, "front-door cannot simulate measure"),
+            failed(6, "kitchen cannot simulate measure"),
+            failed(7, "bedroom cannot simulate measure"),
+            failed(8, "bedroom cannot simulate measure"),
+            failed(9, "bedroom cannot simulate press"),
         ]
     );
 }

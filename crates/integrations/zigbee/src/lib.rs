@@ -19,12 +19,16 @@ enum Kind {
     Button,
     Contact,
     Motion { property: &'static str },
+    Climate,
 }
+
+const MEASURES: [&str; 3] = ["temperature", "humidity", "battery"];
 
 struct Device {
     ieee_address: String,
     name: String,
     kind: Kind,
+    measures: Vec<&'static str>,
     online: bool,
     last: Option<Value>,
     waiting: VecDeque<u64>,
@@ -73,12 +77,15 @@ impl Translator {
         let Some(device) = self.named(rest) else {
             return Vec::new();
         };
-        match device.kind {
+        let mut said = match device.kind {
             Kind::Light { dimmable } => device.told(&payload, dimmable),
             Kind::Button => device.acted(&payload),
             Kind::Contact => device.sensed(&payload["contact"], "closed", "open"),
             Kind::Motion { property } => device.sensed(&payload[property], "motion", "no_motion"),
-        }
+            Kind::Climate => Vec::new(),
+        };
+        said.extend(device.measured(&payload));
+        said
     }
 
     pub fn from_home(&mut self, line: &str) -> Vec<Said> {
@@ -151,7 +158,7 @@ impl Translator {
         });
         let mut said = Vec::new();
         let mut known_at_once = Vec::new();
-        for (ieee_address, name, kind) in usable {
+        for (ieee_address, name, kind, measures) in usable {
             if let Some(known) = self
                 .devices
                 .iter_mut()
@@ -160,28 +167,28 @@ impl Translator {
                 known.name = name;
                 continue;
             }
-            match kind {
-                Kind::Button => known_at_once
-                    .push(json!({ "id": ieee_address, "name": name, "kind": "button" })),
-                Kind::Contact => known_at_once.push(json!({
-                    "id": ieee_address, "name": name, "kind": "contact", "reading": null
-                })),
-                Kind::Motion { .. } => known_at_once.push(json!({
-                    "id": ieee_address, "name": name, "kind": "motion", "reading": null
-                })),
-                Kind::Light { .. } => said.push(Said::Mqtt {
-                    topic: format!("{}/{name}/get", self.base_topic),
-                    payload: json!({ "state": "" }),
-                }),
-            }
-            self.devices.push(Device {
+            let device = Device {
                 ieee_address,
                 name,
                 kind,
+                measures,
                 online: true,
                 last: None,
                 waiting: VecDeque::new(),
-            });
+            };
+            match device.kind {
+                Kind::Light { .. } => said.push(Said::Mqtt {
+                    topic: format!("{}/{}/get", self.base_topic, device.name),
+                    payload: json!({ "state": "" }),
+                }),
+                Kind::Button => known_at_once.push(device.announced(json!({ "kind": "button" }))),
+                Kind::Contact => known_at_once
+                    .push(device.announced(json!({ "kind": "contact", "reading": null }))),
+                Kind::Motion { .. } => known_at_once
+                    .push(device.announced(json!({ "kind": "motion", "reading": null }))),
+                Kind::Climate => known_at_once.push(device.announced(json!({ "kind": "climate" }))),
+            }
+            self.devices.push(device);
         }
         if !known_at_once.is_empty() {
             said.push(Said::Home(
@@ -193,6 +200,29 @@ impl Translator {
 }
 
 impl Device {
+    fn announced(&self, mut device: Value) -> Value {
+        device["id"] = json!(self.ieee_address);
+        device["name"] = json!(self.name);
+        if !self.measures.is_empty() {
+            let unknown = self.measures.iter().map(|measure| (*measure, Value::Null));
+            device["levels"] = unknown.collect();
+        }
+        device
+    }
+
+    fn measured(&self, payload: &Value) -> Vec<Said> {
+        self.measures
+            .iter()
+            .filter(|measure| payload[**measure].is_number())
+            .map(|measure| {
+                let levels = json!({ *measure: payload[*measure] });
+                Said::Home(
+                    json!({ "type": "measured", "device": self.ieee_address, "levels": levels }),
+                )
+            })
+            .collect()
+    }
+
     fn told(&mut self, payload: &Value, dimmable: bool) -> Vec<Said> {
         let on = match payload["state"].as_str() {
             Some("ON") => true,
@@ -215,7 +245,7 @@ impl Device {
         let changed = self.last.as_ref() != Some(&state);
         self.last = Some(state.clone());
         if first {
-            let device = json!({ "id": self.ieee_address, "name": self.name, "kind": "light", "state": state });
+            let device = self.announced(json!({ "kind": "light", "state": state }));
             return vec![Said::Home(json!({ "type": "hello", "devices": [device] }))];
         }
         if let Some(id) = self.waiting.pop_front() {
@@ -254,7 +284,7 @@ impl Device {
     }
 }
 
-fn usable(device: &Value) -> Option<(String, String, Kind)> {
+fn usable(device: &Value) -> Option<(String, String, Kind, Vec<&'static str>)> {
     if device["supported"] == false {
         return None;
     }
@@ -264,6 +294,10 @@ fn usable(device: &Value) -> Option<(String, String, Kind)> {
             .as_array()
             .is_some_and(|features| features.iter().any(|feature| feature["name"] == name))
     };
+    let measures: Vec<_> = MEASURES
+        .into_iter()
+        .filter(|measure| named(&device["definition"]["exposes"], measure))
+        .collect();
     let kind = if let Some(light) = exposes.iter().find(|expose| expose["type"] == "light") {
         Kind::Light {
             dimmable: named(&light["features"], "brightness"),
@@ -272,15 +306,19 @@ fn usable(device: &Value) -> Option<(String, String, Kind)> {
         Kind::Button
     } else if named(&device["definition"]["exposes"], "contact") {
         Kind::Contact
-    } else {
-        let property = ["occupancy", "presence"]
-            .into_iter()
-            .find(|property| named(&device["definition"]["exposes"], property))?;
+    } else if let Some(property) = ["occupancy", "presence"]
+        .into_iter()
+        .find(|property| named(&device["definition"]["exposes"], property))
+    {
         Kind::Motion { property }
+    } else if measures.iter().any(|measure| *measure != "battery") {
+        Kind::Climate
+    } else {
+        return None;
     };
     let ieee_address = device["ieee_address"].as_str()?.to_owned();
     let name = device["friendly_name"].as_str()?.to_owned();
-    Some((ieee_address, name, kind))
+    Some((ieee_address, name, kind, measures))
 }
 
 pub fn percent_of(brightness: u64) -> u8 {

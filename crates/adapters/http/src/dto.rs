@@ -1,11 +1,14 @@
 use application::{Error, Home, Place};
 use domain::{
-    Action, Automation, AutomationId, Brightness, CommandRequest, Condition, Days, Device,
-    DeviceId, InvalidOffset, InvalidTime, Kind, Location, OnOff, Press, Pressed, Reading, Sense,
-    Sensed, SunEvent, SunOffset, TimeOfDay, TimeWindow, Trigger, Weekday,
+    Action, Automation, AutomationId, Brightness, CommandRequest, Condition, Crossing, Days,
+    Device, DeviceId, InvalidOffset, InvalidTime, Kind, Level, Location, Measure, OnOff, Press,
+    Pressed, Reading, Sense, Sensed, SunEvent, SunOffset, TimeOfDay, TimeWindow, Trigger, Weekday,
 };
 use serde::{Deserialize, Serialize};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::{
+    collections::BTreeMap,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 #[derive(Serialize)]
 pub(crate) struct DeviceDto {
@@ -13,6 +16,8 @@ pub(crate) struct DeviceDto {
     name: String,
     #[serde(flatten)]
     kind: KindDto,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    levels: BTreeMap<&'static str, Option<f64>>,
 }
 
 #[derive(Serialize)]
@@ -38,6 +43,7 @@ enum KindDto {
     Motion {
         last_reading: Option<SensedDto>,
     },
+    Climate,
 }
 
 #[derive(Serialize)]
@@ -118,8 +124,20 @@ impl From<Device> for DeviceDto {
                     Sense::Motion => KindDto::Motion { last_reading },
                 }
             }
+            Kind::Climate => KindDto::Climate,
         };
+        let levels = device
+            .levels()
+            .iter()
+            .map(|(measure, measured)| {
+                (
+                    measure.name(),
+                    measured.map(|measured| measured.last.value()),
+                )
+            })
+            .collect();
         Self {
+            levels,
             id: device.id().as_str().to_owned(),
             name: device.name().to_owned(),
             kind,
@@ -301,6 +319,12 @@ enum TriggerDto {
         device: String,
         reading: ReadingDto,
     },
+    Level {
+        device: String,
+        measure: String,
+        crossing: CrossingDto,
+        threshold: f64,
+    },
     Time {
         at: String,
     },
@@ -308,6 +332,13 @@ enum TriggerDto {
         event: SunEventDto,
         offset_minutes: i16,
     },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum CrossingDto {
+    Above,
+    Below,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -330,6 +361,24 @@ impl TryFrom<TriggerDto> for Trigger {
                 sensor: DeviceId::new(device),
                 reading: reading.into(),
             }),
+            TriggerDto::Level {
+                device,
+                measure,
+                crossing,
+                threshold,
+            } => {
+                let measure =
+                    Measure::named(&measure).ok_or_else(|| format!("Unknown measure {measure}"))?;
+                Ok(Self::Level {
+                    device: DeviceId::new(device),
+                    crossing: match crossing {
+                        CrossingDto::Above => Crossing::Above,
+                        CrossingDto::Below => Crossing::Below,
+                    },
+                    threshold: Level::new(measure, threshold)
+                        .map_err(|invalid| invalid.to_string())?,
+                })
+            }
             TriggerDto::Time { at } => Ok(Self::At(time_from(&at)?)),
             TriggerDto::Sun {
                 event,
@@ -357,6 +406,19 @@ impl From<Trigger> for TriggerDto {
             Trigger::Sensor { sensor, reading } => Self::Sensor {
                 device: sensor.as_str().to_owned(),
                 reading: reading.into(),
+            },
+            Trigger::Level {
+                device,
+                crossing,
+                threshold,
+            } => Self::Level {
+                device: device.as_str().to_owned(),
+                measure: threshold.measure().name().to_owned(),
+                crossing: match crossing {
+                    Crossing::Above => CrossingDto::Above,
+                    Crossing::Below => CrossingDto::Below,
+                },
+                threshold: threshold.value(),
             },
             Trigger::At(time) => Self::Time { at: shown(time) },
             Trigger::Sun { event, offset } => Self::Sun {

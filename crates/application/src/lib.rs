@@ -300,7 +300,9 @@ impl Home {
                 }));
             }
         }
-        self.save_and_publish(device, events, Cause::Device)?;
+        if !events.is_empty() {
+            self.save_and_publish(device, events, Cause::Device)?;
+        }
         Ok(moves)
     }
 

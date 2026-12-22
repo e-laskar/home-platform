@@ -602,3 +602,87 @@ test('sensors are offered as triggers only in a home that has one', async () => 
 	await serverShowsSensors([]);
 	expect(offered()).toEqual(['A button press', 'A sensor', 'A time of day', 'Sunrise or sunset']);
 });
+
+const measuring = [
+	{ id: 'bedroom', name: 'Bedroom', kind: 'climate', levels: { humidity: 45, temperature: null } },
+	{ ...sensors[0], levels: { battery: 90 } }
+];
+
+async function serverShowsLevels(automations: object[]) {
+	const data = JSON.stringify({ devices: [...devices, ...measuring], automations });
+	FakeSocket.latest.onmessage!({ data });
+	await tick();
+}
+
+const crossing = (device: string, measure: string, crossing: string, threshold: number) => ({
+	type: 'level',
+	device,
+	measure,
+	crossing,
+	threshold
+});
+
+test('automations started by a level are told as sentences', async () => {
+	render(Dashboard);
+	const triggers = [
+		crossing('bedroom', 'temperature', 'above', 25.5),
+		crossing('front-door', 'battery', 'below', 15)
+	];
+	await serverShowsLevels([{ ...turnOnKitchen, triggers }]);
+
+	expect(
+		section().getByText(
+			'When Bedroom temperature rises above 25.5 °C or when Front door battery falls below 15%, turn on Kitchen'
+		)
+	).toBeTruthy();
+});
+
+test('an automation can start from a level crossing a threshold', async () => {
+	fetchMock.mockResolvedValue(new Response(JSON.stringify(turnOnKitchen), { status: 201 }));
+	render(Dashboard);
+	await serverShowsLevels([]);
+	await fireEvent.click(button('Add an automation'));
+
+	await fireEvent.change(choose('Trigger'), { target: { value: 'level' } });
+	const offered = [...choose('Level').options].map((option) => option.text);
+	expect(offered).toEqual(['Bedroom temperature', 'Bedroom humidity', 'Front door battery']);
+	expect(choose('Crossing').value).toBe('above');
+	const threshold = section().getByRole<HTMLInputElement>('spinbutton', { name: 'Threshold' });
+	expect(threshold.value).toBe('');
+	await fireEvent.input(threshold, { target: { value: '25.5' } });
+	await fireEvent.click(button('Save automation'));
+	expect(sentAutomation().triggers).toEqual([crossing('bedroom', 'temperature', 'above', 25.5)]);
+});
+
+test('changing an automation starts from the level and threshold it expects', async () => {
+	fetchMock.mockResolvedValue(new Response(JSON.stringify(turnOnKitchen)));
+	render(Dashboard);
+	await serverShowsLevels([{ ...turnOnKitchen, triggers: [crossing('front-door', 'battery', 'below', 15)] }]);
+
+	await fireEvent.click(button('Edit Night light'));
+	expect(choose('Trigger').value).toBe('level');
+	expect(choose('Level').selectedOptions[0].text).toBe('Front door battery');
+	expect(choose('Crossing').value).toBe('below');
+	expect(section().getByRole<HTMLInputElement>('spinbutton', { name: 'Threshold' }).value).toBe('15');
+	await fireEvent.change(choose('Level'), { target: { value: choose('Level').options[1].value } });
+	await fireEvent.click(button('Save automation'));
+
+	expect(sentAutomation().triggers).toEqual([crossing('bedroom', 'humidity', 'below', 15)]);
+});
+
+test('levels are offered as triggers only in a home that measures some', async () => {
+	render(Dashboard);
+	await serverShowsSensors([]);
+	await fireEvent.click(button('Add an automation'));
+	const offered = () => [...choose('Trigger').options].map((option) => option.text);
+	expect(offered()).not.toContain('A level');
+
+	await serverShowsLevels([]);
+	expect(offered()).toEqual([
+		'A button press',
+		'A sensor',
+		'A level',
+		'A time of day',
+		'Sunrise or sunset'
+	]);
+});

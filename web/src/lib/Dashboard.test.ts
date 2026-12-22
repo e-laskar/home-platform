@@ -490,3 +490,20 @@ test('a sensor can be renamed, and a refused name is reported', async () => {
 	await tick();
 	expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Rename Door' }).disabled).toBe(true);
 });
+
+test('a device shows the levels it measures, temperature first, and which are unknown', async () => {
+	render(Dashboard);
+	const levels = { battery: 90, humidity: null, temperature: -3.5 };
+	await serverShows({ id: 'bedroom', name: 'Bedroom', kind: 'climate', levels });
+
+	const shown = () => screen.getAllByText(/^(Temperature|Humidity|Battery):/).map((level) => level.textContent);
+	expect(shown()).toEqual(['Temperature: -3.5 °C', 'Humidity: not reported yet', 'Battery: 90%']);
+	expect(screen.getByRole('button', { name: 'Rename Bedroom' })).toBeTruthy();
+	expect(screen.queryByText('Nothing reported yet')).toBeNull();
+
+	await serverShows({ ...sensor('Door', 'contact', null), levels: { battery: 0 } });
+	expect(shown()).toEqual(['Battery: 0%']);
+	expect(screen.getByText('Nothing reported yet')).toBeTruthy();
+	await serverShows(sensor('Door', 'contact', null));
+	expect(screen.queryByText(/Battery/)).toBeNull();
+});

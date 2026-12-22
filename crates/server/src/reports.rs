@@ -1,4 +1,4 @@
-use crate::run_automations;
+use crate::{run_automations, run_crossed_automations};
 use adapter_integrations::Report;
 use application::Home;
 use domain::Trigger;
@@ -18,6 +18,11 @@ pub(crate) fn hear(home: &Arc<Home>, report: Report) {
             if changed {
                 let happened = Trigger::Sensor { sensor, reading };
                 tokio::spawn(run_automations(home.clone(), happened));
+            }
+        }),
+        Report::Measured(device, levels) => home.record_levels(&device, levels).map(|moves| {
+            for moved in moves {
+                tokio::spawn(run_crossed_automations(home.clone(), moved));
             }
         }),
     };

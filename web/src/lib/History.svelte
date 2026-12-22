@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { HISTORY_PAGE, loadHistory, type Device, type HistoryEntry, type Home } from './api';
+	import { withUnit } from './levels';
 
 	type Props = {
 		home: Home;
@@ -47,6 +48,7 @@
 
 	function told({ device: id, change, cause }: HistoryEntry) {
 		const name = nameOf(id, home.devices);
+		if (change.type === 'level') return `${name} ${change.measure} at ${withUnit(change.measure, change.value)}`;
 		if (change.type === 'reading') return `${name} ${READINGS[change.reading]}`;
 		const what =
 			change.type === 'press'
