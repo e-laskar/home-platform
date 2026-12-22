@@ -40,9 +40,9 @@ Feature: Integrations
     Given the porch integration is installed
     When I turn on "Porch"
     Then the dashboard shows "Porch" as on
-    When I rename "Porch" to "Front door"
+    When I rename "Porch" to "Garden"
     And the porch integration stops
-    Then the dashboard shows "Front door" as off
+    Then the dashboard shows "Garden" as off
     And the dashboard no longer lists "Porch"
 
   Scenario: A device its integration cannot reach did not respond
