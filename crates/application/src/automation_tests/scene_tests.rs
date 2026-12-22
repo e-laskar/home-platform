@@ -63,7 +63,7 @@ fn an_unknown_scene_is_neither_changed_removed_nor_applied() {
     assert_eq!(home.change_scene(unknown, evening()), Err(refused.clone()));
     assert_eq!(home.remove_scene(unknown), Err(refused.clone()));
     let applied = run(home.apply_scene(unknown, &Cause::Dashboard));
-    assert_eq!(applied, [refused.clone()]);
+    assert_eq!(applied, vec![refused.clone()]);
     assert_eq!(home.add_automation(applying(unknown)), Err(refused));
     assert!(events_of(&fixture).is_empty());
 }
