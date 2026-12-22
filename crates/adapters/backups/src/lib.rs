@@ -5,6 +5,9 @@
 //! - `home-platform.db`: a consistent copy of the database
 //! - `integration-data/`: the folders of the integrations, if any
 //! - `folders/<name>/`: each folder it is told to add, without its `log` folder
+//!
+//! A restore unpacks an archive into an empty folder first, so that one it cannot read
+//! changes nothing, then puts its parts back with [`put_back`].
 
 use application::ports::{Archiver, BackupDrive, BackupFailed};
 use flate2::{Compression, write::GzEncoder};
@@ -186,6 +189,93 @@ impl BackupDrive for FolderDrive {
     fn forget(&self, file: &str) -> Result<(), BackupFailed> {
         fs::remove_file(self.folder.join(file)).map_err(|error| self.failed("delete", file, &error))
     }
+}
+
+/// What a backup says about itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Manifest {
+    pub format: u32,
+    pub schema: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unpacking {
+    /// The backup was made by a newer version, in a format this one does not know.
+    Newer,
+    /// The backup is not a whole archive of the home.
+    Damaged(String),
+    /// The backup or the folder it is unpacked into cannot be read or written.
+    Failed(String),
+}
+
+/// Unpacks a backup into an empty folder, and reads its manifest.
+pub fn unpack(backup: &Path, into: &Path) -> Result<Manifest, Unpacking> {
+    let file = fs::File::open(backup)
+        .map_err(|error| Unpacking::Failed(format!("cannot read {}: {error}", backup.display())))?;
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(io::BufReader::new(file)));
+    archive.set_preserve_permissions(false);
+    archive
+        .unpack(into)
+        .map_err(|error| Unpacking::Damaged(error.to_string()))?;
+    let manifest = fs::read(into.join("manifest.json"))
+        .map_err(|_| Unpacking::Damaged("it has no manifest".into()))?;
+    let manifest: serde_json::Value = serde_json::from_slice(&manifest)
+        .map_err(|_| Unpacking::Damaged("its manifest cannot be read".into()))?;
+    let number = |field: &str| {
+        manifest[field]
+            .as_u64()
+            .and_then(|number| u32::try_from(number).ok())
+            .ok_or_else(|| Unpacking::Damaged(format!("its manifest has no {field}")))
+    };
+    let manifest = Manifest {
+        format: number("format")?,
+        schema: number("schema")?,
+    };
+    if manifest.format > FORMAT {
+        return Err(Unpacking::Newer);
+    }
+    if !into.join("home-platform.db").is_file() {
+        return Err(Unpacking::Damaged("it has no database".into()));
+    }
+    Ok(manifest)
+}
+
+/// Replaces what a folder holds with what another one holds, copied, since they may be
+/// on different drives. The `log` folder of the folder is kept, links are copied as links.
+pub fn put_back(from: &Path, folder: &Path) -> io::Result<()> {
+    fs::create_dir_all(folder)?;
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        if entry.file_name() == "log" {
+            continue;
+        }
+        if entry.file_type()?.is_dir() {
+            fs::remove_dir_all(entry.path())?;
+        } else {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    copy_into(from, folder)
+}
+
+fn copy_into(from: &Path, folder: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let copy = folder.join(entry.file_name());
+        let kind = entry.file_type()?;
+        if kind.is_symlink() {
+            std::os::unix::fs::symlink(fs::read_link(entry.path())?, &copy)?;
+        } else if kind.is_dir() {
+            if copy.is_dir() {
+                continue;
+            }
+            fs::create_dir(&copy)?;
+            copy_into(&entry.path(), &copy)?;
+        } else {
+            fs::copy(entry.path(), &copy)?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

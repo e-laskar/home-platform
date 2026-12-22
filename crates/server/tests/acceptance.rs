@@ -158,7 +158,22 @@ impl World {
         let restored = server::restore(&settings, &file)
             .map(|_| ())
             .map_err(|refused| refused.to_string());
+        let by_hand = std::mem::replace(&mut self.access_by_hand, true);
         self.start_server().await;
+        self.access_by_hand = by_hand;
+        if !self.sees_the_home(self.session.as_deref()).await {
+            // The backup is of another home: its own password, or none yet.
+            self.session = self
+                .enter("/api/access/login", "the household password")
+                .await;
+            if self.session.is_none() {
+                self.session = self
+                    .enter("/api/access/setup", "the household password")
+                    .await;
+            }
+            self.reply = None;
+        }
+        self.wait_for_the_simulated_devices().await;
         self.open_dashboard().await;
         restored
     }
@@ -1967,7 +1982,6 @@ async fn restore_backup(world: &mut World) {
 }
 
 #[then(expr = "the dashboard of the new home shows {string} as off")]
-#[then(expr = "the dashboard still shows {string} as off")]
 async fn new_home_shows_off(world: &mut World, name: String) {
     shown_as_off(world, name).await;
 }

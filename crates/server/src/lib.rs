@@ -127,7 +127,7 @@ pub fn app(settings: &Settings) -> Result<Started, StorageFailed> {
     let (reported, mut heard) = tokio::sync::mpsc::unbounded_channel();
     let integrations = Integrations::start(
         &settings.integrations,
-        &settings.database.with_file_name("integration-data"),
+        &integration_data_of(settings),
         Timing::DEFAULT,
         settings.launch.clone(),
         move |report| {
@@ -185,17 +185,25 @@ pub fn app(settings: &Settings) -> Result<Started, StorageFailed> {
     })
 }
 
-fn backups_of(settings: &Settings, devices: SqliteDevices) -> Backups {
+fn archiver_of(settings: &Settings, devices: SqliteDevices) -> TarArchiver {
     let snapshot: Snapshot = Box::new(move |file| {
         devices
             .snapshot_into(file)
             .map_err(|StorageFailed(reason)| reason)
     });
-    let archiver = TarArchiver::new(
+    TarArchiver::new(
         snapshot,
-        settings.database.with_file_name("integration-data"),
+        integration_data_of(settings),
         settings.backup_folders.clone(),
-    );
+    )
+}
+
+fn integration_data_of(settings: &Settings) -> PathBuf {
+    settings.database.with_file_name("integration-data")
+}
+
+fn backups_of(settings: &Settings, devices: SqliteDevices) -> Backups {
+    let archiver = archiver_of(settings, devices);
     let drive = settings
         .backups
         .clone()

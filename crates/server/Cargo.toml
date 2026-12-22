@@ -21,6 +21,7 @@ domain.workspace = true
 jiff.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+tempfile = "3.27.0"
 simulated-integration.workspace = true
 zigbee-integration.workspace = true
 tokio.workspace = true

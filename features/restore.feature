@@ -13,7 +13,7 @@ Feature: Restore the home from a backup
     When I download a backup from the dashboard
     And I restore that backup on a new home
     Then the dashboard of the new home shows "Cooking corner" as off
-    And the new home has the automation "at 22:30, turn on Kitchen"
+    And the new home has the automation "at 22:30, turn on Cooking corner"
     And the new home asks for the same household password
     And the folder "zigbee2mqtt" of the new home is the one in the backup
 
