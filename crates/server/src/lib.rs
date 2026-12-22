@@ -65,7 +65,6 @@ pub fn alerts_from(
     let Some(address) = address.filter(|address| !address.is_empty()) else {
         return Ok(None);
     };
-    let token = token.filter(|token| !token.is_empty()).map(str::to_owned);
     Ok(Some(Arc::new(Ntfy::at(address, token)?)))
 }
 
