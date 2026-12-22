@@ -15,7 +15,7 @@ pub use automation::{Action, Automation, AutomationId, AutomationRefusal, Trigge
 pub use button::{Press, Pressed};
 pub use command::{Command, CommandRequest, Refusal};
 pub use condition::{Condition, Days, InvalidWindow, NoDays, TimeWindow};
-pub use device::{Device, DeviceId, InvalidName, Kind, State};
+pub use device::{Device, DeviceId, InvalidName, Kind, State, checked_name};
 pub use event::Event;
 pub use history::{Cause, Change, Entry, InvalidRetention, Retention};
 pub use light::{Brightness, InvalidBrightness, LightValue, OnOff};

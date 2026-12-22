@@ -5,7 +5,7 @@ pub mod ports;
 use domain::{
     Automation, AutomationId, AutomationRefusal, Cause, CommandRequest, Condition, Device,
     DeviceId, Entry, Event, InvalidBrightness, InvalidName, Kind, LightValue, LocalMoment,
-    Location, Press, Pressed, Refusal, Retention, State, Trigger,
+    Location, Press, Pressed, Refusal, Retention, State, Trigger, checked_name,
 };
 use ports::{
     AutomationRepository, Calendar, Clock, DeviceGateway, DeviceRepository, EventPublisher,
@@ -16,6 +16,19 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::SystemTime,
 };
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Announcement {
+    pub id: DeviceId,
+    pub name: String,
+    pub kind: Announced,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Announced {
+    Light(LightValue),
+    Button,
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Place {
@@ -166,6 +179,46 @@ impl Home {
             .record(reported)
             .map_err(|refusal| refused(&device, refusal))?;
         self.save_and_publish(device, event, cause)
+    }
+
+    pub fn announce(&self, announcement: Announcement) -> Result<Device, Error> {
+        let Announcement { id, name, kind } = announcement;
+        let name = checked_name(&name).map_err(Error::InvalidName)?;
+        let _guard = self.lock_recording();
+        let stored = self.devices.find(&id)?;
+        let name = stored
+            .as_ref()
+            .map_or(name, |device| device.name())
+            .to_owned();
+        let now = self.clock.now();
+        match (stored, kind) {
+            (Some(mut device), Announced::Light(value))
+                if matches!(device.kind(), Kind::Light(_)) =>
+            {
+                let reported = State {
+                    value,
+                    reported_at: now,
+                };
+                let event = device
+                    .record(reported)
+                    .map_err(|refusal| refused(&device, refusal))?;
+                self.save_and_publish(device, event, Cause::Device)
+            }
+            (Some(device), Announced::Button) if matches!(device.kind(), Kind::Button(_)) => {
+                Ok(device)
+            }
+            (_, kind) => {
+                let device = match kind {
+                    Announced::Light(value) => {
+                        let reported_at = now;
+                        Device::light(id.clone(), name, State { value, reported_at })
+                    }
+                    Announced::Button => Device::button(id.clone(), name, None),
+                };
+                let appeared = Event::Appeared { device: id };
+                self.save_and_publish(device, Some(appeared), Cause::Device)
+            }
+        }
     }
 
     pub fn record_press(&self, id: &DeviceId, press: Press) -> Result<Device, Error> {

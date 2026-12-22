@@ -1,5 +1,6 @@
 use super::*;
 use crate::history_fake::{FailingHistory, MemoryHistory};
+use crate::{Announced, Announcement};
 use domain::{
     Action, Automation, AutomationId, Brightness, Command, CommandRequest, Condition, Date, Days,
     Kind, LocalMoment, Location, OnOff, Press, SunEvent, SunOffset, TimeOfDay, TimeWindow, Trigger,
@@ -56,8 +57,10 @@ impl DeviceRepository for Devices {
     }
     fn save(&self, device: Device) -> Result<(), StorageFailed> {
         let mut devices = self.0.lock().unwrap();
-        let stored = devices.iter_mut().find(|stored| stored.id() == device.id());
-        *stored.unwrap() = device;
+        match devices.iter_mut().find(|stored| stored.id() == device.id()) {
+            Some(stored) => *stored = device,
+            None => devices.push(device),
+        }
         Ok(())
     }
 }
@@ -963,5 +966,169 @@ fn a_history_that_cannot_be_kept_is_reported() {
     assert_eq!(fixture.home.history(&everything(10)).map(|_| ()), failed);
     let forgotten = fixture.home.forget_history(utc(0, 0), Retention::DEFAULT);
     assert_eq!(forgotten, failed);
+    assert_eq!(events_of(&fixture), []);
+}
+
+fn announced_light(id: &str, name: &str, value: LightValue) -> Announcement {
+    Announcement {
+        id: DeviceId::new(id),
+        name: name.into(),
+        kind: Announced::Light(value),
+    }
+}
+
+fn device_named(fixture: &Fixture, id: &str) -> Device {
+    let devices = fixture.home.devices().unwrap();
+    let found = devices
+        .into_iter()
+        .find(|device| device.id().as_str() == id);
+    found.expect("the device is kept")
+}
+
+#[test]
+fn a_device_the_home_does_not_know_is_kept_with_its_announced_name_and_state() {
+    let fixture = fixture();
+
+    let porch = fixture
+        .home
+        .announce(announced_light("porch", " Porch ", on_at(None)))
+        .unwrap();
+
+    let state = State {
+        value: on_at(None),
+        reported_at: FixedClock.now(),
+    };
+    let expected = Device::light(DeviceId::new("porch"), "Porch", state);
+    assert_eq!(porch, expected);
+    assert_eq!(device_named(&fixture, "porch"), expected);
+    let gate = Announcement {
+        id: DeviceId::new("gate-button"),
+        name: "Gate button".into(),
+        kind: Announced::Button,
+    };
+    let gate_button = fixture.home.announce(gate).unwrap();
+    assert_eq!(
+        gate_button,
+        Device::button(DeviceId::new("gate-button"), "Gate button", None)
+    );
+    assert_eq!(
+        events_of(&fixture),
+        [
+            Event::Appeared {
+                device: DeviceId::new("porch")
+            },
+            Event::Appeared {
+                device: DeviceId::new("gate-button")
+            }
+        ]
+    );
+    assert_eq!(kept(&fixture, &everything(10)), []);
+}
+
+#[test]
+fn a_known_light_takes_the_announced_state_and_keeps_its_name() {
+    let fixture = fixture();
+    let dimmed = on_at(Some(Brightness::new(40).unwrap()));
+
+    let living_room = fixture
+        .home
+        .announce(announced_light("living-room", "Salon", dimmed))
+        .unwrap();
+
+    assert_eq!(living_room.name(), "Living room");
+    assert_eq!(device_named(&fixture, "living-room"), living_room);
+    let Kind::Light(state) = living_room.kind() else {
+        panic!("Living room is still a light");
+    };
+    assert_eq!(state.value, dimmed);
+    assert!(matches!(
+        events_of(&fixture)[..],
+        [Event::StateChanged { .. }]
+    ));
+    assert_eq!(
+        kept(&fixture, &everything(10)),
+        [entry("living-room", Change::Light(dimmed), Cause::Device)]
+    );
+}
+
+#[test]
+fn a_known_device_announced_as_it_is_kept_changes_nothing() {
+    let fixture = fixture();
+    let hall_button = DeviceId::new("hall-button");
+    let pressed = fixture
+        .home
+        .record_press(&hall_button, Press::Double)
+        .unwrap();
+    let before = events_of(&fixture).len();
+
+    let off = LightValue {
+        on_off: OnOff::Off,
+        brightness: None,
+    };
+    fixture
+        .home
+        .announce(announced_light("kitchen", "Kitchen", off))
+        .unwrap();
+    let button = Announcement {
+        id: hall_button,
+        name: "Doorbell".into(),
+        kind: Announced::Button,
+    };
+    let announced = fixture.home.announce(button).unwrap();
+
+    assert_eq!(announced, pressed);
+    assert_eq!(device_named(&fixture, "hall-button"), pressed);
+    assert_eq!(events_of(&fixture).len(), before);
+}
+
+#[test]
+fn a_device_announced_as_another_kind_is_replaced_and_keeps_its_name() {
+    let fixture = fixture();
+
+    let replaced = fixture
+        .home
+        .announce(announced_light("hall-button", "Hall lamp", on_at(None)))
+        .unwrap();
+    let kitchen = Announcement {
+        id: DeviceId::new("kitchen"),
+        name: "Kitchen button".into(),
+        kind: Announced::Button,
+    };
+    let kitchen = fixture.home.announce(kitchen).unwrap();
+
+    let state = State {
+        value: on_at(None),
+        reported_at: FixedClock.now(),
+    };
+    let hall_lamp = Device::light(DeviceId::new("hall-button"), "Hall button", state);
+    assert_eq!(replaced, hall_lamp);
+    assert_eq!(device_named(&fixture, "hall-button"), hall_lamp);
+    assert_eq!(
+        kitchen,
+        Device::button(DeviceId::new("kitchen"), "Kitchen", None)
+    );
+    assert_eq!(
+        events_of(&fixture),
+        [
+            Event::Appeared {
+                device: DeviceId::new("hall-button")
+            },
+            Event::Appeared {
+                device: DeviceId::new("kitchen")
+            }
+        ]
+    );
+}
+
+#[test]
+fn a_device_announced_with_a_name_out_of_range_is_refused() {
+    let fixture = fixture();
+
+    let refused = fixture
+        .home
+        .announce(announced_light("porch", "  ", on_at(None)));
+
+    assert_eq!(refused, Err(Error::InvalidName(InvalidName)));
+    assert_eq!(fixture.home.devices().unwrap().len(), 4);
     assert_eq!(events_of(&fixture), []);
 }

@@ -37,7 +37,7 @@ impl std::error::Error for InvalidName {}
 
 const MAX_NAME_LENGTH: usize = 40;
 
-pub(crate) fn checked_name(name: &str) -> Result<&str, InvalidName> {
+pub fn checked_name(name: &str) -> Result<&str, InvalidName> {
     let name = name.trim();
     if (1..=MAX_NAME_LENGTH).contains(&name.chars().count()) {
         Ok(name)
