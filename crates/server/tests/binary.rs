@@ -378,9 +378,14 @@ async fn it_says_which_integrations_it_runs() {
     let server = Server::start().await;
 
     let output = server.output().await;
-    assert_eq!(
-        output.lines().nth(2),
-        Some("Running the integration simulated")
+    let lines: Vec<_> = output.lines().collect();
+    assert!(
+        lines.contains(&"Running the integration simulated"),
+        "{output}"
+    );
+    assert!(
+        lines.contains(&"No nightly backups: set HOME_PLATFORM_BACKUPS to a folder on a USB drive"),
+        "{output}"
     );
 }
 
