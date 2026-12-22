@@ -4,7 +4,7 @@
 use cucumber::{World as _, given, then, when};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
-use std::{path::Path, time::Duration};
+use std::{path::PathBuf, time::Duration};
 use tempfile::TempDir;
 use tokio::{
     net::{TcpListener, TcpStream},
@@ -29,6 +29,7 @@ struct World {
     storage: Option<TempDir>,
     automation: Option<u64>,
     automation_sentence: String,
+    integrations: Option<PathBuf>,
 }
 
 impl World {
@@ -36,13 +37,16 @@ impl World {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         self.address = listener.local_addr().unwrap().to_string();
         let storage = self.storage.get_or_insert_with(|| TempDir::new().unwrap());
-        let database = storage.path().join("home.db");
-        let app = server::app(
-            Path::new("no-dashboard-files"),
-            &database,
-            domain::Retention::DEFAULT,
-        )
-        .unwrap();
+        let settings = server::Settings {
+            dashboard: PathBuf::from("no-dashboard-files"),
+            database: storage.path().join("home.db"),
+            integrations: self
+                .integrations
+                .clone()
+                .unwrap_or_else(|| storage.path().join("no-integrations")),
+            retention: domain::Retention::DEFAULT,
+        };
+        let app = server::app(&settings).unwrap().router;
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         self.server = Some(server);
     }
@@ -381,7 +385,7 @@ async fn switched_off_at_the_wall(world: &mut World, name: String) {
 #[then(expr = "the dashboard shows {string} as on")]
 #[then(expr = "the dashboard shows {string} as on without a refresh")]
 async fn shown_as_on(world: &mut World, name: String) {
-    while !world.shows(&name, "on") {
+    while world.listed(&name).is_none() || !world.shows(&name, "on") {
         world.next_update().await;
     }
 }
@@ -504,10 +508,9 @@ async fn rename(world: &mut World, name: String, new_name: String) {
 #[then(expr = "the dashboard shows {string} as off")]
 #[then(expr = "the dashboard shows {string} as off without a refresh")]
 async fn shown_as_off(world: &mut World, name: String) {
-    while world.listed(&name).is_none() {
+    while world.listed(&name).is_none() || !world.shows(&name, "off") {
         world.next_update().await;
     }
-    assert!(world.shows(&name, "off"));
 }
 
 #[then(expr = "the dashboard no longer lists {string}")]
@@ -533,6 +536,38 @@ async fn button_never_pressed(world: &mut World, name: String) {
     world.start_server().await;
     world.open_dashboard().await;
     assert_eq!(world.last_press(&name), Value::Null);
+}
+
+#[then(expr = "the dashboard shows {string} as never pressed")]
+async fn shown_as_never_pressed(world: &mut World, name: String) {
+    assert_eq!(world.last_press(&name), Value::Null);
+}
+
+#[given("the porch integration is installed")]
+async fn porch_integration_installed(world: &mut World) {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testing/integrations");
+    world.integrations = Some(PathBuf::from(folder));
+    world.start_server().await;
+    world.open_dashboard().await;
+    while world.listed("Porch").is_none() || world.listed("Gate button").is_none() {
+        world.next_update().await;
+    }
+}
+
+#[when(expr = "the porch integration pairs a light {string}")]
+async fn porch_integration_pairs(world: &mut World, _name: String) {
+    world.simulate("Porch", json!({ "type": "pair" })).await;
+}
+
+#[when("the porch integration stops")]
+async fn porch_integration_stops(world: &mut World) {
+    world.simulate("Porch", json!({ "type": "stop" })).await;
+}
+
+#[given(expr = "{string} cannot be reached")]
+async fn cannot_be_reached(world: &mut World, name: String) {
+    let action = json!({ "type": "set_reachable", "reachable": false });
+    world.simulate(&name, action).await;
 }
 
 #[when(expr = "{string} gets a {word} press")]

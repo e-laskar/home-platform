@@ -9,4 +9,5 @@ pub enum Event {
     AutomationSaved { id: AutomationId },
     AutomationRemoved { id: AutomationId },
     PlaceChanged,
+    Appeared { device: DeviceId },
 }

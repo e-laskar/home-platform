@@ -16,6 +16,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "adapter-integrations"
+version = "0.1.0"
+dependencies = [
+ "application",
+ "domain",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "adapter-simulated"
 version = "0.1.0"
 dependencies = [
@@ -2658,6 +2670,7 @@ name = "server"
 version = "0.1.0"
 dependencies = [
  "adapter-http",
+ "adapter-integrations",
  "adapter-simulated",
  "adapter-sqlite",
  "application",

@@ -152,6 +152,9 @@ mod tests {
                 id: AutomationId::new(1),
             },
             Event::PlaceChanged,
+            Event::Appeared {
+                device: DeviceId::new("porch"),
+            },
         ];
         for event in others {
             assert_eq!(Entry::of(&event, Cause::Dashboard), None);

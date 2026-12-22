@@ -1,10 +1,12 @@
 //! Wires the adapters to the application.
 
 mod calendar;
+mod gateway;
 mod schedule;
 mod simulator;
 
 use adapter_http::LiveFeed;
+use adapter_integrations::{Integrations, Timing};
 use adapter_simulated::{Report, SimulatedDevices};
 use adapter_sqlite::SqliteDevices;
 use application::{
@@ -17,7 +19,7 @@ use domain::{
     Brightness, Device, DeviceId, InvalidRetention, Kind, LightValue, OnOff, Press, Retention,
     State,
 };
-use std::{path::Path, sync::Arc, thread, time::SystemTime};
+use std::{path::PathBuf, sync::Arc, thread, time::SystemTime};
 use tokio::runtime::Handle;
 
 struct SystemClock;
@@ -35,12 +37,21 @@ pub fn retention_from(days: Option<&str>) -> Result<Retention, InvalidRetention>
     }
 }
 
-pub fn app(
-    dashboard: &Path,
-    database: &Path,
-    retention: Retention,
-) -> Result<Router, StorageFailed> {
-    let devices = SqliteDevices::open(database)?;
+pub struct Settings {
+    pub dashboard: PathBuf,
+    pub database: PathBuf,
+    pub integrations: PathBuf,
+    pub retention: Retention,
+}
+
+pub struct Started {
+    pub router: Router,
+    pub integrations: Vec<String>,
+}
+
+pub fn app(settings: &Settings) -> Result<Started, StorageFailed> {
+    let retention = settings.retention;
+    let devices = SqliteDevices::open(&settings.database)?;
     for device in simulated_devices() {
         if devices.find(device.id())?.is_none() {
             devices.save(device)?;
@@ -50,6 +61,15 @@ pub fn app(
     let (simulated, reports) = SimulatedDevices::new(lights, buttons);
 
     let simulated = Arc::new(simulated);
+    let (integration_reports, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    let integrations =
+        Integrations::start(&settings.integrations, Timing::DEFAULT, move |report| {
+            let _ = integration_reports.send(report);
+        });
+    let gateway = gateway::Gateway {
+        integrations: integrations.clone(),
+        simulated: simulated.clone(),
+    };
     let feed = LiveFeed::default();
     let storage = Storage {
         automations: Arc::new(devices.automations()),
@@ -58,7 +78,7 @@ pub fn app(
         devices: Arc::new(devices),
     };
     let home = Arc::new(Home::new(
-        simulated.clone(),
+        Arc::new(gateway),
         storage,
         Arc::new(feed.clone()),
         Arc::new(SystemClock),
@@ -71,6 +91,13 @@ pub fn app(
         let home = scheduled.clone();
         async move { schedule::tick(&home, at, retention).await }
     }));
+
+    let listener = home.clone();
+    tokio::spawn(async move {
+        while let Some(report) = heard.recv().await {
+            gateway::hear(&listener, report);
+        }
+    });
 
     let recorder = home.clone();
     let runtime = Handle::current();
@@ -92,14 +119,19 @@ pub fn app(
         }
     });
 
-    Ok(adapter_http::router(home.clone(), feed, dashboard)
-        .merge(simulator::router(simulated, home, retention))
+    let names = integrations.names().to_vec();
+    let router = adapter_http::router(home.clone(), feed, &settings.dashboard)
+        .merge(simulator::router(simulated, integrations, home, retention))
         .layer(axum::middleware::from_fn(
             adapter_http::refuse_other_websites,
-        )))
+        ));
+    Ok(Started {
+        router,
+        integrations: names,
+    })
 }
 
-async fn run_automations(home: Arc<Home>, button: DeviceId, press: Press) {
+pub(crate) async fn run_automations(home: Arc<Home>, button: DeviceId, press: Press) {
     for failure in home.run_automations(&button, press).await {
         eprintln!("an automation failed: {failure}");
     }
@@ -164,12 +196,13 @@ mod tests {
             .save(living_room.clone())
             .unwrap();
 
-        let _app = app(
-            Path::new("no-dashboard-files"),
-            &database,
-            Retention::DEFAULT,
-        )
-        .unwrap();
+        let settings = Settings {
+            dashboard: PathBuf::from("no-dashboard-files"),
+            database: database.clone(),
+            integrations: folder.path().join("no-integrations"),
+            retention: Retention::DEFAULT,
+        };
+        let _app = app(&settings).unwrap();
 
         let stored = SqliteDevices::open(&database).unwrap().all().unwrap();
         let ids: Vec<_> = stored.iter().map(|device| device.id().as_str()).collect();

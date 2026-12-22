@@ -2,7 +2,7 @@
 
 Local-first home automation. It runs on your own server or Raspberry Pi and sends nothing to the cloud.
 
-Status: step 4 of the [roadmap](docs/roadmap.md) done; step 5, integrations as separate programs, comes next. Two simulated lights are controlled and renamed from the dashboard, one can be dimmed, and they are remembered across restarts. A simulated button reports short, double and long presses, and automations created from the dashboard turn lights on, off or to a brightness when it is pressed, at a time of day, or before or after sunrise or sunset at the home's location. Conditions limit them to a time window, a light's state or some days of the week. A History page lists what happened to each device and what caused it: the dashboard, an automation or the device itself.
+Status: step 5 of the [roadmap](docs/roadmap.md), integrations as separate programs, in progress: the server runs them, and the simulated devices become one next. Two simulated lights are controlled and renamed from the dashboard, one can be dimmed, and they are remembered across restarts. A simulated button reports short, double and long presses, and automations created from the dashboard turn lights on, off or to a brightness when it is pressed, at a time of day, or before or after sunrise or sunset at the home's location. Conditions limit them to a time window, a light's state or some days of the week. A History page lists what happened to each device and what caused it: the dashboard, an automation or the device itself.
 
 ## Run
 
@@ -19,6 +19,8 @@ It answers only when reached by IP address or `localhost`, so a website cannot r
 Devices are kept in `home-platform.db`, in the folder the server starts from. `HOME_PLATFORM_DB` sets another file. The server prints its full path when it starts.
 
 The history is kept for 30 days, so the SD card of a Raspberry Pi does not fill up. `HOME_PLATFORM_HISTORY_DAYS` sets between 1 and 3650 days.
+
+The server runs every executable in the `integrations` folder, in the folder the server starts from, or in the folder `HOME_PLATFORM_INTEGRATIONS` names. An integration brings devices to the home, and can be written in any language: [the integration protocol](docs/integration-protocol.md) says what it reads and writes. [`testing/integrations/porch`](testing/integrations/porch) is a small one in Python.
 
 Act on the simulated light from outside the dashboard:
 

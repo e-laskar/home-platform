@@ -1,0 +1,77 @@
+# Integration protocol
+
+An integration connects the home to one kind of device, such as simulated lights or a Zigbee stick. It is a program of its own, in any language ([ADR 0004](adr/0004-integrations-as-processes.md), [ADR 0008](adr/0008-integrations-over-standard-streams.md)).
+
+## Running
+
+The server runs every executable file in the integrations folder: `integrations` in the folder the server starts from, or the folder `HOME_PLATFORM_INTEGRATIONS` names. It starts them when it starts and starts one again one second after it stops, whatever the reason.
+
+An integration reads messages on its standard input and writes messages on its standard output. Each message is one JSON object on one line, ended by `\n`. What it writes on its standard error goes to the server's standard error, for its logs.
+
+A message the server does not understand is logged and ignored. So is a reply to no request.
+
+## Starting: announce the devices
+
+The first message of an integration lists its devices, with their actual state:
+
+```json
+{"type":"hello","devices":[
+  {"id":"porch","name":"Porch","kind":"light","state":{"on":false,"brightness":null}},
+  {"id":"porch-dimmer","name":"Porch dimmer","kind":"light","state":{"on":true,"brightness":40}},
+  {"id":"gate-button","name":"Gate button","kind":"button"}
+]}
+```
+
+- `id` names the device for good. It is kept with its automations and history, so it must not change.
+- `name` is used only for a device the home does not know yet. Once known, the device keeps the name it has, which may have been changed from the dashboard.
+- `brightness` is between 1 and 100 for a light that can be dimmed, and `null` for one that cannot.
+- The state replaces the one the home kept: the integration knows what the device is doing now.
+
+An integration may send `hello` again at any time, listing only the devices it has to announce, for example a light it has just paired. The home takes in each of them the same way.
+
+A device another integration already announced is refused and logged. A device that is not announced again stays in the home, and commands to it fail until an integration announces it.
+
+## Commands: server to integration
+
+The server sends a command with an `id` it never reuses while it runs:
+
+```json
+{"id":7,"type":"command","device":"porch","command":{"type":"turn_on"}}
+{"id":8,"type":"command","device":"porch-dimmer","command":{"type":"set_brightness","percent":40}}
+{"id":9,"type":"command","device":"porch","command":{"type":"turn_off"}}
+```
+
+The integration answers with the same `id` and the state the device confirmed:
+
+```json
+{"id":7,"type":"confirmed","state":{"on":true,"brightness":null}}
+```
+
+or says why it could not:
+
+```json
+{"id":7,"type":"failed","reason":"Porch did not answer"}
+```
+
+The server waits 5 seconds for an answer. Without one, or with `failed`, the command failed and the state the home keeps does not change. An integration answers in any order, and may handle several commands at once.
+
+## Reports: integration to server
+
+When something changes without a command, the integration says so:
+
+```json
+{"type":"state","device":"porch","state":{"on":true,"brightness":null}}
+{"type":"pressed","device":"gate-button","press":"short"}
+```
+
+`press` is `short`, `double` or `long`. A press runs the automations it triggers.
+
+## Simulating
+
+For tests and development, `POST /api/simulator/{device}` asks the integration of the device to act as if something happened at the device:
+
+```json
+{"id":10,"type":"simulate","device":"porch","action":{"type":"switch_at_wall","on":true}}
+```
+
+The integration answers `{"id":10,"type":"done"}`, then reports what changed as usual. One that cannot simulate answers `{"id":10,"type":"failed","reason":"..."}`, and the API answers 422 with the reason.

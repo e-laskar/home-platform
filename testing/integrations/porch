@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+import json
+import sys
+
+lights = {"porch": {"on": False, "brightness": None}}
+unreachable = set()
+
+
+def send(message):
+    sys.stdout.write(json.dumps(message) + "\n")
+    sys.stdout.flush()
+
+
+def command(message):
+    device = message["device"]
+    if device in unreachable:
+        return {"type": "failed", "reason": "Porch did not answer"}
+    light = lights[device]
+    light["on"] = message["command"]["type"] == "turn_on"
+    return {"type": "confirmed", "state": light}
+
+
+def simulate(message):
+    device = message["device"]
+    action = message["action"]
+    send({"id": message["id"], "type": "done"})
+    if action["type"] == "switch_at_wall":
+        lights[device]["on"] = action["on"]
+        send({"type": "state", "device": device, "state": lights[device]})
+    elif action["type"] == "press":
+        send({"type": "pressed", "device": device, "press": action["press"]})
+    elif action["type"] == "set_reachable":
+        (unreachable.discard if action["reachable"] else unreachable.add)(device)
+    elif action["type"] == "pair":
+        lights["shed"] = {"on": False, "brightness": None}
+        send({"type": "hello", "devices": [
+            {"id": "shed", "name": "Shed", "kind": "light", "state": lights["shed"]},
+        ]})
+    elif action["type"] == "stop":
+        sys.exit(1)
+
+
+send({"type": "hello", "devices": [
+    {"id": "porch", "name": "Porch", "kind": "light", "state": lights["porch"]},
+    {"id": "gate-button", "name": "Gate button", "kind": "button"},
+]})
+for line in sys.stdin:
+    message = json.loads(line)
+    if message["type"] == "command":
+        send(dict(command(message), id=message["id"]))
+    elif message["type"] == "simulate":
+        simulate(message)

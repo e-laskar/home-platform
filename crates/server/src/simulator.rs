@@ -1,22 +1,26 @@
 //! Lets developers and tests act on the simulated devices from the outside.
 
 use crate::{calendar::instant_of, schedule::tick};
+use adapter_integrations::{Integrations, Unsimulated};
 use adapter_simulated::SimulatedDevices;
 use application::Home;
 use axum::{
     Json, Router,
     extract::{Path, State},
     http::StatusCode,
+    response::{IntoResponse, Response},
     routing::post,
 };
 use domain::{DeviceId, OnOff, Press, Retention};
 use jiff::{ToSpan, civil::DateTime};
 use serde::Deserialize;
+use serde_json::{Value, json};
 use std::sync::Arc;
 
 #[derive(Clone)]
 struct Simulator {
     devices: Arc<SimulatedDevices>,
+    integrations: Integrations,
     home: Arc<Home>,
     retention: Retention,
 }
@@ -54,12 +58,18 @@ impl From<PressDto> for Press {
     }
 }
 
-pub fn router(devices: Arc<SimulatedDevices>, home: Arc<Home>, retention: Retention) -> Router {
+pub fn router(
+    devices: Arc<SimulatedDevices>,
+    integrations: Integrations,
+    home: Arc<Home>,
+    retention: Retention,
+) -> Router {
     Router::new()
         .route("/api/simulator/clock", post(run_clock))
         .route("/api/simulator/{id}", post(act))
         .with_state(Simulator {
             devices,
+            integrations,
             home,
             retention,
         })
@@ -88,11 +98,29 @@ async fn run_clock(State(simulator): State<Simulator>, Json(run): Json<ClockRun>
 }
 
 async fn act(
-    State(Simulator { devices, .. }): State<Simulator>,
+    State(simulator): State<Simulator>,
     Path(id): Path<String>,
-    Json(action): Json<Action>,
-) -> StatusCode {
+    Json(action): Json<Value>,
+) -> Response {
     let id = DeviceId::new(id);
+    if simulator.integrations.owns(&id) {
+        return match simulator.integrations.simulate(&id, action).await {
+            Ok(()) => StatusCode::NO_CONTENT.into_response(),
+            Err(Unsimulated::UnknownDevice) => StatusCode::NOT_FOUND.into_response(),
+            Err(Unsimulated::NoResponse) => told(
+                StatusCode::GATEWAY_TIMEOUT,
+                &format!("The integration of {} did not respond", id.as_str()),
+            ),
+            Err(Unsimulated::Failed(reason)) => told(StatusCode::UNPROCESSABLE_ENTITY, &reason),
+        };
+    }
+    let Ok(action) = serde_json::from_value::<Action>(action) else {
+        return told(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "This action is not understood",
+        );
+    };
+    let devices = &simulator.devices;
     let found = match action {
         Action::SwitchAtWall { on } => {
             devices.switch_at_wall(&id, if on { OnOff::On } else { OnOff::Off })
@@ -101,8 +129,12 @@ async fn act(
         Action::Press { press } => devices.press(&id, press.into()),
     };
     if found {
-        StatusCode::NO_CONTENT
+        StatusCode::NO_CONTENT.into_response()
     } else {
-        StatusCode::NOT_FOUND
+        StatusCode::NOT_FOUND.into_response()
     }
+}
+
+fn told(status: StatusCode, message: &str) -> Response {
+    (status, Json(json!({ "message": message }))).into_response()
 }
