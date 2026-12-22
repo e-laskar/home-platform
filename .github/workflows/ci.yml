@@ -83,3 +83,54 @@ jobs:
           name: web-mutants
           path: web/reports
           if-no-files-found: ignore
+  image:
+    name: image (${{ matrix.arch }})
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: amd64
+          - os: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t "$IMAGE:${{ github.sha }}-${{ matrix.arch }}" .
+      - name: Run the image with the simulated integration
+        run: |
+          docker run -d --name demo -p 8080:8080 \
+            -e HOME_PLATFORM_INTEGRATIONS=/usr/local/lib/home-platform/demo \
+            "$IMAGE:${{ github.sha }}-${{ matrix.arch }}"
+          for attempt in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:8080/api/devices | grep -q hall-button; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs demo
+          exit 1
+      - if: github.ref == 'refs/heads/main'
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push "$IMAGE:${{ github.sha }}-${{ matrix.arch }}"
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: [rust, mutants, web, image]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
+    steps:
+      - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Publish the image for both architectures as latest
+        run: |
+          docker buildx imagetools create \
+            -t "$IMAGE:latest" -t "$IMAGE:${{ github.sha }}" \
+            "$IMAGE:${{ github.sha }}-amd64" "$IMAGE:${{ github.sha }}-arm64"

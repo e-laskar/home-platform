@@ -32,11 +32,21 @@ pub fn retention_from(days: Option<&str>) -> Result<Retention, InvalidRetention>
     }
 }
 
+pub fn own_names_from(names: Option<&str>) -> Vec<String> {
+    names
+        .unwrap_or_default()
+        .split(',')
+        .map(|name| name.trim().to_ascii_lowercase())
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
 pub struct Settings {
     pub dashboard: PathBuf,
     pub database: PathBuf,
     pub integrations: PathBuf,
     pub retention: Retention,
+    pub own_names: Vec<String>,
 }
 
 pub struct Started {
@@ -88,7 +98,8 @@ pub fn app(settings: &Settings) -> Result<Started, StorageFailed> {
     let names = integrations.names().to_vec();
     let router = adapter_http::router(home.clone(), feed, &settings.dashboard)
         .merge(simulator::router(integrations, home, retention))
-        .layer(axum::middleware::from_fn(
+        .layer(axum::middleware::from_fn_with_state(
+            adapter_http::OwnNames::new(settings.own_names.clone()),
             adapter_http::refuse_other_websites,
         ));
     Ok(Started {
@@ -106,6 +117,16 @@ pub(crate) async fn run_automations(home: Arc<Home>, button: DeviceId, press: Pr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_names_it_answers_to_are_listed_between_commas_whatever_their_case() {
+        assert_eq!(own_names_from(None), Vec::<String>::new());
+        assert_eq!(own_names_from(Some("")), Vec::<String>::new());
+        assert_eq!(
+            own_names_from(Some(" raspberrypi.local, Home.LAN ,,")),
+            ["raspberrypi.local", "home.lan"]
+        );
+    }
 
     #[test]
     fn history_is_kept_30_days_unless_told_a_number_of_days_it_accepts() {

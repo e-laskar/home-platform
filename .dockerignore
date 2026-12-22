@@ -1,0 +1,14 @@
+target
+mutants.out*
+web/node_modules
+web/build
+web/.svelte-kit
+web/.stryker-tmp
+web/reports
+web/test-results
+web/playwright-report
+integrations
+integration-data
+home-platform.db*
+deploy
+.git

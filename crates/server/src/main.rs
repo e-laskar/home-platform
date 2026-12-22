@@ -29,6 +29,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         database: database.clone(),
         integrations: std::path::absolute(integrations)?,
         retention,
+        own_names: server::own_names_from(env::var("HOME_PLATFORM_HOSTS").ok().as_deref()),
     };
     let started = server::app(&settings)?;
     println!("Keeping the home in {}", database.display());

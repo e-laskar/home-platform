@@ -9,7 +9,7 @@ Each step ends with something a user can try from the dashboard. Steps are done 
 | 3 | Switches and automations | Done |
 | 4 | History | Done |
 | 5 | Integrations as separate programs | Done |
-| 6 | A first real integration, on a Raspberry Pi | In progress |
+| 6 | A first real integration, on a Raspberry Pi | Done |
 | 7 | Login and sandboxed integrations | Planned |
 | 8 | Sensors | Planned |
 
@@ -43,7 +43,7 @@ Integrations run as separate processes and speak a documented JSON protocol ([AD
 One integration with real hardware, such as Zigbee or MQTT, built on the protocol from step 5. The platform installs and runs on a Raspberry Pi.
 
 1. Zigbee lights and buttons, through Zigbee2MQTT and an MQTT broker ([ADR 0009](adr/0009-zigbee-through-zigbee2mqtt.md)). Done.
-2. A Docker image for the Raspberry Pi, published by CI, and a Docker Compose file that runs it with Mosquitto and Zigbee2MQTT.
+2. A Docker image for the Raspberry Pi, published by CI, and a Docker Compose file that runs it with Mosquitto and Zigbee2MQTT ([ADR 0010](adr/0010-docker-compose-on-a-raspberry-pi.md), [installation guide](raspberry-pi.md)). Done.
 
 ## 7. Login and sandboxed integrations
 

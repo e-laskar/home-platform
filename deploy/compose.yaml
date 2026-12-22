@@ -1,0 +1,45 @@
+name: home-platform
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+services:
+  home-platform:
+    image: ${HOME_PLATFORM_IMAGE:-ghcr.io/e-laskar/home-platform:latest}
+    restart: unless-stopped
+    init: true
+    ports:
+      - "8080:8080"
+    environment:
+      HOME_PLATFORM_MQTT: mqtt://mosquitto:1883
+      HOME_PLATFORM_HOSTS: ${HOME_PLATFORM_HOSTS:-raspberrypi.local}
+    volumes:
+      - ./data:/data
+    depends_on:
+      - mosquitto
+    logging: *logging
+
+  mosquitto:
+    image: eclipse-mosquitto:2
+    restart: unless-stopped
+    command: mosquitto -c /mosquitto-no-auth.conf
+    logging: *logging
+
+  zigbee2mqtt:
+    image: koenkk/zigbee2mqtt:2
+    restart: unless-stopped
+    ports:
+      - "8081:8080"
+    environment:
+      TZ: ${TZ:-Europe/Paris}
+    volumes:
+      - ./zigbee2mqtt:/app/data
+      - /run/udev:/run/udev:ro
+    devices:
+      - ${ZIGBEE_STICK:?Set ZIGBEE_STICK in .env to the path of the Zigbee USB stick}:/dev/ttyACM0
+    depends_on:
+      - mosquitto
+    logging: *logging

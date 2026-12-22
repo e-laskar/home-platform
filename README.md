@@ -2,9 +2,11 @@
 
 Local-first home automation. It runs on your own server or Raspberry Pi and sends nothing to the cloud.
 
-Status: step 5 of the [roadmap](docs/roadmap.md) done: devices come from integrations, programs of their own that the server runs; step 6, a first real integration on a Raspberry Pi, in progress: Zigbee lights and buttons work through Zigbee2MQTT, and installing on a Raspberry Pi comes next. Two simulated lights are controlled and renamed from the dashboard, one can be dimmed, and they are remembered across restarts. A simulated button reports short, double and long presses, and automations created from the dashboard turn lights on, off or to a brightness when it is pressed, at a time of day, or before or after sunrise or sunset at the home's location. Conditions limit them to a time window, a light's state or some days of the week. A History page lists what happened to each device and what caused it: the dashboard, an automation or the device itself.
+Status: step 6 of the [roadmap](docs/roadmap.md) done: devices come from integrations, programs of their own that the server runs, Zigbee lights and buttons work through Zigbee2MQTT, and [the platform installs on a Raspberry Pi](docs/raspberry-pi.md) with Docker Compose. Step 7, login and sandboxed integrations, comes next. Two simulated lights are controlled and renamed from the dashboard, one can be dimmed, and they are remembered across restarts. A simulated button reports short, double and long presses, and automations created from the dashboard turn lights on, off or to a brightness when it is pressed, at a time of day, or before or after sunrise or sunset at the home's location. Conditions limit them to a time window, a light's state or some days of the week. A History page lists what happened to each device and what caused it: the dashboard, an automation or the device itself.
 
 ## Run
+
+To install it at home, on a Raspberry Pi, follow [the installation guide](docs/raspberry-pi.md). To work on it:
 
 You need Rust, a C toolchain (`sudo apt install build-essential` on Debian or Ubuntu) and Node 26.
 
@@ -39,6 +41,8 @@ HOME_PLATFORM_MQTT=mqtt://localhost:1883 cargo run -p server
 - `HOME_PLATFORM_ZIGBEE2MQTT_TOPIC` is the base topic of Zigbee2MQTT, `zigbee2mqtt` by default.
 - Turn on `availability` in the configuration of Zigbee2MQTT, so a light that is unplugged fails its commands at once instead of after 5 seconds.
 - A device is named in the home as in Zigbee2MQTT when it first appears, and keeps its id, its IEEE address, when renamed there.
+
+`HOME_PLATFORM_HOSTS` lists, between commas, the names the home answers to besides its IP addresses and `localhost`, such as `raspberrypi.local`. Any other name is refused, so a website cannot reach the home under its own name.
 
 Each integration runs in a folder of its own under `integration-data`, next to the database, where it can keep what it needs. The simulated integration keeps the state of its lights there.
 
