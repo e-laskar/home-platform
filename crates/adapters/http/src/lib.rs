@@ -9,6 +9,7 @@ mod history;
 mod host;
 mod live;
 mod place;
+mod scenes;
 #[cfg(test)]
 mod testing;
 
@@ -44,6 +45,15 @@ pub fn router(home: Arc<Home>, feed: LiveFeed, gate: Gate, dashboard: &Path) -> 
             "/api/automations/{id}",
             put(automations::change_automation).delete(automations::remove_automation),
         )
+        .route(
+            "/api/scenes",
+            get(scenes::list_scenes).post(scenes::add_scene),
+        )
+        .route(
+            "/api/scenes/{id}",
+            put(scenes::change_scene).delete(scenes::remove_scene),
+        )
+        .route("/api/scenes/{id}/apply", post(scenes::apply_scene))
         .route("/api/alerts/test", post(alerts::send_test_alert))
         .route("/api/place", get(place::show_place).put(place::set_place))
         .route("/api/history", get(history::list_history))

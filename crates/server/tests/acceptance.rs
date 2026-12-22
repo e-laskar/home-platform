@@ -256,21 +256,19 @@ impl World {
             .collect();
         let light = lights.join(" and ");
         let command = &action["command"];
-        let then = match command["type"].as_str().unwrap() {
-            "turn_on" => format!("turn on {light}"),
-            "turn_off" => format!("turn off {light}"),
-            "set_brightness" => format!("set the brightness of {light} to {}%", command["percent"]),
-            "open" => format!("open {light}"),
-            "close" => format!("close {light}"),
-            "set_position" => format!("move {light} to {}%", command["percent"]),
-            "set_target" => format!("set {light} to {} °C", command["target"]),
-            other => panic!("unexpected command {other}"),
-        };
-        let then = match (automation["action"]["alert"].as_str(), light.is_empty()) {
-            (Some(alert), true) => format!("send '{alert}'"),
-            (Some(alert), false) => format!("{then} and send '{alert}'"),
-            (None, _) => then,
-        };
+        let mut steps = vec![];
+        if !lights.is_empty() {
+            steps.push(spoken(command, &light));
+        }
+        if let Some(scene) = action["scene"].as_u64() {
+            let scenes = self.shown["scenes"].as_array().unwrap();
+            let applied = scenes.iter().find(|shown| shown["id"] == scene).unwrap();
+            steps.push(format!("apply {}", applied["name"].as_str().unwrap()));
+        }
+        if let Some(alert) = action["alert"].as_str() {
+            steps.push(format!("send '{alert}'"));
+        }
+        let then = steps.join(" and ");
         let when_one = |trigger: &Value| match trigger["type"].as_str().unwrap() {
             "press" => {
                 let button = name_of(&trigger["device"]);
@@ -373,13 +371,43 @@ impl World {
         sentence: &str,
     ) {
         self.automation_sentence = sentence.to_owned();
-        let reply = self
-            .send(method, path, automation_from(name, sentence))
-            .await;
+        let mut automation = automation_from(name, sentence);
+        if let Some(scene) = automation["action"]["scene"].as_str() {
+            automation["action"]["scene"] = self.scene_id(scene).into();
+        }
+        let reply = self.send(method, path, automation).await;
         if let Some(id) = reply.1["id"].as_u64() {
             self.automation = Some(id);
         }
         self.reply = Some(reply);
+    }
+
+    fn scenes_shown(&self) -> Vec<(String, String)> {
+        let name_of = |id: &Value| {
+            let devices = self.shown["devices"].as_array().unwrap();
+            let device = devices.iter().find(|device| &device["id"] == id).unwrap();
+            device["name"].as_str().unwrap()
+        };
+        let told = |scene: &Value| {
+            let steps = scene["steps"].as_array().unwrap().iter();
+            let steps: Vec<_> = steps
+                .map(|step| spoken(&step["command"], name_of(&step["device"])))
+                .collect();
+            (scene["name"].as_str().unwrap().to_owned(), steps.join(", "))
+        };
+        let scenes = self.shown["scenes"].as_array().expect("scenes are shown");
+        scenes.iter().map(told).collect()
+    }
+
+    fn scene_id(&self, name: &str) -> u64 {
+        let scenes = self.shown["scenes"].as_array().expect("scenes are shown");
+        let scene = scenes.iter().find(|scene| scene["name"] == name);
+        scene.expect("the scene is listed")["id"].as_u64().unwrap()
+    }
+
+    async fn at_scene(&mut self, method: reqwest::Method, name: &str, rest: &str, body: Value) {
+        let path = format!("/api/scenes/{}{rest}", self.scene_id(name));
+        self.reply = Some(self.send(method, &path, body).await);
     }
 
     fn automation_path(&self) -> String {
@@ -650,6 +678,64 @@ fn condition_from(only: &str) -> Value {
     json!({ "type": "days", "days": days })
 }
 
+fn spoken(command: &Value, devices: &str) -> String {
+    match command["type"].as_str().unwrap() {
+        "turn_on" => format!("turn on {devices}"),
+        "turn_off" => format!("turn off {devices}"),
+        "set_brightness" => format!("set the brightness of {devices} to {}%", command["percent"]),
+        "open" => format!("open {devices}"),
+        "close" => format!("close {devices}"),
+        "set_position" => format!("move {devices} to {}%", command["percent"]),
+        "set_target" => format!(
+            "set {devices} to {} °C",
+            command["target"].as_f64().unwrap()
+        ),
+        other => panic!("unexpected command {other}"),
+    }
+}
+
+fn command_from(words: &str) -> (&str, Value) {
+    if let Some(light) = words.strip_prefix("turn on ") {
+        (light, json!({ "type": "turn_on" }))
+    } else if let Some(light) = words.strip_prefix("turn off ") {
+        (light, json!({ "type": "turn_off" }))
+    } else if let Some(cover) = words.strip_prefix("open ") {
+        (cover, json!({ "type": "open" }))
+    } else if let Some(cover) = words.strip_prefix("close ") {
+        (cover, json!({ "type": "close" }))
+    } else if let Some(rest) = words.strip_prefix("move ") {
+        let (cover, percent) = rest.split_once(" to ").unwrap();
+        let percent: i64 = percent.trim_end_matches('%').parse().unwrap();
+        (cover, json!({ "type": "set_position", "percent": percent }))
+    } else if let Some(rest) = words.strip_suffix(" °C") {
+        let (thermostat, target) = rest["set ".len()..].split_once(" to ").unwrap();
+        let target: f64 = target.parse().unwrap();
+        (
+            thermostat,
+            json!({ "type": "set_target", "target": target }),
+        )
+    } else {
+        let rest = words.strip_prefix("set the brightness of ").unwrap();
+        let (light, percent) = rest.split_once(" to ").unwrap();
+        let percent: i64 = percent.trim_end_matches('%').parse().unwrap();
+        (
+            light,
+            json!({ "type": "set_brightness", "percent": percent }),
+        )
+    }
+}
+
+fn scene_from(name: &str, steps: &str) -> Value {
+    let steps = steps.split(", ").filter(|step| !step.is_empty());
+    let steps: Vec<_> = steps
+        .map(|step| {
+            let (device, command) = command_from(step);
+            json!({ "device": id(device), "command": command })
+        })
+        .collect();
+    json!({ "name": name, "steps": steps })
+}
+
 fn automation_from(name: &str, sentence: &str) -> Value {
     let mut parts = sentence.split(", ");
     let when = parts.next().unwrap();
@@ -660,42 +746,20 @@ fn automation_from(name: &str, sentence: &str) -> Value {
         None => (then, None),
     };
     let then = then.trim_end_matches(" and ");
-    let (lights, command) = if then.is_empty() {
-        ("", json!({ "type": "turn_on" }))
-    } else if let Some(light) = then.strip_prefix("turn on ") {
-        (light, json!({ "type": "turn_on" }))
-    } else if let Some(light) = then.strip_prefix("turn off ") {
-        (light, json!({ "type": "turn_off" }))
-    } else if let Some(cover) = then.strip_prefix("open ") {
-        (cover, json!({ "type": "open" }))
-    } else if let Some(cover) = then.strip_prefix("close ") {
-        (cover, json!({ "type": "close" }))
-    } else if let Some(rest) = then.strip_prefix("move ") {
-        let (cover, percent) = rest.split_once(" to ").unwrap();
-        let percent: i64 = percent.trim_end_matches('%').parse().unwrap();
-        (cover, json!({ "type": "set_position", "percent": percent }))
-    } else if let Some(rest) = then.strip_suffix(" °C") {
-        let (thermostat, target) = rest["set ".len()..].split_once(" to ").unwrap();
-        let target: f64 = target.parse().unwrap();
-        (
-            thermostat,
-            json!({ "type": "set_target", "target": target }),
-        )
+    let (lights, command, scene) = if let Some(scene) = then.strip_prefix("apply ") {
+        ("", json!({ "type": "turn_on" }), Some(scene))
+    } else if then.is_empty() {
+        ("", json!({ "type": "turn_on" }), None)
     } else {
-        let rest = then.strip_prefix("set the brightness of ").unwrap();
-        let (light, percent) = rest.split_once(" to ").unwrap();
-        let percent: i64 = percent.trim_end_matches('%').parse().unwrap();
-        (
-            light,
-            json!({ "type": "set_brightness", "percent": percent }),
-        )
+        let (lights, command) = command_from(then);
+        (lights, command, None)
     };
     let lights = lights.split(" and ").filter(|light| !light.is_empty());
     let devices: Vec<_> = lights.map(id).collect();
     json!({
         "name": name,
         "triggers": triggers_from(when),
-        "action": { "devices": devices, "command": command, "alert": alert },
+        "action": { "devices": devices, "command": command, "alert": alert, "scene": scene },
         "conditions": conditions
     })
 }
@@ -1372,8 +1436,10 @@ async fn shown_never_pressed(world: &mut World, name: String) {
 
 #[given(expr = "the automation {string}")]
 async fn automation_exists(world: &mut World, sentence: String) {
-    world.start_server().await;
-    world.open_dashboard().await;
+    if world.server.is_none() {
+        world.start_server().await;
+        world.open_dashboard().await;
+    }
     add_automation(world, sentence.clone()).await;
     assert_eq!(world.reply.as_ref().map(|(status, _)| *status), Some(201));
     listed_automation(world, sentence).await;
@@ -1418,6 +1484,65 @@ async fn listed_named_automation(world: &mut World, name: String, sentence: Stri
         .automations_shown()
         .contains(&(name.clone(), sentence.clone()))
     {
+        world.next_update().await;
+    }
+}
+
+#[given(expr = "the scene {string} doing {string}")]
+async fn scene_exists(world: &mut World, name: String, steps: String) {
+    if world.server.is_none() {
+        world.start_server().await;
+        world.open_dashboard().await;
+    }
+    add_scene(world, name.clone(), steps.clone()).await;
+    assert_eq!(world.reply.as_ref().map(|(status, _)| *status), Some(201));
+    listed_scene(world, name, steps).await;
+}
+
+#[when(expr = "I add the scene {string} doing {string}")]
+async fn add_scene(world: &mut World, name: String, steps: String) {
+    let scene = scene_from(&name, &steps);
+    world.reply = Some(world.post("/api/scenes", scene).await);
+}
+
+#[when(expr = "I change the scene {string} into {string} doing {string}")]
+async fn change_scene(world: &mut World, name: String, new_name: String, steps: String) {
+    let scene = scene_from(&new_name, &steps);
+    world.at_scene(reqwest::Method::PUT, &name, "", scene).await;
+    assert_eq!(world.reply.as_ref().map(|(status, _)| *status), Some(200));
+}
+
+#[when(expr = "I apply the scene {string}")]
+async fn apply_scene(world: &mut World, name: String) {
+    world
+        .at_scene(reqwest::Method::POST, &name, "/apply", Value::Null)
+        .await;
+}
+
+#[when(expr = "I try to delete the scene {string}")]
+async fn try_to_delete_scene(world: &mut World, name: String) {
+    world
+        .at_scene(reqwest::Method::DELETE, &name, "", Value::Null)
+        .await;
+}
+
+#[when(expr = "I delete the scene {string}")]
+async fn delete_scene(world: &mut World, name: String) {
+    try_to_delete_scene(world, name).await;
+    assert_eq!(world.reply.as_ref().map(|(status, _)| *status), Some(204));
+}
+
+#[then(expr = "the dashboard lists the scene {string} doing {string}")]
+async fn listed_scene(world: &mut World, name: String, steps: String) {
+    let expected = (name, steps);
+    while !world.scenes_shown().contains(&expected) {
+        world.next_update().await;
+    }
+}
+
+#[then("the dashboard lists no scene")]
+async fn no_scene_listed(world: &mut World) {
+    while !world.scenes_shown().is_empty() {
         world.next_update().await;
     }
 }

@@ -11,7 +11,7 @@ afterEach(() => {
 });
 
 async function serverShows(alerts: boolean) {
-	FakeSocket.latest.onmessage!({ data: JSON.stringify({ devices: [], automations: [], place: null, alerts }) });
+	FakeSocket.latest.onmessage!({ data: JSON.stringify({ devices: [], automations: [], scenes: [], place: null, alerts }) });
 	await tick();
 }
 

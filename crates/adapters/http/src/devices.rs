@@ -66,7 +66,9 @@ pub(crate) async fn move_device(
 
 pub(crate) fn status_of(error: &Error) -> StatusCode {
     match error {
-        Error::UnknownDevice(_) | Error::UnknownAutomation(_) => StatusCode::NOT_FOUND,
+        Error::UnknownDevice(_) | Error::UnknownAutomation(_) | Error::UnknownScene(_) => {
+            StatusCode::NOT_FOUND
+        }
         Error::NotSupported { .. }
         | Error::NotAButton { .. }
         | Error::NeitherOnNorOff { .. }
@@ -78,6 +80,9 @@ pub(crate) fn status_of(error: &Error) -> StatusCode {
         | Error::UnknownTimeZone(_)
         | Error::NoPlace
         | Error::NoTrigger
+        | Error::SceneInUse { .. }
+        | Error::TwiceInScene { .. }
+        | Error::EmptyScene
         | Error::NoAlerts
         | Error::NoAction => StatusCode::UNPROCESSABLE_ENTITY,
         Error::AlertFailed(_) => StatusCode::BAD_GATEWAY,
@@ -111,7 +116,12 @@ mod tests {
         let never_reports = Error::NeverReports {
             name: "Kitchen".into(),
         };
-        for refused in [Error::NoTrigger, Error::NoAction, never_reports] {
+        let twice = Error::TwiceInScene {
+            name: "Kitchen".into(),
+        };
+        let unknown = Error::UnknownScene(domain::SceneId::new(1));
+        assert_eq!(status_of(&unknown), StatusCode::NOT_FOUND);
+        for refused in [Error::NoTrigger, Error::NoAction, never_reports, twice] {
             assert_eq!(status_of(&refused), StatusCode::UNPROCESSABLE_ENTITY);
         }
     }

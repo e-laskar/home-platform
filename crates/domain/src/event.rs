@@ -1,4 +1,4 @@
-use crate::{AutomationId, DeviceId, Level, Pressed, Sensed, State};
+use crate::{AutomationId, DeviceId, Level, Pressed, SceneId, Sensed, State};
 use std::time::SystemTime;
 
 /// A fact that already happened.
@@ -35,6 +35,12 @@ pub enum Event {
     },
     AutomationRemoved {
         id: AutomationId,
+    },
+    SceneSaved {
+        id: SceneId,
+    },
+    SceneRemoved {
+        id: SceneId,
     },
     PlaceChanged,
     Appeared {

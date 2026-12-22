@@ -94,7 +94,7 @@ impl Retention {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Brightness, LightValue, Measure, OnOff, Pressed, Reading, Sensed, State};
+    use crate::{Brightness, LightValue, Measure, OnOff, Pressed, Reading, SceneId, Sensed, State};
 
     const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -214,6 +214,12 @@ mod tests {
             },
             Event::AutomationRemoved {
                 id: AutomationId::new(1),
+            },
+            Event::SceneSaved {
+                id: SceneId::new(1),
+            },
+            Event::SceneRemoved {
+                id: SceneId::new(1),
             },
             Event::PlaceChanged,
             Event::Appeared {

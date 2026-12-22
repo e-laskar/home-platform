@@ -1,3 +1,5 @@
+mod scene_tests;
+
 use super::*;
 use crate::history_fake::{FailingHistory, MemoryHistory};
 use crate::{Announced, Announcement};
@@ -94,6 +96,32 @@ impl AutomationRepository for InMemoryAutomations {
         let before = automations.len();
         automations.retain(|(stored, _)| *stored != id);
         Ok(automations.len() < before)
+    }
+}
+
+#[derive(Default)]
+struct InMemoryScenes(Mutex<Vec<(SceneId, Scene)>>);
+
+impl SceneRepository for InMemoryScenes {
+    fn all(&self) -> Result<Vec<(SceneId, Scene)>, StorageFailed> {
+        Ok(self.0.lock().unwrap().clone())
+    }
+    fn add(&self, scene: Scene) -> Result<SceneId, StorageFailed> {
+        let mut scenes = self.0.lock().unwrap();
+        let id = SceneId::new(scenes.len() as u64 + 1);
+        scenes.push((id, scene));
+        Ok(id)
+    }
+    fn replace(&self, id: SceneId, scene: Scene) -> Result<bool, StorageFailed> {
+        let mut scenes = self.0.lock().unwrap();
+        let stored = scenes.iter_mut().find(|(stored, _)| *stored == id);
+        Ok(stored.map(|(_, stored)| *stored = scene).is_some())
+    }
+    fn remove(&self, id: SceneId) -> Result<bool, StorageFailed> {
+        let mut scenes = self.0.lock().unwrap();
+        let before = scenes.len();
+        scenes.retain(|(stored, _)| *stored != id);
+        Ok(scenes.len() < before)
     }
 }
 
@@ -241,6 +269,7 @@ fn fixture_keeping(
         Storage {
             devices: Arc::new(Devices(Mutex::new(devices()))),
             automations,
+            scenes: Arc::new(InMemoryScenes::default()),
             place,
             history,
         },
@@ -285,6 +314,7 @@ fn on_all(triggers: Vec<Trigger>, lights: &[&str], command: CommandRequest) -> A
         devices: lights.iter().map(|light| DeviceId::new(*light)).collect(),
         command,
         alert: None,
+        scene: None,
     };
     Automation::new("Hall light", triggers, action).unwrap()
 }
@@ -507,7 +537,7 @@ fn an_automation_needs_a_trigger_and_a_light() {
         refused,
         [
             "An automation needs a trigger",
-            "An automation needs a device or an alert"
+            "An automation needs a device, a scene or an alert"
         ]
     );
     assert_eq!(fixture.home.automations(), Ok(vec![]));

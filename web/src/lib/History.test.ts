@@ -65,7 +65,7 @@ function historyAnswers(...pages: object[][]) {
 }
 
 async function serverShows() {
-	FakeSocket.latest.onmessage!({ data: JSON.stringify({ devices, automations: [], place: null }) });
+	FakeSocket.latest.onmessage!({ data: JSON.stringify({ devices, automations: [], scenes: [], place: null }) });
 	await tick();
 }
 

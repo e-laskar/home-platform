@@ -21,7 +21,7 @@ const light = (on: boolean, brightness: number | null = null) => ({
 });
 
 async function serverSays(on: boolean, brightness?: number) {
-	const data = JSON.stringify({ devices: [light(on, brightness)], automations: [] });
+	const data = JSON.stringify({ devices: [light(on, brightness)], automations: [], scenes: [] });
 	FakeSocket.latest.onmessage!({ data });
 	await tick();
 }
@@ -306,7 +306,7 @@ test('renaming sends the new name and shows it only once the server says so', as
 	expect(fetchMock.mock.lastCall![1]!.body).toBe('{"name":"Pantry"}');
 	await vi.waitFor(() => expect(screen.queryByRole('textbox', { name: 'New name for Kitchen' })).toBeNull());
 	expect(screen.getByText('Kitchen')).toBeTruthy();
-	FakeSocket.latest.onmessage!({ data: JSON.stringify({ devices: [pantry], automations: [] }) });
+	FakeSocket.latest.onmessage!({ data: JSON.stringify({ devices: [pantry], automations: [], scenes: [] }) });
 	await tick();
 	expect(screen.getByText('Pantry')).toBeTruthy();
 });
@@ -361,7 +361,7 @@ const hallButton = (lastPress: { press: string; at: number } | null) => ({
 });
 
 async function serverShows(...devices: object[]) {
-	FakeSocket.latest.onmessage!({ data: JSON.stringify({ devices, automations: [] }) });
+	FakeSocket.latest.onmessage!({ data: JSON.stringify({ devices, automations: [], scenes: [] }) });
 	await tick();
 }
 

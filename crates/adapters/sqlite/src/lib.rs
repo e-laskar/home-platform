@@ -5,12 +5,14 @@ mod conditions;
 mod history;
 mod keys;
 mod place;
+mod scenes;
 mod settings;
 
 pub use automations::SqliteAutomations;
 pub use history::SqliteHistory;
 pub use keys::SqliteKeys;
 pub use place::SqlitePlace;
+pub use scenes::SqliteScenes;
 
 use application::ports::{DeviceRepository, StorageFailed};
 use domain::{
@@ -27,7 +29,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-const SCHEMA_CHANGES: [&str; 15] = [
+const SCHEMA_CHANGES: [&str; 16] = [
     "CREATE TABLE devices (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -180,6 +182,20 @@ const SCHEMA_CHANGES: [&str; 15] = [
     ALTER TABLE history ADD COLUMN target INTEGER;
     ALTER TABLE automations ADD COLUMN target INTEGER;",
     "ALTER TABLE devices ADD COLUMN room TEXT",
+    "CREATE TABLE scenes (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE scene_steps (
+        scene INTEGER NOT NULL,
+        position INTEGER NOT NULL,
+        device TEXT NOT NULL,
+        command TEXT NOT NULL,
+        percent INTEGER,
+        target INTEGER,
+        PRIMARY KEY (scene, position)
+    ) STRICT;
+    ALTER TABLE automations ADD COLUMN scene INTEGER;",
 ];
 
 const COLUMNS: &str = "id, name, is_on, brightness, reported_at_ms, kind, last_press, reading,
@@ -206,6 +222,10 @@ impl SqliteDevices {
 
     pub fn automations(&self) -> SqliteAutomations {
         SqliteAutomations::sharing(self.0.clone())
+    }
+
+    pub fn scenes(&self) -> SqliteScenes {
+        SqliteScenes::sharing(self.0.clone())
     }
 
     pub fn place(&self) -> SqlitePlace {
@@ -529,8 +549,8 @@ mod tests {
     use domain::{
         Action, AlertText, Automation, AutomationId, Brightness, CommandRequest, Condition,
         CoverValue, Crossing, Days, Lasting, Level, LightValue, Location, Measure, Measured, OnOff,
-        Position, Press, Pressed, Reading, Sense, Sensed, Setting, State, SunEvent, SunOffset,
-        Target, TimeOfDay, TimeWindow, Trigger, Weekday,
+        Position, Press, Pressed, Reading, SceneId, Sense, Sensed, Setting, State, SunEvent,
+        SunOffset, Target, TimeOfDay, TimeWindow, Trigger, Weekday,
     };
     use std::time::{Duration, SystemTime};
     use tempfile::TempDir;
@@ -721,7 +741,7 @@ mod tests {
         let path = folder.path().join("home.db");
         drop(database(&folder));
         let newer = Connection::open(&path).unwrap();
-        newer.pragma_update(None, "user_version", 16).unwrap();
+        newer.pragma_update(None, "user_version", 17).unwrap();
         drop(newer);
 
         let Err(StorageFailed(reason)) = SqliteDevices::open(&path) else {
@@ -729,7 +749,7 @@ mod tests {
         };
 
         let expected =
-            "the database comes from a newer version (schema 16, this version knows up to 15)";
+            "the database comes from a newer version (schema 17, this version knows up to 16)";
         assert_eq!(reason, expected);
     }
 
@@ -862,6 +882,9 @@ mod tests {
                  ALTER TABLE devices DROP COLUMN position;
                  ALTER TABLE devices DROP COLUMN target;
                  ALTER TABLE devices DROP COLUMN room;
+                 ALTER TABLE automations DROP COLUMN scene;
+                 DROP TABLE scenes;
+                 DROP TABLE scene_steps;
                  ALTER TABLE history DROP COLUMN is_open;
                  ALTER TABLE history DROP COLUMN position;
                  ALTER TABLE history DROP COLUMN target;
@@ -871,6 +894,21 @@ mod tests {
         drop(devices);
 
         assert_eq!(database(&folder).all(), Ok(vec![remote]));
+    }
+
+    #[test]
+    fn automations_keep_the_scene_they_apply() {
+        let folder = TempDir::new().unwrap();
+        let automations = database(&folder).automations();
+        let mut automation = at_half_past_seven();
+        automation.action.scene = Some(SceneId::new(4));
+        let id = automations.add(automation.clone()).unwrap();
+        assert_eq!(automations.all(), Ok(vec![(id, automation.clone())]));
+        for scene in [Some(SceneId::new(5)), None] {
+            automation.action.scene = scene;
+            assert_eq!(automations.replace(id, automation.clone()), Ok(true));
+            assert_eq!(automations.all(), Ok(vec![(id, automation.clone())]));
+        }
     }
 
     #[test]
@@ -1063,6 +1101,7 @@ mod tests {
             devices: lights.iter().map(|light| DeviceId::new(*light)).collect(),
             command,
             alert: None,
+            scene: None,
         };
         let name = format!("Automation of {}", lights.join("+"));
         Automation::new(&name, triggers, action).unwrap()

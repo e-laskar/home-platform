@@ -85,14 +85,23 @@ export type Condition =
 export type Automation = {
 	name: string;
 	triggers: Trigger[];
-	action: { devices: string[]; command: Command; alert?: string };
+	action: { devices: string[]; command: Command; alert?: string; scene?: number };
 	conditions: Condition[];
 };
 
 export type SavedAutomation = Automation & { id: number };
 
 export type Place = { latitude: number; longitude: number; timeZone: string };
-export type Home = { devices: Device[]; automations: SavedAutomation[]; place: Place | null; alerts: boolean };
+export type Scene = { name: string; steps: { device: string; command: Command }[] };
+export type SavedScene = Scene & { id: number };
+
+export type Home = {
+	devices: Device[];
+	automations: SavedAutomation[];
+	scenes: SavedScene[];
+	place: Place | null;
+	alerts: boolean;
+};
 
 export type Change =
 	| { type: 'light'; on: boolean; brightness: number | null }
@@ -183,6 +192,22 @@ export async function removeAutomation(id: number): Promise<void> {
 export async function setPlace(place: Place): Promise<Place> {
 	const response = await send('PUT', '/api/place', place, 'Saving the location failed');
 	return response.json();
+}
+
+export async function addScene(scene: Scene): Promise<void> {
+	await send('POST', '/api/scenes', scene, 'Saving the scene failed');
+}
+
+export async function changeScene(id: number, scene: Scene): Promise<void> {
+	await send('PUT', `/api/scenes/${id}`, scene, 'Saving the scene failed');
+}
+
+export async function removeScene(id: number): Promise<void> {
+	await send('DELETE', `/api/scenes/${id}`, undefined, 'Deleting the scene failed');
+}
+
+export async function applyScene(id: number): Promise<void> {
+	await send('POST', `/api/scenes/${id}/apply`, undefined, 'Applying the scene failed');
 }
 
 export async function sendTestAlert(): Promise<void> {

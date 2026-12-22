@@ -9,11 +9,12 @@ use domain::{
     Automation, AutomationId, AutomationRefusal, Cause, CommandRequest, Condition, Device,
     DeviceId, Entry, Event, InvalidBrightness, InvalidName, InvalidPosition, InvalidTarget, Kind,
     Level, LocalMoment, Location, Measure, Moved, Press, Pressed, Reading, Refusal, Retention,
-    Sense, Sensed, Setting, State, Trigger, checked_name,
+    Scene, SceneId, SceneRefusal, SceneStep, Sense, Sensed, Setting, State, Trigger, checked_name,
 };
 use ports::{
     AlertFailed, Alerts, AutomationRepository, Calendar, Clock, DeviceGateway, DeviceRepository,
-    EventPublisher, History, HistoryQuery, NoResponse, PlaceRepository, StorageFailed,
+    EventPublisher, History, HistoryQuery, NoResponse, PlaceRepository, SceneRepository,
+    StorageFailed,
 };
 use std::{
     collections::BTreeMap,
@@ -57,6 +58,7 @@ struct Situation {
 pub struct Storage {
     pub devices: Arc<dyn DeviceRepository>,
     pub automations: Arc<dyn AutomationRepository>,
+    pub scenes: Arc<dyn SceneRepository>,
     pub place: Arc<dyn PlaceRepository>,
     pub history: Arc<dyn History>,
 }
@@ -65,6 +67,10 @@ pub struct Storage {
 pub enum Error {
     UnknownDevice(DeviceId),
     UnknownAutomation(AutomationId),
+    UnknownScene(SceneId),
+    SceneInUse { automation: String },
+    TwiceInScene { name: String },
+    EmptyScene,
     NotAButton { name: String },
     NeitherOnNorOff { name: String },
     NeverReports { name: String },
@@ -94,6 +100,12 @@ impl fmt::Display for Error {
         match self {
             Self::UnknownDevice(id) => write!(f, "Unknown device {}", id.as_str()),
             Self::UnknownAutomation(id) => write!(f, "Unknown automation {}", id.value()),
+            Self::UnknownScene(id) => write!(f, "Unknown scene {}", id.value()),
+            Self::SceneInUse { automation } => {
+                write!(f, "The automation {automation} uses this scene")
+            }
+            Self::TwiceInScene { name } => write!(f, "{name} is in this scene twice"),
+            Self::EmptyScene => f.write_str("A scene needs a device"),
             Self::NotAButton { name } => write!(f, "{name} is not a button"),
             Self::NeverReports { name } => write!(f, "{name} does not report this"),
             Self::NeitherOnNorOff { name } => write!(f, "{name} is neither a light nor a plug"),
@@ -105,7 +117,7 @@ impl fmt::Display for Error {
             Self::UnknownTimeZone(name) => write!(f, "Unknown time zone {name}"),
             Self::NoPlace => f.write_str("Set where the home is to use sunrise or sunset"),
             Self::NoTrigger => f.write_str("An automation needs a trigger"),
-            Self::NoAction => f.write_str("An automation needs a device or an alert"),
+            Self::NoAction => f.write_str("An automation needs a device, a scene or an alert"),
             Self::NoAlerts => f.write_str("Set HOME_PLATFORM_ALERTS to send alerts"),
             Self::AlertFailed(reason) => write!(f, "The alert was not sent: {reason}"),
             Self::DidNotRespond { name } => write!(f, "{name} did not respond"),
@@ -121,6 +133,7 @@ pub struct Home {
     gateway: Arc<dyn DeviceGateway>,
     devices: Arc<dyn DeviceRepository>,
     automations: Arc<dyn AutomationRepository>,
+    scenes: Arc<dyn SceneRepository>,
     place: Arc<dyn PlaceRepository>,
     history: Arc<dyn History>,
     events: Arc<dyn EventPublisher>,
@@ -143,6 +156,7 @@ impl Home {
             gateway,
             devices: storage.devices,
             automations: storage.automations,
+            scenes: storage.scenes,
             place: storage.place,
             history: storage.history,
             events,
@@ -388,6 +402,76 @@ impl Home {
         Ok(())
     }
 
+    pub fn scenes(&self) -> Result<Vec<(SceneId, Scene)>, Error> {
+        Ok(self.scenes.all()?)
+    }
+
+    pub fn add_scene(&self, scene: Scene) -> Result<(SceneId, Scene), Error> {
+        self.check_scene(&scene)?;
+        let id = self.scenes.add(scene.clone())?;
+        self.events.publish(Event::SceneSaved { id });
+        Ok((id, scene))
+    }
+
+    pub fn change_scene(&self, id: SceneId, scene: Scene) -> Result<(SceneId, Scene), Error> {
+        self.check_scene(&scene)?;
+        if !self.scenes.replace(id, scene.clone())? {
+            return Err(Error::UnknownScene(id));
+        }
+        self.events.publish(Event::SceneSaved { id });
+        Ok((id, scene))
+    }
+
+    pub fn remove_scene(&self, id: SceneId) -> Result<(), Error> {
+        let automations = self.automations.all()?;
+        let user = automations
+            .iter()
+            .find(|(_, automation)| automation.action.scene == Some(id));
+        if let Some((_, automation)) = user {
+            return Err(Error::SceneInUse {
+                automation: automation.name().to_owned(),
+            });
+        }
+        if !self.scenes.remove(id)? {
+            return Err(Error::UnknownScene(id));
+        }
+        self.events.publish(Event::SceneRemoved { id });
+        Ok(())
+    }
+
+    pub async fn apply_scene(&self, id: SceneId, cause: &Cause) -> Vec<Error> {
+        let scene = match self.find_scene(id) {
+            Ok(scene) => scene,
+            Err(failure) => return vec![failure],
+        };
+        let mut failures = Vec::new();
+        for SceneStep { device, command } in scene.steps() {
+            let sent = self.send_command(device, *command, cause.clone());
+            if let Err(error) = sent.await {
+                failures.push(error);
+            }
+        }
+        failures
+    }
+
+    fn find_scene(&self, id: SceneId) -> Result<Scene, Error> {
+        let scenes = self.scenes.all()?;
+        let found = scenes.into_iter().find(|(known, _)| *known == id);
+        found.map(|(_, scene)| scene).ok_or(Error::UnknownScene(id))
+    }
+
+    fn check_scene(&self, scene: &Scene) -> Result<(), Error> {
+        let devices = self.devices.all()?;
+        scene.check(&devices).map_err(|refusal| match refusal {
+            SceneRefusal::NoDevice => Error::EmptyScene,
+            SceneRefusal::Unknown(id) => Error::UnknownDevice(id),
+            SceneRefusal::Twice(id) => Error::TwiceInScene {
+                name: name_in(&devices, &id),
+            },
+            SceneRefusal::Command(id, refusal) => command_refused(name_in(&devices, &id), refusal),
+        })
+    }
+
     pub fn place(&self) -> Result<Option<Place>, Error> {
         Ok(self.place.get()?)
     }
@@ -454,6 +538,9 @@ impl Home {
                         failures.push(error);
                     }
                 }
+                if let Some(scene) = action.scene {
+                    failures.extend(self.apply_scene(scene, &cause).await);
+                }
                 if let Some(alert) = &action.alert {
                     alerts.push((automation.name(), alert.as_str()));
                 }
@@ -486,13 +573,7 @@ impl Home {
 
     fn check(&self, automation: &Automation) -> Result<(), Error> {
         let devices = self.devices.all()?;
-        let name_of = |id: &DeviceId| {
-            devices
-                .iter()
-                .find(|device| device.id() == id)
-                .map(|device| device.name().to_owned())
-                .unwrap_or_default()
-        };
+        let name_of = |id: &DeviceId| name_in(&devices, id);
         automation
             .check(&devices)
             .map_err(|refusal| match refusal {
@@ -501,15 +582,13 @@ impl Home {
                 AutomationRefusal::Unknown(id) => Error::UnknownDevice(id),
                 AutomationRefusal::NotAButton(id) => Error::NotAButton { name: name_of(&id) },
                 AutomationRefusal::NeverReports(id) => Error::NeverReports { name: name_of(&id) },
-                AutomationRefusal::Command(id, refusal) => match refusal {
-                    Refusal::NotSupported => Error::NotSupported { name: name_of(&id) },
-                    Refusal::InvalidBrightness(invalid) => Error::InvalidBrightness(invalid),
-                    Refusal::InvalidPosition(invalid) => Error::InvalidPosition(invalid),
-                    Refusal::InvalidTarget(invalid) => Error::InvalidTarget(invalid),
-                },
+                AutomationRefusal::Command(id, refusal) => command_refused(name_of(&id), refusal),
             })?;
         if automation.action.alert.is_some() && !self.can_send_alerts() {
             return Err(Error::NoAlerts);
+        }
+        if let Some(scene) = automation.action.scene {
+            self.find_scene(scene)?;
         }
         if automation.uses_the_sun() && self.place.get()?.is_none() {
             return Err(Error::NoPlace);
@@ -563,11 +642,21 @@ fn announced_as(known: Kind, announced: Announced) -> bool {
     }
 }
 
+fn name_in(devices: &[Device], id: &DeviceId) -> String {
+    devices
+        .iter()
+        .find(|device| device.id() == id)
+        .map(|device| device.name().to_owned())
+        .unwrap_or_default()
+}
+
 fn refused(device: &Device, refusal: Refusal) -> Error {
+    command_refused(device.name().to_owned(), refusal)
+}
+
+fn command_refused(name: String, refusal: Refusal) -> Error {
     match refusal {
-        Refusal::NotSupported => Error::NotSupported {
-            name: device.name().to_owned(),
-        },
+        Refusal::NotSupported => Error::NotSupported { name },
         Refusal::InvalidBrightness(invalid) => Error::InvalidBrightness(invalid),
         Refusal::InvalidPosition(invalid) => Error::InvalidPosition(invalid),
         Refusal::InvalidTarget(invalid) => Error::InvalidTarget(invalid),

@@ -15,7 +15,7 @@ Each step ends with something a user can try from the dashboard. Steps are done 
 | 9 | Finer automations | Done |
 | 10 | Alerts on the phone | Done |
 | 11 | More devices to control | Done |
-| 12 | Rooms and scenes | Planned |
+| 12 | Rooms and scenes | Done |
 
 ## 1. A simulated light
 
@@ -79,4 +79,4 @@ Plugs, covers such as shutters, and thermostats, simulated and through Zigbee2MQ
 ## 12. Rooms and scenes
 
 1. Devices grouped by room on the dashboard. A device is put in a room from its card, and a room exists as long as a device is in it. Done.
-2. Scenes: several settings applied at once, such as "Evening": Living room at 40%, Kitchen off. From the dashboard, and by automations.
+2. Scenes: several settings applied at once, such as "Evening": Living room at 40%, Kitchen off. From the dashboard, and by automations. When a device of a scene does not respond, the others are still set. Done.

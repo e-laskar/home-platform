@@ -1,9 +1,10 @@
 use application::{Error, Home, Place};
 use domain::{
     Action, AlertText, Automation, AutomationId, Brightness, CommandRequest, Condition, CoverValue,
-    Crossing, Days, Device, DeviceId, InvalidOffset, InvalidTime, Kind, Lasting, Level, LightValue,
-    Location, Measure, OnOff, Position, Press, Pressed, Reading, Sense, Sensed, Setting, SunEvent,
-    SunOffset, TimeOfDay, TimeWindow, Trigger, Weekday, tenths_of,
+    Crossing, Days, Device, DeviceId, InvalidName, InvalidOffset, InvalidTime, Kind, Lasting,
+    Level, LightValue, Location, Measure, OnOff, Position, Press, Pressed, Reading, Scene, SceneId,
+    SceneStep, Sense, Sensed, Setting, SunEvent, SunOffset, TimeOfDay, TimeWindow, Trigger,
+    Weekday, tenths_of,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -221,6 +222,7 @@ pub(crate) fn snapshot(home: &Home) -> Result<Vec<DeviceDto>, Error> {
 pub(crate) struct HomeDto {
     devices: Vec<DeviceDto>,
     automations: Vec<SavedAutomationDto>,
+    scenes: Vec<SavedSceneDto>,
     place: Option<PlaceDto>,
     alerts: bool,
 }
@@ -232,10 +234,13 @@ pub(crate) fn home_snapshot(home: &Home) -> Result<HomeDto, Error> {
         .into_iter()
         .map(SavedAutomationDto::from)
         .collect();
+    let scenes = home.scenes()?.into_iter().map(SavedSceneDto::from);
+    let scenes = scenes.collect();
     let place = home.place()?.map(PlaceDto::from);
     Ok(HomeDto {
         devices,
         automations,
+        scenes,
         place,
         alerts: home.can_send_alerts(),
     })
@@ -587,6 +592,8 @@ struct ActionDto {
     command: CommandDto,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     alert: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scene: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -618,6 +625,7 @@ impl TryFrom<AutomationDto> for Automation {
                 .map(|text| AlertText::new(&text))
                 .transpose()
                 .map_err(|invalid| invalid.to_string())?,
+            scene: action.scene.map(SceneId::new),
         };
         let conditions = conditions
             .into_iter()
@@ -649,12 +657,60 @@ impl From<(AutomationId, Automation)> for SavedAutomationDto {
                     .collect(),
                 command: action.command.into(),
                 alert: action.alert.map(|alert| alert.as_str().to_owned()),
+                scene: action.scene.map(SceneId::value),
             },
             conditions: conditions.into_iter().map(ConditionDto::from).collect(),
         };
         Self {
             id: id.value(),
             automation,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct SceneDto {
+    name: String,
+    steps: Vec<StepDto>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct StepDto {
+    device: String,
+    command: CommandDto,
+}
+
+#[derive(Serialize)]
+pub(crate) struct SavedSceneDto {
+    id: u64,
+    #[serde(flatten)]
+    scene: SceneDto,
+}
+
+impl TryFrom<SceneDto> for Scene {
+    type Error = InvalidName;
+
+    fn try_from(SceneDto { name, steps }: SceneDto) -> Result<Self, InvalidName> {
+        let steps = steps.into_iter().map(|step| SceneStep {
+            device: DeviceId::new(step.device),
+            command: step.command.into(),
+        });
+        Self::new(&name, steps.collect())
+    }
+}
+
+impl From<(SceneId, Scene)> for SavedSceneDto {
+    fn from((id, scene): (SceneId, Scene)) -> Self {
+        let steps = scene.steps().iter().map(|step| StepDto {
+            device: step.device.as_str().to_owned(),
+            command: step.command.into(),
+        });
+        Self {
+            id: id.value(),
+            scene: SceneDto {
+                name: scene.name().to_owned(),
+                steps: steps.collect(),
+            },
         }
     }
 }

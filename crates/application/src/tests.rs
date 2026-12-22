@@ -81,6 +81,23 @@ impl AutomationRepository for NoAutomations {
     }
 }
 
+struct NoScenes;
+
+impl SceneRepository for NoScenes {
+    fn all(&self) -> Result<Vec<(SceneId, Scene)>, StorageFailed> {
+        unreachable!("these tests list no scene")
+    }
+    fn add(&self, _: Scene) -> Result<SceneId, StorageFailed> {
+        unreachable!("these tests add no scene")
+    }
+    fn replace(&self, _: SceneId, _: Scene) -> Result<bool, StorageFailed> {
+        unreachable!("these tests change no scene")
+    }
+    fn remove(&self, _: SceneId) -> Result<bool, StorageFailed> {
+        unreachable!("these tests remove no scene")
+    }
+}
+
 struct NoPlace;
 
 impl PlaceRepository for NoPlace {
@@ -150,6 +167,7 @@ fn home_of(device: Device, answer: Result<Setting, NoResponse>) -> (Home, Arc<Re
         Storage {
             devices: Arc::new(devices),
             automations: Arc::new(NoAutomations),
+            scenes: Arc::new(NoScenes),
             place: Arc::new(NoPlace),
             history: Arc::new(crate::history_fake::MemoryHistory::default()),
         },
@@ -248,6 +266,7 @@ fn a_storage_failure_is_reported_instead_of_stopping_the_home() {
         Storage {
             devices: Arc::new(FailingStorage),
             automations: Arc::new(NoAutomations),
+            scenes: Arc::new(NoScenes),
             place: Arc::new(NoPlace),
             history: Arc::new(crate::history_fake::MemoryHistory::default()),
         },
@@ -351,6 +370,7 @@ fn renaming_an_unknown_device_or_with_failing_storage_is_reported() {
         Storage {
             devices: Arc::new(FailingStorage),
             automations: Arc::new(NoAutomations),
+            scenes: Arc::new(NoScenes),
             place: Arc::new(NoPlace),
             history: Arc::new(crate::history_fake::MemoryHistory::default()),
         },

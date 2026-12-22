@@ -5,7 +5,7 @@ use crate::{
 use application::ports::{AutomationRepository, StorageFailed};
 use domain::{
     Action, AlertText, Automation, AutomationId, CommandRequest, Crossing, DeviceId, InvalidOffset,
-    InvalidTime, Lasting, SunEvent, SunOffset, TimeOfDay, Trigger,
+    InvalidTime, Lasting, SceneId, SunEvent, SunOffset, TimeOfDay, Trigger,
 };
 use rusqlite::{Connection, Row, params, types::Type};
 use std::collections::HashMap;
@@ -27,7 +27,8 @@ impl AutomationRepository for SqliteAutomations {
         let mut lights = load_lights(&connection).map_err(failed)?;
         let mut statement = connection
             .prepare(
-                "SELECT id, name, command, percent, alert, target FROM automations ORDER BY id",
+                "SELECT id, name, command, percent, alert, target, scene FROM automations
+                 ORDER BY id",
             )
             .map_err(failed)?;
         let rows = statement
@@ -35,8 +36,11 @@ impl AutomationRepository for SqliteAutomations {
                 let id: i64 = row.get(0)?;
                 let action = Action {
                     devices: lights.remove(&id).unwrap_or_default(),
-                    command: command_from(row)?,
+                    command: command_from(row, 2, 3, 5)?,
                     alert: alert_from(row)?,
+                    scene: row
+                        .get::<_, Option<i64>>(6)?
+                        .map(|id| SceneId::new(id as u64)),
                 };
                 let triggers = triggers.remove(&id).unwrap_or_default();
                 let automation = Automation::new(&row.get::<_, String>(1)?, triggers, action)
@@ -59,14 +63,15 @@ impl AutomationRepository for SqliteAutomations {
         let (command, percent, target) = command_columns(automation.action.command);
         connection
             .execute(
-                "INSERT INTO automations (name, command, percent, alert, target)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT INTO automations (name, command, percent, alert, target, scene)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 params![
                     automation.name(),
                     command,
                     percent,
                     alert_column(&automation),
-                    target
+                    target,
+                    scene_column(&automation)
                 ],
             )
             .map_err(failed)?;
@@ -83,7 +88,7 @@ impl AutomationRepository for SqliteAutomations {
         let changed = connection
             .execute(
                 "UPDATE automations SET name = ?2, command = ?3, percent = ?4, alert = ?5,
-                                        target = ?6
+                                        target = ?6, scene = ?7
                  WHERE id = ?1",
                 params![
                     id.value() as i64,
@@ -91,7 +96,8 @@ impl AutomationRepository for SqliteAutomations {
                     command,
                     percent,
                     alert_column(&automation),
-                    target
+                    target,
+                    scene_column(&automation)
                 ],
             )
             .map_err(failed)?;
@@ -329,6 +335,10 @@ fn trigger_from(row: &Row) -> rusqlite::Result<Trigger> {
     }
 }
 
+fn scene_column(automation: &Automation) -> Option<i64> {
+    automation.action.scene.map(|scene| scene.value() as i64)
+}
+
 fn alert_column(automation: &Automation) -> Option<&str> {
     automation.action.alert.as_ref().map(AlertText::as_str)
 }
@@ -342,7 +352,7 @@ fn alert_from(row: &Row) -> rusqlite::Result<Option<AlertText>> {
     })
 }
 
-fn command_columns(command: CommandRequest) -> (&'static str, Option<i64>, Option<i64>) {
+pub(crate) fn command_columns(command: CommandRequest) -> (&'static str, Option<i64>, Option<i64>) {
     match command {
         CommandRequest::TurnOn => ("turn_on", None, None),
         CommandRequest::TurnOff => ("turn_off", None, None),
@@ -355,22 +365,27 @@ fn command_columns(command: CommandRequest) -> (&'static str, Option<i64>, Optio
     }
 }
 
-fn command_from(row: &Row) -> rusqlite::Result<CommandRequest> {
-    match row.get::<_, String>(2)?.as_str() {
+pub(crate) fn command_from(
+    row: &Row,
+    command: usize,
+    percent: usize,
+    target: usize,
+) -> rusqlite::Result<CommandRequest> {
+    match row.get::<_, String>(command)?.as_str() {
         "turn_on" => Ok(CommandRequest::TurnOn),
         "turn_off" => Ok(CommandRequest::TurnOff),
         "set_brightness" => Ok(CommandRequest::SetBrightness {
-            percent: row.get(3)?,
+            percent: row.get(percent)?,
         }),
         "open" => Ok(CommandRequest::Open),
         "close" => Ok(CommandRequest::Close),
         "stop" => Ok(CommandRequest::Stop),
         "set_position" => Ok(CommandRequest::SetPosition {
-            percent: row.get(3)?,
+            percent: row.get(percent)?,
         }),
         "set_target" => Ok(CommandRequest::SetTarget {
-            tenths: row.get(5)?,
+            tenths: row.get(target)?,
         }),
-        command => Err(unknown(2, "command", command)),
+        name => Err(unknown(command, "command", name)),
     }
 }
