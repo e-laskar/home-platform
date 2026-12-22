@@ -1205,6 +1205,30 @@ async fn zigbee_pairs_climate_sensor(world: &mut World, name: String) {
     }
 }
 
+#[when(expr = "Zigbee2MQTT pairs a plug {string}, a cover {string} and a thermostat {string}")]
+async fn zigbee_pairs_controlled(
+    world: &mut World,
+    plug: String,
+    cover: String,
+    thermostat: String,
+) {
+    let closed = json!({ "state": "CLOSE", "position": 0 });
+    let mild = json!({ "current_heating_setpoint": 19, "local_temperature": 18.2 });
+    let zigbee = world.zigbee.as_ref().unwrap();
+    for (name, kind, state) in [
+        (&plug, "switch", json!({ "state": "OFF" })),
+        (&cover, "cover", closed),
+        (&thermostat, "climate", mild),
+    ] {
+        zigbee.pair(zigbee::controlled(name, kind, state), id).await;
+    }
+    for name in [plug, cover, thermostat] {
+        while world.listed(&name).is_none() {
+            world.next_update().await;
+        }
+    }
+}
+
 #[when(expr = "{string} measures a {word} of {float}")]
 async fn device_measures(world: &mut World, name: String, measure: String, value: f64) {
     let action = json!({ "type": "measure", "levels": { measure: value } });

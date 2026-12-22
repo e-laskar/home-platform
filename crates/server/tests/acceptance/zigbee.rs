@@ -65,6 +65,17 @@ pub fn climate_sensor(name: &str) -> (String, Value, Value) {
     (name.to_owned(), json!(measured), json!({}))
 }
 
+pub fn controlled(name: &str, kind: &str, state: Value) -> (String, Value, Value) {
+    let features: Vec<_> = state
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(|name| json!({ "name": name, "property": name }))
+        .collect();
+    let exposes = json!([{ "type": kind, "features": features }]);
+    (name.to_owned(), exposes, state)
+}
+
 fn bridge_devices(paired: &[Paired]) -> Value {
     let coordinator = json!({
         "ieee_address": "0x00124b0000000000", "friendly_name": "Coordinator",

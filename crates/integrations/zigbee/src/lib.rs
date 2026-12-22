@@ -1,4 +1,4 @@
-//! Brings the Zigbee lights, buttons and sensors that Zigbee2MQTT has paired to the home.
+//! Brings the Zigbee devices that Zigbee2MQTT has paired to the home.
 
 use rumqttc::{AsyncClient, Event, MqttOptions, Packet, QoS};
 use serde_json::{Value, json};
@@ -16,19 +16,57 @@ pub enum Said {
 
 enum Kind {
     Light { dimmable: bool },
+    Plug,
+    Cover { positioned: bool },
+    Thermostat { setpoint: &'static str },
     Button,
     Contact,
     Motion { property: &'static str },
     Climate,
 }
 
+impl Kind {
+    fn asked_with(&self) -> Option<Value> {
+        match self {
+            Self::Light { .. } | Self::Plug | Self::Cover { positioned: false } => {
+                Some(json!({ "state": "" }))
+            }
+            Self::Cover { positioned: true } => Some(json!({ "position": "" })),
+            Self::Thermostat { setpoint } => Some(json!({ *setpoint: "" })),
+            _ => None,
+        }
+    }
+
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Light { .. } => "light",
+            Self::Plug => "plug",
+            Self::Cover { .. } => "cover",
+            Self::Thermostat { .. } => "thermostat",
+            Self::Button => "button",
+            Self::Contact => "contact",
+            Self::Motion { .. } => "motion",
+            Self::Climate => "climate",
+        }
+    }
+}
+
 const MEASURES: [&str; 3] = ["temperature", "humidity", "battery"];
+const SETPOINTS: [&str; 2] = ["current_heating_setpoint", "occupied_heating_setpoint"];
+const LOWEST_TARGET: f64 = 5.0;
+const HIGHEST_TARGET: f64 = 35.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Measured {
+    measure: &'static str,
+    property: &'static str,
+}
 
 struct Device {
     ieee_address: String,
     name: String,
     kind: Kind,
-    measures: Vec<&'static str>,
+    measures: Vec<Measured>,
     online: bool,
     last: Option<Value>,
     waiting: VecDeque<u64>,
@@ -78,7 +116,9 @@ impl Translator {
             return Vec::new();
         };
         let mut said = match device.kind {
-            Kind::Light { dimmable } => device.told(&payload, dimmable),
+            Kind::Light { .. } | Kind::Plug | Kind::Cover { .. } | Kind::Thermostat { .. } => {
+                device.told(&payload)
+            }
             Kind::Button => device.acted(&payload),
             Kind::Contact => device.sensed(&payload["contact"], "closed", "open"),
             Kind::Motion { property } => device.sensed(&payload[property], "motion", "no_motion"),
@@ -109,26 +149,37 @@ impl Translator {
                     .devices
                     .iter_mut()
                     .find(|device| device.ieee_address == ieee_address)
-                    .filter(|device| matches!(device.kind, Kind::Light { .. }))
+                    .filter(|device| device.kind.asked_with().is_some())
                 else {
-                    return failed(format!("{ieee_address} is not a Zigbee light"));
+                    return failed(format!(
+                        "{ieee_address} is not a Zigbee device that takes commands"
+                    ));
                 };
                 if !device.online {
                     return failed(format!("{} is offline", device.name));
                 }
                 let command = &message["command"];
-                let set = match (
-                    command["type"].as_str(),
-                    &device.kind,
-                    command["percent"].as_u64(),
-                ) {
-                    (Some("turn_on"), _, _) => json!({ "state": "ON" }),
-                    (Some("turn_off"), _, _) => json!({ "state": "OFF" }),
-                    (Some("set_brightness"), Kind::Light { dimmable: false }, _) => {
+                let kind = command["type"].as_str().unwrap_or_default();
+                let percent = command["percent"].as_u64();
+                let set = match (&device.kind, kind, percent) {
+                    (Kind::Light { .. } | Kind::Plug, "turn_on", _) => json!({ "state": "ON" }),
+                    (Kind::Light { .. } | Kind::Plug, "turn_off", _) => json!({ "state": "OFF" }),
+                    (Kind::Light { dimmable: false }, "set_brightness", _) => {
                         return failed(format!("{} cannot be dimmed", device.name));
                     }
-                    (Some("set_brightness"), _, Some(percent)) => {
+                    (Kind::Light { .. }, "set_brightness", Some(percent)) => {
                         json!({ "state": "ON", "brightness": brightness_of(percent) })
+                    }
+                    (Kind::Cover { .. }, "open", _) => json!({ "state": "OPEN" }),
+                    (Kind::Cover { .. }, "close", _) => json!({ "state": "CLOSE" }),
+                    (Kind::Cover { .. }, "stop", _) => json!({ "state": "STOP" }),
+                    (Kind::Cover { positioned: true }, "set_position", Some(percent)) => {
+                        json!({ "position": percent })
+                    }
+                    (Kind::Thermostat { setpoint }, "set_target", _)
+                        if command["target"].is_number() =>
+                    {
+                        json!({ *setpoint: command["target"] })
                     }
                     _ => return failed(format!("{} does not know this command", device.name)),
                 };
@@ -176,17 +227,16 @@ impl Translator {
                 last: None,
                 waiting: VecDeque::new(),
             };
-            match device.kind {
-                Kind::Light { .. } => said.push(Said::Mqtt {
+            let kind = device.kind.name();
+            match (device.kind.asked_with(), &device.kind) {
+                (Some(question), _) => said.push(Said::Mqtt {
                     topic: format!("{}/{}/get", self.base_topic, device.name),
-                    payload: json!({ "state": "" }),
+                    payload: question,
                 }),
-                Kind::Button => known_at_once.push(device.announced(json!({ "kind": "button" }))),
-                Kind::Contact => known_at_once
-                    .push(device.announced(json!({ "kind": "contact", "reading": null }))),
-                Kind::Motion { .. } => known_at_once
-                    .push(device.announced(json!({ "kind": "motion", "reading": null }))),
-                Kind::Climate => known_at_once.push(device.announced(json!({ "kind": "climate" }))),
+                (None, Kind::Contact | Kind::Motion { .. }) => {
+                    known_at_once.push(device.announced(json!({ "kind": kind, "reading": null })));
+                }
+                _ => known_at_once.push(device.announced(json!({ "kind": kind }))),
             }
             self.devices.push(device);
         }
@@ -204,7 +254,8 @@ impl Device {
         device["id"] = json!(self.ieee_address);
         device["name"] = json!(self.name);
         if !self.measures.is_empty() {
-            let unknown = self.measures.iter().map(|measure| (*measure, Value::Null));
+            let unknown = self.measures.iter();
+            let unknown = unknown.map(|measured| (measured.measure, Value::Null));
             device["levels"] = unknown.collect();
         }
         device
@@ -213,9 +264,9 @@ impl Device {
     fn measured(&self, payload: &Value) -> Vec<Said> {
         self.measures
             .iter()
-            .filter(|measure| payload[**measure].is_number())
-            .map(|measure| {
-                let levels = json!({ *measure: payload[*measure] });
+            .filter(|measured| payload[measured.property].is_number())
+            .map(|measured| {
+                let levels = json!({ measured.measure: payload[measured.property] });
                 Said::Home(
                     json!({ "type": "measured", "device": self.ieee_address, "levels": levels }),
                 )
@@ -223,29 +274,54 @@ impl Device {
             .collect()
     }
 
-    fn told(&mut self, payload: &Value, dimmable: bool) -> Vec<Said> {
-        let on = match payload["state"].as_str() {
-            Some("ON") => true,
-            Some("OFF") => false,
-            _ => return Vec::new(),
+    fn state_in(&self, payload: &Value) -> Option<Value> {
+        let last = |key: &str| self.last.as_ref()?[key].as_u64();
+        let percent = |told: Option<u64>, key| told.or_else(|| last(key)).unwrap_or(100);
+        let on = || match payload["state"].as_str() {
+            Some("ON") => Some(true),
+            Some("OFF") => Some(false),
+            _ => None,
         };
-        let brightness = dimmable.then(|| {
-            payload["brightness"]
-                .as_u64()
-                .map(percent_of)
-                .or_else(|| {
-                    self.last.as_ref()?["brightness"]
-                        .as_u64()
-                        .and_then(|percent| u8::try_from(percent).ok())
-                })
-                .unwrap_or(100)
-        });
-        let state = json!({ "on": on, "brightness": brightness });
+        match self.kind {
+            Kind::Light { dimmable } => {
+                let on = on()?;
+                let told = payload["brightness"]
+                    .as_u64()
+                    .map(percent_of)
+                    .map(u64::from);
+                let brightness = dimmable.then(|| percent(told, "brightness"));
+                Some(json!({ "on": on, "brightness": brightness }))
+            }
+            Kind::Plug => Some(json!({ "on": on()? })),
+            Kind::Cover { positioned: true } => {
+                let position = payload["position"].as_u64()?.min(100);
+                Some(json!({ "open": position > 0, "position": position }))
+            }
+            Kind::Cover { positioned: false } => {
+                let open = match payload["state"].as_str()? {
+                    "CLOSE" => false,
+                    "OPEN" | "STOP" => true,
+                    _ => return None,
+                };
+                Some(json!({ "open": open, "position": null }))
+            }
+            Kind::Thermostat { setpoint } => {
+                let target = payload[setpoint].as_f64()?;
+                Some(json!({ "target": target.clamp(LOWEST_TARGET, HIGHEST_TARGET) }))
+            }
+            _ => None,
+        }
+    }
+
+    fn told(&mut self, payload: &Value) -> Vec<Said> {
+        let Some(state) = self.state_in(payload) else {
+            return Vec::new();
+        };
         let first = self.last.is_none();
         let changed = self.last.as_ref() != Some(&state);
         self.last = Some(state.clone());
         if first {
-            let device = self.announced(json!({ "kind": "light", "state": state }));
+            let device = self.announced(json!({ "kind": self.kind.name(), "state": state }));
             return vec![Said::Home(json!({ "type": "hello", "devices": [device] }))];
         }
         if let Some(id) = self.waiting.pop_front() {
@@ -284,7 +360,7 @@ impl Device {
     }
 }
 
-fn usable(device: &Value) -> Option<(String, String, Kind, Vec<&'static str>)> {
+fn usable(device: &Value) -> Option<(String, String, Kind, Vec<Measured>)> {
     if device["supported"] == false {
         return None;
     }
@@ -294,14 +370,41 @@ fn usable(device: &Value) -> Option<(String, String, Kind, Vec<&'static str>)> {
             .as_array()
             .is_some_and(|features| features.iter().any(|feature| feature["name"] == name))
     };
-    let measures: Vec<_> = MEASURES
+    let of_type = |name: &str| exposes.iter().find(|expose| expose["type"] == name);
+    let climate = of_type("climate").map(|climate| &climate["features"]);
+    let mut measures: Vec<_> = MEASURES
         .into_iter()
         .filter(|measure| named(&device["definition"]["exposes"], measure))
+        .map(|measure| Measured {
+            measure,
+            property: measure,
+        })
         .collect();
-    let kind = if let Some(light) = exposes.iter().find(|expose| expose["type"] == "light") {
+    let kind = if let Some(light) = of_type("light") {
         Kind::Light {
             dimmable: named(&light["features"], "brightness"),
         }
+    } else if let Some(cover) = of_type("cover") {
+        Kind::Cover {
+            positioned: named(&cover["features"], "position"),
+        }
+    } else if let Some((features, setpoint)) = climate.and_then(|features| {
+        let setpoint = SETPOINTS.into_iter().find(|name| named(features, name))?;
+        Some((features, setpoint))
+    }) {
+        let measured = measures.iter().any(|known| known.measure == "temperature");
+        if !measured && named(features, "local_temperature") {
+            measures.push(Measured {
+                measure: "temperature",
+                property: "local_temperature",
+            });
+        }
+        Kind::Thermostat { setpoint }
+    } else if of_type("switch").is_some_and(|switch| {
+        let features = switch["features"].as_array();
+        features.is_some_and(|features| features.iter().any(|one| one["property"] == "state"))
+    }) {
+        Kind::Plug
     } else if named(&device["definition"]["exposes"], "action") {
         Kind::Button
     } else if named(&device["definition"]["exposes"], "contact") {
@@ -311,7 +414,7 @@ fn usable(device: &Value) -> Option<(String, String, Kind, Vec<&'static str>)> {
         .find(|property| named(&device["definition"]["exposes"], property))
     {
         Kind::Motion { property }
-    } else if measures.iter().any(|measure| *measure != "battery") {
+    } else if measures.iter().any(|known| known.measure != "battery") {
         Kind::Climate
     } else {
         return None;
