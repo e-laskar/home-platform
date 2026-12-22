@@ -507,3 +507,15 @@ test('a device shows the levels it measures, temperature first, and which are un
 	await serverShows(sensor('Door', 'contact', null));
 	expect(screen.queryByText(/Battery/)).toBeNull();
 });
+
+test('a refused name for a climate sensor is reported', async () => {
+	fetchMock.mockResolvedValue(new Response(null, { status: 500 }));
+	render(Dashboard);
+	await serverShows({ id: 'bedroom', name: 'Bedroom', kind: 'climate', levels: { humidity: 45 } });
+
+	await fireEvent.click(screen.getByRole('button', { name: 'Rename Bedroom' }));
+	await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+	const alert = await vi.waitFor(() => screen.getByRole('alert'));
+	expect(alert.textContent).toBe('The rename failed');
+});
