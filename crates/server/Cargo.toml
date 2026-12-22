@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 adapter-alerts.workspace = true
+adapter-backups.workspace = true
 adapter-http.workspace = true
 adapter-integrations.workspace = true
 adapter-secrets.workspace = true

@@ -6,13 +6,14 @@ mod schedule;
 mod simulator;
 
 use adapter_alerts::{InvalidAddress, Ntfy};
+use adapter_backups::{FolderDrive, Snapshot, TarArchiver};
 use adapter_http::{Gate, LiveFeed};
 use adapter_integrations::{Integrations, Launch, Timing};
 use adapter_secrets::Argon2Secrets;
 use adapter_sqlite::SqliteDevices;
 use application::{
-    Access, Home, Storage,
-    ports::{Alerts, Clock, StorageFailed},
+    Access, Backups, Home, Storage,
+    ports::{Alerts, BackupDrive, Clock, StorageFailed},
 };
 use axum::Router;
 use calendar::ZonedCalendar;
@@ -123,6 +124,7 @@ pub fn app(settings: &Settings) -> Result<Started, StorageFailed> {
         },
     );
     let feed = LiveFeed::default();
+    let backups = backups_of(settings, devices.clone());
     let storage = Storage {
         automations: Arc::new(devices.automations()),
         place: Arc::new(devices.place()),
@@ -137,7 +139,10 @@ pub fn app(settings: &Settings) -> Result<Started, StorageFailed> {
         Arc::new(SystemClock),
         Arc::new(ZonedCalendar),
     );
-    let home = Arc::new(home.with_alerts(settings.alerts.clone()));
+    let home = Arc::new(
+        home.with_alerts(settings.alerts.clone())
+            .with_backups(backups),
+    );
 
     schedule::forget_old_history(&home, SystemTime::now(), retention);
     let scheduled = home.clone();
@@ -167,6 +172,24 @@ pub fn app(settings: &Settings) -> Result<Started, StorageFailed> {
         router,
         integrations: names,
     })
+}
+
+fn backups_of(settings: &Settings, devices: SqliteDevices) -> Backups {
+    let snapshot: Snapshot = Box::new(move |file| {
+        devices
+            .snapshot_into(file)
+            .map_err(|StorageFailed(reason)| reason)
+    });
+    let archiver = TarArchiver::new(
+        snapshot,
+        settings.database.with_file_name("integration-data"),
+        settings.backup_folders.clone(),
+    );
+    let drive = settings
+        .backups
+        .clone()
+        .map(|folder| Arc::new(FolderDrive::new(folder)) as Arc<dyn BackupDrive>);
+    Backups::new(Arc::new(archiver), drive)
 }
 
 pub(crate) async fn run_automations(home: Arc<Home>, happened: Trigger) {

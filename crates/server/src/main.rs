@@ -68,6 +68,12 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let started = server::app(&settings)?;
     println!("Keeping the home in {}", database.display());
     println!("Keeping {} days of history", retention.days());
+    match &settings.backups {
+        Some(folder) => println!("Keeping nightly backups in {}", folder.display()),
+        None => {
+            println!("No nightly backups: set HOME_PLATFORM_BACKUPS to a folder on a USB drive")
+        }
+    }
     if started.integrations.is_empty() {
         println!("No integrations in {}", settings.integrations.display());
     }

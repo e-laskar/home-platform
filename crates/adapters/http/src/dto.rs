@@ -1,4 +1,4 @@
-use application::{Error, Home, Place};
+use application::{BackupStatus, Error, Home, Place};
 use domain::{
     Action, AlertText, Automation, AutomationId, Brightness, CommandRequest, Condition, CoverValue,
     Crossing, Days, Device, DeviceId, InvalidName, InvalidOffset, InvalidTime, Kind, Lasting,
@@ -225,6 +225,37 @@ pub(crate) struct HomeDto {
     scenes: Vec<SavedSceneDto>,
     place: Option<PlaceDto>,
     alerts: bool,
+    backups: BackupsDto,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BackupsDto {
+    /// Whether nightly backups have a folder to go to.
+    drive: bool,
+    /// The day of the newest nightly backup, as YYYY-MM-DD.
+    last_good: Option<String>,
+    last_failure: Option<BackupFailureDto>,
+}
+
+#[derive(Serialize)]
+struct BackupFailureDto {
+    /// Milliseconds since the Unix epoch.
+    at: u64,
+    reason: String,
+}
+
+impl From<BackupStatus> for BackupsDto {
+    fn from(status: BackupStatus) -> Self {
+        Self {
+            drive: status.drive,
+            last_good: status.last_good.map(|date| date.to_string()),
+            last_failure: status.last_failure.map(|failure| BackupFailureDto {
+                at: millis_since_epoch(failure.at),
+                reason: failure.reason,
+            }),
+        }
+    }
 }
 
 pub(crate) fn home_snapshot(home: &Home) -> Result<HomeDto, Error> {
@@ -243,6 +274,7 @@ pub(crate) fn home_snapshot(home: &Home) -> Result<HomeDto, Error> {
         scenes,
         place,
         alerts: home.can_send_alerts(),
+        backups: home.backup_status().into(),
     })
 }
 
