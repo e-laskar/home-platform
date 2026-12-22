@@ -26,9 +26,9 @@
 	}
 </script>
 
-<section aria-labelledby="place-title">
+<section class="panel" aria-labelledby="place-title">
 	<h2 id="place-title">Location</h2>
-	<p>
+	<p class="muted">
 		{place ? `${place.latitude}, ${place.longitude} in ${place.timeZone}` : 'Not set yet: sunrise and sunset need it.'}
 	</p>
 	<form onsubmit={save}>
@@ -54,13 +54,23 @@
 </section>
 
 <style>
+	section {
+		display: flex;
+		flex-direction: column;
+		gap: 1rem;
+	}
+	p {
+		margin: 0;
+		font-size: 0.9375rem;
+	}
 	form {
 		display: grid;
 		grid-template-columns: auto 1fr;
-		gap: 0.5rem 1rem;
+		gap: 0.625rem 1rem;
 		align-items: center;
 	}
 	.form-buttons {
 		grid-column: 1 / -1;
+		margin-top: 0.25rem;
 	}
 </style>

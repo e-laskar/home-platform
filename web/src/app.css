@@ -1,0 +1,227 @@
+:root {
+	color-scheme: light dark;
+	--page: light-dark(#f5f2ec, #121416);
+	--surface: light-dark(#ffffff, #1b1e22);
+	--surface-sunk: light-dark(#f1ede6, #15181b);
+	--line: light-dark(#e7e1d7, #2a2e34);
+	--text: light-dark(#1e1d1b, #ebe7e0);
+	--muted: light-dark(#6f6a62, #9a958d);
+	--accent: light-dark(#d9861c, #f0a940);
+	--accent-ink: light-dark(#ffffff, #1b1407);
+	--accent-soft: light-dark(#fbf0de, #2a2216);
+	--glow: light-dark(#fff6e6, #241f17);
+	--danger: light-dark(#b42318, #ff8a7a);
+	--danger-soft: light-dark(#fdecea, #3a1d1a);
+	--off: light-dark(#cfc8bd, #3b4047);
+	--focus: light-dark(#1f6feb, #7cb0ff);
+	--radius: 1rem;
+	--radius-small: 0.625rem;
+	--shadow: 0 1px 2px light-dark(#3a2e1a14, #00000066), 0 4px 16px light-dark(#3a2e1a0f, #0000004d);
+	font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+	font-size: 16px;
+	line-height: 1.5;
+	color: var(--text);
+	background: var(--page);
+	-webkit-font-smoothing: antialiased;
+}
+
+body {
+	margin: 0;
+	min-height: 100vh;
+}
+
+h1,
+h2 {
+	line-height: 1.2;
+	letter-spacing: -0.02em;
+	margin: 0;
+}
+
+h1 {
+	font-size: 1.75rem;
+	font-weight: 700;
+}
+
+h2 {
+	font-size: 1.125rem;
+	font-weight: 650;
+}
+
+button,
+input,
+select {
+	font: inherit;
+	color: inherit;
+}
+
+button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.375rem;
+	min-height: 2.25rem;
+	padding: 0.375rem 0.875rem;
+	border: 1px solid var(--line);
+	border-radius: 999px;
+	background: var(--surface);
+	font-size: 0.9375rem;
+	font-weight: 550;
+	cursor: pointer;
+	transition:
+		background 0.15s,
+		border-color 0.15s,
+		transform 0.1s;
+}
+
+button:hover:not(:disabled) {
+	background: var(--surface-sunk);
+}
+
+button:active:not(:disabled) {
+	transform: scale(0.97);
+}
+
+button:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+
+button[type='submit'],
+button.primary {
+	border-color: var(--accent);
+	background: var(--accent);
+	color: var(--accent-ink);
+}
+
+button[type='submit']:hover:not(:disabled),
+button.primary:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--accent) 88%, black);
+}
+
+button.quiet {
+	border-color: transparent;
+	background: transparent;
+	color: var(--muted);
+}
+
+button.quiet:hover:not(:disabled) {
+	color: var(--text);
+}
+
+:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 2px;
+}
+
+input[type='text'],
+input[type='password'],
+input[type='number'],
+input[type='time'],
+select {
+	box-sizing: border-box;
+	width: 100%;
+	min-height: 2.5rem;
+	padding: 0.4rem 0.75rem;
+	border: 1px solid var(--line);
+	border-radius: var(--radius-small);
+	background: var(--surface-sunk);
+	transition: border-color 0.15s;
+}
+
+input:hover,
+select:hover {
+	border-color: color-mix(in srgb, var(--line) 50%, var(--muted));
+}
+
+input:focus,
+select:focus {
+	border-color: var(--focus);
+	outline: none;
+}
+
+input[type='checkbox'] {
+	width: 1.05rem;
+	height: 1.05rem;
+	margin: 0;
+	accent-color: var(--accent);
+}
+
+input[type='range'] {
+	-webkit-appearance: none;
+	appearance: none;
+	height: 0.5rem;
+	border-radius: 999px;
+	background: linear-gradient(to right, var(--accent), color-mix(in srgb, var(--accent) 30%, var(--surface)));
+	cursor: pointer;
+}
+
+input[type='range']:disabled {
+	background: var(--off);
+	cursor: default;
+}
+
+input[type='range']::-webkit-slider-thumb {
+	-webkit-appearance: none;
+	width: 1.375rem;
+	height: 1.375rem;
+	border: 3px solid var(--surface);
+	border-radius: 50%;
+	background: var(--accent);
+	box-shadow: var(--shadow);
+}
+
+input[type='range']::-moz-range-thumb {
+	width: 1rem;
+	height: 1rem;
+	border: 3px solid var(--surface);
+	border-radius: 50%;
+	background: var(--accent);
+}
+
+input[type='range']:disabled::-webkit-slider-thumb {
+	background: var(--muted);
+}
+
+label {
+	color: var(--muted);
+	font-size: 0.875rem;
+	font-weight: 550;
+}
+
+fieldset {
+	border: 1px solid var(--line);
+	border-radius: var(--radius-small);
+	padding: 0.5rem 0.75rem 0.75rem;
+}
+
+legend {
+	padding: 0 0.25rem;
+	color: var(--muted);
+	font-size: 0.875rem;
+	font-weight: 550;
+}
+
+.panel {
+	padding: 1.25rem;
+	border: 1px solid var(--line);
+	border-radius: var(--radius);
+	background: var(--surface);
+	box-shadow: var(--shadow);
+}
+
+.notice {
+	margin: 0;
+	padding: 0.75rem 1rem;
+	border-radius: var(--radius-small);
+	background: var(--accent-soft);
+}
+
+.notice.error {
+	background: var(--danger-soft);
+	color: var(--danger);
+	font-weight: 550;
+}
+
+.muted {
+	color: var(--muted);
+}

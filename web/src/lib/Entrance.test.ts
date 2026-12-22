@@ -51,6 +51,7 @@ test('a device already logged in sees the home at once', async () => {
 test('the password is chosen, twice the same, the first time', async () => {
 	await opened(access(false, false));
 	expect(screen.getByRole('heading', { name: 'Choose the password of the home' })).toBeTruthy();
+	expect(screen.getByText('Everyone in the household will log in with it, once per device.')).toBeTruthy();
 	expect(field('Password').type).toBe('password');
 	expect(field('Password').autocomplete).toBe('new-password');
 	expect(field('Password again').type).toBe('password');
@@ -93,6 +94,7 @@ test('a password the server refuses is explained and can be chosen again', async
 test('logging in sends the password and shows the home', async () => {
 	await opened(access(true, false), entered());
 	expect(screen.getByRole('heading', { name: 'Log in' })).toBeTruthy();
+	expect(screen.getByText('Enter the password of the home.')).toBeTruthy();
 	expect(field('Password').autocomplete).toBe('current-password');
 	expect(field('Password').value).toBe('');
 	expect(screen.queryByLabelText('Password again')).toBeNull();
