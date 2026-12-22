@@ -507,7 +507,7 @@ fn an_automation_needs_a_trigger_and_a_light() {
         refused,
         [
             "An automation needs a trigger",
-            "An automation needs a light or an alert"
+            "An automation needs a device or an alert"
         ]
     );
     assert_eq!(fixture.home.automations(), Ok(vec![]));

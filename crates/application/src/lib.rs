@@ -105,7 +105,7 @@ impl fmt::Display for Error {
             Self::UnknownTimeZone(name) => write!(f, "Unknown time zone {name}"),
             Self::NoPlace => f.write_str("Set where the home is to use sunrise or sunset"),
             Self::NoTrigger => f.write_str("An automation needs a trigger"),
-            Self::NoAction => f.write_str("An automation needs a light or an alert"),
+            Self::NoAction => f.write_str("An automation needs a device or an alert"),
             Self::NoAlerts => f.write_str("Set HOME_PLATFORM_ALERTS to send alerts"),
             Self::AlertFailed(reason) => write!(f, "The alert was not sent: {reason}"),
             Self::DidNotRespond { name } => write!(f, "{name} did not respond"),

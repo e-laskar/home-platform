@@ -6,7 +6,7 @@ The home runs with Docker Compose, next to [Mosquitto](https://mosquitto.org), a
 
 - A Raspberry Pi 4 or 5 with 2 GB of memory or more, and Raspberry Pi OS Lite, 64-bit, based on Debian 13 "trixie": its Linux sandboxes the integrations.
 - A Zigbee USB stick that Zigbee2MQTT supports, such as a Sonoff ZBDongle-E or ZBDongle-P. Plug it into a USB 2 port, or use a short extension cable: USB 3 ports disturb Zigbee.
-- Zigbee lights, buttons, and contact, motion, temperature and humidity sensors. [The list of devices Zigbee2MQTT supports](https://www.zigbee2mqtt.io/supported-devices/) says which ones.
+- Zigbee lights, plugs, covers such as shutters, thermostats, buttons, and contact, motion, temperature and humidity sensors. [The list of devices Zigbee2MQTT supports](https://www.zigbee2mqtt.io/supported-devices/) says which ones.
 
 The home asks for a password, but it is meant for your home network: do not open its ports to the internet.
 

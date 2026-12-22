@@ -18,6 +18,7 @@
 		type Weekday
 	} from './api';
 	import { capitalized, measuredBy, withUnit } from './levels';
+	import { HIGHEST, LOWEST } from './Thermostat.svelte';
 
 	const WEEKDAYS: Weekday[] = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
 
@@ -61,7 +62,32 @@
 	let levels = $derived(
 		devices.flatMap((device) => measuredBy(device).map((measure) => ({ device, measure })))
 	);
-	let lights = $derived(devices.filter((device) => device.kind === 'light'));
+	let lights = $derived(devices.filter((device) => device.kind === 'light' || device.kind === 'plug'));
+
+	const TAKES: Record<Command['type'], Device['kind'][]> = {
+		turn_on: ['light', 'plug'],
+		turn_off: ['light', 'plug'],
+		set_brightness: ['light'],
+		open: ['cover'],
+		close: ['cover'],
+		stop: ['cover'],
+		set_position: ['cover'],
+		set_target: ['thermostat']
+	};
+	const COMMANDS: Record<Command['type'], string> = {
+		turn_on: 'Turn on',
+		turn_off: 'Turn off',
+		set_brightness: 'Set the brightness',
+		open: 'Open',
+		close: 'Close',
+		stop: 'Stop',
+		set_position: 'Move to a position',
+		set_target: 'Set the temperature'
+	};
+	const taking = (type: Command['type']) => devices.filter((device) => TAKES[type].includes(device.kind));
+	let possible = $derived(
+		(Object.keys(COMMANDS) as Command['type'][]).filter((type) => TAKES[type].includes('light') || taking(type).length)
+	);
 
 	type Only = { between: boolean; light: boolean; sensor: boolean; level: boolean; days: boolean };
 	type TriggerDraft = {
@@ -79,7 +105,7 @@
 	};
 	type Editing = { id?: number; automation?: Automation; only: Only; triggers: TriggerDraft[] };
 	let editing = $state<Editing>();
-	let command = $state<Command['type']>();
+	let command = $state<Command['type']>('turn_on');
 
 	function nameOf(id: string) {
 		return devices.find((device) => device.id === id)?.name ?? id;
@@ -113,13 +139,16 @@
 		return `only on ${condition.days.map(capitalized).join(' and ')}`;
 	}
 
+	function ordered(command: Command, chosen: string) {
+		if (command.type === 'set_brightness') return `set ${chosen} to ${command.percent}%`;
+		if (command.type === 'set_position') return `move ${chosen} to ${command.percent}%`;
+		if (command.type === 'set_target') return `set ${chosen} to ${command.target} °C`;
+		return `${COMMANDS[command.type].toLowerCase()} ${chosen}`;
+	}
+
 	function describe({ triggers, action, conditions }: Automation) {
 		const chosen = action.devices.map(nameOf).join(' and ');
-		const command =
-			action.command.type === 'set_brightness'
-				? `set ${chosen} to ${action.command.percent}%`
-				: `${action.command.type === 'turn_on' ? 'turn on' : 'turn off'} ${chosen}`;
-		const steps = action.devices.length ? [command] : [];
+		const steps = action.devices.length ? [ordered(action.command, chosen)] : [];
 		if (action.alert) steps.push(`send “${action.alert}”`);
 		const then = steps.join(' and ');
 		return capitalized([triggers.map(when).join(' or '), then, ...conditions.map(only)].join(', '));
@@ -144,7 +173,7 @@
 			},
 			triggers: next.automation?.triggers.map(draftOf) ?? [draftOf()]
 		};
-		command = next.automation?.action.command.type;
+		command = next.automation?.action.command.type ?? 'turn_on';
 	}
 
 	function draftOf(trigger?: Trigger): TriggerDraft {
@@ -188,16 +217,25 @@
 		return { type, device: button!, press };
 	}
 
-	function percentOf(initial?: Command) {
-		return initial?.type === 'set_brightness' ? initial.percent : 100;
+	function percentOf(type: Command['type'], initial?: Command) {
+		return initial?.type === type && 'percent' in initial ? initial.percent : 100;
+	}
+
+	function targetOf(initial?: Command) {
+		return initial?.type === 'set_target' ? initial.target : 20;
+	}
+
+	function commandFrom(field: (name: string) => string): Command {
+		if (command === 'set_brightness' || command === 'set_position') {
+			return { type: command, percent: Number(field('percent')) };
+		}
+		if (command === 'set_target') return { type: command, target: Number(field('target')) };
+		return { type: command };
 	}
 
 	function automationFrom(form: HTMLFormElement): Automation {
 		const fields = new FormData(form);
 		const field = (name: string) => String(fields.get(name));
-		const type = field('command') as Command['type'];
-		const chosen: Command =
-			type === 'set_brightness' ? { type, percent: Number(field('percent')) } : { type };
 		const { only, triggers } = editing!;
 		const conditions: Condition[] = [];
 		if (only.between) conditions.push({ type: 'between', from: field('from'), to: field('to') });
@@ -217,8 +255,8 @@
 			name: field('name'),
 			triggers: triggers.map(triggerFrom),
 			action: {
-				devices: fields.getAll('light') as string[],
-				command: chosen,
+				devices: fields.getAll('device') as string[],
+				command: commandFrom(field),
 				alert: field('alert') || undefined
 			},
 			conditions
@@ -366,35 +404,46 @@
 			<button type="button" class="small another" onclick={() => editing!.triggers.push(draftOf())}>
 				Add another trigger
 			</button>
+			<label for="automation-command">Command</label>
+			<select id="automation-command" bind:value={command}>
+				{#each possible as type (type)}
+					<option value={type}>{COMMANDS[type]}</option>
+				{/each}
+			</select>
 			<fieldset class="choices">
-				<legend>Lights</legend>
-				{#each lights as light (light.id)}
+				<legend>Devices</legend>
+				{#each taking(command) as device (device.id)}
 					<label>
 						<input
 							type="checkbox"
-							name="light"
-							value={light.id}
-							checked={editing.automation?.action.devices.includes(light.id)}
+							name="device"
+							value={device.id}
+							checked={editing.automation?.action.devices.includes(device.id)}
 						/>
-						{light.name}
+						{device.name}
 					</label>
 				{/each}
 			</fieldset>
-			<label for="automation-command">Command</label>
-			<select id="automation-command" name="command" bind:value={command}>
-				<option value="turn_on">Turn on</option>
-				<option value="turn_off">Turn off</option>
-				<option value="set_brightness">Set the brightness</option>
-			</select>
-			{#if command === 'set_brightness'}
-				<label for="automation-percent">Brightness</label>
+			{#if command === 'set_brightness' || command === 'set_position'}
+				<label for="automation-percent">{command === 'set_brightness' ? 'Brightness' : 'Position'}</label>
 				<input
 					id="automation-percent"
 					type="number"
 					name="percent"
-					min="1"
+					min={command === 'set_brightness' ? 1 : 0}
 					max="100"
-					value={percentOf(editing.automation?.action.command)}
+					value={percentOf(command, editing.automation?.action.command)}
+				/>
+			{:else if command === 'set_target'}
+				<label for="automation-target">Temperature</label>
+				<input
+					id="automation-target"
+					type="number"
+					name="target"
+					min={LOWEST}
+					max={HIGHEST}
+					step="0.5"
+					value={targetOf(editing.automation?.action.command)}
 				/>
 			{/if}
 			<label for="automation-alert">Alert on the phones (optional)</label>
@@ -412,9 +461,9 @@
 				<label for="condition-to">To</label>
 				<input id="condition-to" type="time" name="to" value={between?.to} />
 			{/if}
-			<label class="condition"><input type="checkbox" bind:checked={editing.only.light} /> Only if a light is</label>
+			<label class="condition"><input type="checkbox" bind:checked={editing.only.light} /> Only if a light or plug is</label>
 			{#if editing.only.light}
-				<label for="condition-light">Checked light</label>
+				<label for="condition-light">Checked light or plug</label>
 				<select id="condition-light" name="checked-light" value={checkedLight?.device}>
 					{#each lights as light (light.id)}
 						<option value={light.id}>{light.name}</option>

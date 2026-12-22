@@ -1,14 +1,10 @@
-<script lang="ts" module>
-	export const DIM_DELAY_MS = 300;
-</script>
-
 <script lang="ts">
-	import { onDestroy } from 'svelte';
-	import { sendCommand, type Command, type Light } from './api';
+	import { sendCommand, type Command, type Light, type Plug } from './api';
 	import DeviceCard from './DeviceCard.svelte';
+	import Slider from './Slider.svelte';
 
 	type Props = {
-		light: Light;
+		light: Light | Plug;
 		connected: boolean;
 		/** Called with the reason when a command fails, and with '' when a new one starts. */
 		onerror: (message: string) => void;
@@ -16,10 +12,10 @@
 	let { light, connected, onerror }: Props = $props();
 
 	let switching = $state(false);
-	let dimmable = $derived(connected && light.on);
+	let brightness = $derived(light.kind === 'light' ? light.brightness : null);
 
 	/** The light shown here is left alone: only the live feed says what is true. */
-	async function send(command: Command): Promise<Light | undefined> {
+	async function send(command: Command): Promise<Light | Plug | undefined> {
 		onerror('');
 		try {
 			return await sendCommand(light.id, command);
@@ -34,27 +30,16 @@
 		switching = false;
 	}
 
-	async function dim(slider: HTMLInputElement, percent: number) {
+	async function dim(percent: number) {
 		const confirmed = await send({ type: 'set_brightness', percent });
-		// The slider already moved, so put it where the light really is.
-		slider.value = String((confirmed ?? light).brightness);
+		return ((confirmed ?? light) as Light).brightness!;
 	}
-
-	let settling: ReturnType<typeof setTimeout> | undefined;
-
-	function dimOnceSettled(slider: HTMLInputElement) {
-		const percent = slider.valueAsNumber;
-		clearTimeout(settling);
-		settling = setTimeout(() => dimmable && dim(slider, percent), DIM_DELAY_MS);
-	}
-
-	onDestroy(() => clearTimeout(settling));
 </script>
 
 <DeviceCard device={light} {connected} {onerror}>
 	{#snippet controls()}
 		<span class="state">
-			{#if !light.on}Off{:else if light.brightness === null}On{:else}On at {light.brightness}%{/if}
+			{#if !light.on}Off{:else if brightness === null}On{:else}On at {brightness}%{/if}
 		</span>
 		<button
 			role="switch"
@@ -67,16 +52,8 @@
 			<span class="thumb"></span>
 		</button>
 	{/snippet}
-	{#if light.brightness !== null}
-		<input
-			type="range"
-			min="1"
-			max="100"
-			value={light.brightness}
-			aria-label="{light.name} brightness"
-			disabled={!dimmable}
-			onchange={(event) => dimOnceSettled(event.currentTarget)}
-		/>
+	{#if brightness !== null}
+		<Slider value={brightness} min={1} label="{light.name} brightness" disabled={!connected || !light.on} send={dim} />
 	{/if}
 </DeviceCard>
 
@@ -85,10 +62,6 @@
 		color: var(--muted);
 		font-size: 0.9375rem;
 		font-weight: 550;
-	}
-	input[type='range'] {
-		width: 100%;
-		margin: 0.25rem 0;
 	}
 	button[role='switch'] {
 		flex: none;
