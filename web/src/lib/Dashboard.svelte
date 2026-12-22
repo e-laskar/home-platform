@@ -1,11 +1,13 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { followHome, type Home } from './api';
+	import { followHome, logOut, logOutEverywhere, type Home } from './api';
 	import Automations from './Automations.svelte';
 	import Button from './Button.svelte';
 	import History from './History.svelte';
 	import Light from './Light.svelte';
 	import Place from './Place.svelte';
+
+	let { onloggedout }: { onloggedout: () => void } = $props();
 
 	let home = $state<Home>();
 	// Stryker disable next-line BooleanLiteral: not shown before the first update, which sets it.
@@ -34,6 +36,15 @@
 		};
 	});
 
+	async function leave(everywhere: boolean) {
+		try {
+			await (everywhere ? logOutEverywhere() : logOut());
+			onloggedout();
+		} catch (failure) {
+			error = (failure as Error).message;
+		}
+	}
+
 	function open(event: MouseEvent, next: 'home' | 'history') {
 		event.preventDefault();
 		error = '';
@@ -49,6 +60,8 @@
 		<a href="#history" aria-current={page === 'history' ? 'page' : undefined} onclick={(event) => open(event, 'history')}>
 			History
 		</a>
+		<button type="button" onclick={() => leave(false)}>Log out</button>
+		<button type="button" onclick={() => leave(true)}>Log out everywhere</button>
 	</nav>
 
 	{#if error}
