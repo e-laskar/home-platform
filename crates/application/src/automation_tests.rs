@@ -1356,7 +1356,7 @@ fn an_announced_device_keeps_the_levels_the_home_knows() {
     let unknown = bedroom(&[(Measure::Temperature, None), (Measure::Battery, None)]);
     let appeared = Event::Appeared { device: id.clone() };
     fixture.home.announce(unknown.clone()).unwrap();
-    assert_eq!(events_of(&fixture), [appeared.clone()]);
+    assert_eq!(events_of(&fixture), std::slice::from_ref(&appeared));
     fixture
         .home
         .record_levels(&id, vec![degrees(21.5)])
