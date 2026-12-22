@@ -562,7 +562,7 @@ mod tests {
         for room in [None, Some("Upstairs"), Some("Ground floor"), None] {
             let light = light.clone().in_room(room.map(str::to_owned));
             devices.save(light.clone()).unwrap();
-            assert_eq!(devices.all().unwrap(), [light.clone()]);
+            assert_eq!(devices.all(), Ok(vec![light.clone()]));
             assert_eq!(devices.find(light.id()).unwrap(), Some(light));
         }
     }
