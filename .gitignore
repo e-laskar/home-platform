@@ -11,3 +11,5 @@ node_modules/
 /home-platform.db*
 /integrations/
 /integration-data/
+/deploy/.env
+/deploy/data/
