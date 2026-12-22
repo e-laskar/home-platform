@@ -6,7 +6,7 @@ mod schedule;
 mod simulator;
 
 use adapter_http::{Gate, LiveFeed};
-use adapter_integrations::{Integrations, Timing};
+use adapter_integrations::{Integrations, Launch, Timing};
 use adapter_secrets::Argon2Secrets;
 use adapter_sqlite::SqliteDevices;
 use application::{
@@ -53,11 +53,20 @@ pub struct Settings {
     pub retention: Retention,
     pub own_names: Vec<String>,
     pub behind_https: bool,
+    pub launch: Launch,
 }
 
 pub struct Started {
     pub router: Router,
     pub integrations: Vec<String>,
+}
+
+pub fn launch_from(sandbox: Option<&str>, launcher: PathBuf) -> Result<Launch, String> {
+    match sandbox.map(str::trim) {
+        None | Some("on") => Ok(Launch::Sandboxed { launcher }),
+        Some("off") => Ok(Launch::Unsandboxed),
+        Some(other) => Err(format!("HOME_PLATFORM_SANDBOX is on or off, not {other}")),
+    }
 }
 
 pub fn behind_https_from(https: Option<&str>) -> bool {
@@ -85,6 +94,7 @@ pub fn app(settings: &Settings) -> Result<Started, StorageFailed> {
         &settings.integrations,
         &settings.database.with_file_name("integration-data"),
         Timing::DEFAULT,
+        settings.launch.clone(),
         move |report| {
             let _ = reported.send(report);
         },
@@ -151,6 +161,25 @@ mod tests {
         assert_eq!(
             own_names_from(Some(" raspberrypi.local, Home.LAN ,,")),
             ["raspberrypi.local", "home.lan"]
+        );
+    }
+
+    #[test]
+    fn integrations_are_sandboxed_unless_told_off() {
+        let launcher = PathBuf::from("/usr/local/bin/server");
+        let sandboxed = Ok(Launch::Sandboxed {
+            launcher: launcher.clone(),
+        });
+
+        assert_eq!(launch_from(None, launcher.clone()), sandboxed);
+        assert_eq!(launch_from(Some("on"), launcher.clone()), sandboxed);
+        assert_eq!(
+            launch_from(Some(" off "), launcher.clone()),
+            Ok(Launch::Unsandboxed)
+        );
+        assert_eq!(
+            launch_from(Some("no"), launcher),
+            Err("HOME_PLATFORM_SANDBOX is on or off, not no".into())
         );
     }
 

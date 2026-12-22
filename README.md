@@ -2,7 +2,7 @@
 
 Local-first home automation. It runs on your own server or Raspberry Pi and sends nothing to the cloud.
 
-Status: step 6 of the [roadmap](docs/roadmap.md) done: devices come from integrations, programs of their own that the server runs, Zigbee lights and buttons work through Zigbee2MQTT, and [the platform installs on a Raspberry Pi](docs/raspberry-pi.md) with Docker Compose. Step 7, login and sandboxed integrations, in progress: the dashboard asks for the household password. Two simulated lights are controlled and renamed from the dashboard, one can be dimmed, and they are remembered across restarts. A simulated button reports short, double and long presses, and automations created from the dashboard turn lights on, off or to a brightness when it is pressed, at a time of day, or before or after sunrise or sunset at the home's location. Conditions limit them to a time window, a light's state or some days of the week. A History page lists what happened to each device and what caused it: the dashboard, an automation or the device itself.
+Status: step 7 of the [roadmap](docs/roadmap.md) done: devices come from integrations, programs of their own that the server runs, Zigbee lights and buttons work through Zigbee2MQTT, and [the platform installs on a Raspberry Pi](docs/raspberry-pi.md) with Docker Compose. The dashboard asks for the household password, and integrations run in a sandbox. Two simulated lights are controlled and renamed from the dashboard, one can be dimmed, and they are remembered across restarts. A simulated button reports short, double and long presses, and automations created from the dashboard turn lights on, off or to a brightness when it is pressed, at a time of day, or before or after sunrise or sunset at the home's location. Conditions limit them to a time window, a light's state or some days of the week. A History page lists what happened to each device and what caused it: the dashboard, an automation or the device itself.
 
 ## Run
 
@@ -33,7 +33,7 @@ The server runs every executable in the `integrations` folder, in the folder the
 The `zigbee` integration, built with the server, brings the Zigbee lights and buttons that [Zigbee2MQTT](https://www.zigbee2mqtt.io) has paired. Zigbee2MQTT drives a Zigbee USB stick and talks through an MQTT broker, such as Mosquitto; [ADR 0009](docs/adr/0009-zigbee-through-zigbee2mqtt.md) says how its messages are translated.
 
 ```bash
-ln -sf ../target/debug/zigbee integrations/
+ln -sf ../target/debug/zigbee ../crates/integrations/zigbee/zigbee.permissions.json integrations/
 HOME_PLATFORM_MQTT=mqtt://localhost:1883 cargo run -p server
 ```
 
@@ -45,6 +45,18 @@ HOME_PLATFORM_MQTT=mqtt://localhost:1883 cargo run -p server
 `HOME_PLATFORM_HOSTS` lists, between commas, the names the home answers to besides its IP addresses and `localhost`, such as `raspberrypi.local`. Any other name is refused, so a website cannot reach the home under its own name.
 
 Each integration runs in a folder of its own under `integration-data`, next to the database, where it can keep what it needs. The simulated integration keeps the state of its lights there.
+
+### Sandbox
+
+Integrations run in a [Landlock](https://landlock.io) sandbox ([ADR 0012](docs/adr/0012-integrations-sandboxed-with-landlock.md)). Each one can read the system's programs and libraries and its own program, write only in its folder, and open no TCP connection, unless `<its name>.permissions.json`, next to it, allows it:
+
+```json
+{"connect": [1883], "read": ["/dev/ttyACM0"]}
+```
+
+`connect` lists the TCP ports it may connect to, on any address, and `read` the paths it may also read. Zigbee's comes with it and allows port 1883.
+
+The sandbox needs Linux 6.7 or later. In Docker, it also needs a libseccomp recent enough to know Landlock, 2.5.2 or later. Ubuntu 20.04's is too old. Without them, integrations are not started, and the logs say why. `HOME_PLATFORM_SANDBOX=off` runs them unsandboxed, at your own risk.
 
 Act on the simulated light from outside the dashboard:
 

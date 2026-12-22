@@ -1,6 +1,7 @@
 //! Runs integrations as programs of their own and speaks the integration protocol with them.
 
 mod messages;
+pub mod sandbox;
 
 use application::{
     Announcement,
@@ -49,6 +50,12 @@ impl Timing {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Launch {
+    Sandboxed { launcher: PathBuf },
+    Unsandboxed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unsimulated {
     UnknownDevice,
     NoResponse,
@@ -81,6 +88,7 @@ impl Integrations {
         folder: &Path,
         data: &Path,
         timing: Timing,
+        launch: Launch,
         report: impl Fn(Report) + Send + Sync + 'static,
     ) -> Self {
         let programs = executables_in(folder);
@@ -100,6 +108,7 @@ impl Integrations {
                 index,
                 name: names[index].clone(),
                 data: data.join(&names[index]),
+                launch: launch.clone(),
                 shared: shared.clone(),
                 report: report.clone(),
             };
@@ -173,6 +182,7 @@ struct Run<R> {
     index: usize,
     name: String,
     data: PathBuf,
+    launch: Launch,
     shared: Arc<Shared>,
     report: Arc<R>,
 }
@@ -183,7 +193,15 @@ impl<R: Fn(Report) + Send + Sync + 'static> Run<R> {
             if let Err(error) = fs::create_dir_all(&self.data) {
                 eprintln!("integration {} has no data folder: {error}", self.name);
             }
-            match Process::new(&program)
+            let mut process = match self.process(&program) {
+                Ok(process) => process,
+                Err(reason) => {
+                    eprintln!("integration {} is not started: {reason}", self.name);
+                    tokio::time::sleep(self.shared.timing.restart).await;
+                    continue;
+                }
+            };
+            match process
                 .current_dir(&self.data)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
@@ -195,6 +213,18 @@ impl<R: Fn(Report) + Send + Sync + 'static> Run<R> {
                 Err(error) => eprintln!("integration {} could not start: {error}", self.name),
             }
             tokio::time::sleep(self.shared.timing.restart).await;
+        }
+    }
+
+    fn process(&self, program: &Path) -> Result<Process, String> {
+        match &self.launch {
+            Launch::Unsandboxed => Ok(Process::new(program)),
+            Launch::Sandboxed { launcher } => {
+                let confinement = sandbox::confinement_of(program, &self.data)?;
+                let mut process = Process::new(launcher);
+                process.arg("sandbox").arg(json!(confinement).to_string());
+                Ok(process)
+            }
         }
     }
 

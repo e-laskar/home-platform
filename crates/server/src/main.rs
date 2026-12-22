@@ -1,3 +1,4 @@
+use adapter_integrations::sandbox::{self, Confinement};
 use std::{env, error::Error, path::PathBuf, process::ExitCode};
 use tokio::net::TcpListener;
 
@@ -13,6 +14,19 @@ async fn main() -> ExitCode {
 }
 
 async fn run() -> Result<(), Box<dyn Error>> {
+    if env::args().nth(1).as_deref() == Some("sandbox") {
+        let confinement = env::args().nth(2).unwrap_or_default();
+        let confinement: Confinement = serde_json::from_str(&confinement)
+            .map_err(|error| format!("The integration is not started: {error}"))?;
+        let name = confinement
+            .program
+            .file_name()
+            .unwrap_or_default()
+            .display()
+            .to_string();
+        let reason = sandbox::confine_and_run(&confinement);
+        return Err(format!("integration {name} is not started: {reason}").into());
+    }
     let database = env::var("HOME_PLATFORM_DB").unwrap_or_else(|_| "home-platform.db".into());
     let database = std::path::absolute(database)?;
     if env::args().nth(1).as_deref() == Some("forget-password") {
@@ -35,6 +49,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
         retention,
         own_names: server::own_names_from(env::var("HOME_PLATFORM_HOSTS").ok().as_deref()),
         behind_https: server::behind_https_from(env::var("HOME_PLATFORM_HTTPS").ok().as_deref()),
+        launch: server::launch_from(
+            env::var("HOME_PLATFORM_SANDBOX").ok().as_deref(),
+            env::current_exe()?,
+        )?,
     };
     let started = server::app(&settings)?;
     println!("Keeping the home in {}", database.display());

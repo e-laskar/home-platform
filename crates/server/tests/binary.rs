@@ -127,9 +127,14 @@ impl Server {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
         };
-        tokio::time::timeout(Duration::from_secs(10), announced)
+        if tokio::time::timeout(Duration::from_secs(10), announced)
             .await
-            .expect("the simulated integration announces its devices");
+            .is_err()
+        {
+            let stderr = self.container.stderr_to_vec().await.unwrap();
+            let stderr = String::from_utf8_lossy(&stderr);
+            panic!("the simulated integration did not announce its devices:\n{stderr}");
+        }
     }
 
     async fn output(&self) -> String {
@@ -391,6 +396,21 @@ async fn it_stops_with_the_reason_when_the_days_of_history_are_not_understood() 
         let expected = "HOME_PLATFORM_HISTORY_DAYS: History must be kept between 1 and 3650 days\n";
         assert_eq!(stderr, expected, "with {days}");
     }
+}
+
+#[tokio::test]
+async fn it_stops_with_the_reason_when_the_sandbox_setting_is_not_understood() {
+    let image = empty_image()
+        .await
+        .with_wait_for(WaitFor::exit(ExitWaitStrategy::new().with_exit_code(1)));
+    let container = with_the_built_server(image)
+        .with_env_var("HOME_PLATFORM_SANDBOX", "maybe")
+        .start()
+        .await
+        .expect("the server container runs");
+
+    let stderr = String::from_utf8(container.stderr_to_vec().await.unwrap()).unwrap();
+    assert_eq!(stderr, "HOME_PLATFORM_SANDBOX is on or off, not maybe\n");
 }
 
 #[tokio::test]

@@ -15,6 +15,7 @@ RUN useradd --system --uid 1000 --home-dir /data home-platform \
     && mkdir /data && chown home-platform /data
 COPY --from=programs /src/target/release/server /usr/local/bin/server
 COPY --from=programs /src/target/release/zigbee /usr/local/lib/home-platform/integrations/zigbee
+COPY crates/integrations/zigbee/zigbee.permissions.json /usr/local/lib/home-platform/integrations/
 COPY --from=programs /src/target/release/simulated /usr/local/lib/home-platform/demo/simulated
 COPY --from=dashboard /web/build /usr/local/share/home-platform/web
 ENV HOME_PLATFORM_ADDR=0.0.0.0:8080 \

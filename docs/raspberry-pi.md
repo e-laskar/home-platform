@@ -4,7 +4,7 @@ The home runs with Docker Compose, next to [Mosquitto](https://mosquitto.org), a
 
 ## What you need
 
-- A Raspberry Pi 4 or 5 with 2 GB of memory or more, and Raspberry Pi OS Lite, 64-bit.
+- A Raspberry Pi 4 or 5 with 2 GB of memory or more, and Raspberry Pi OS Lite, 64-bit, based on Debian 13 "trixie": its Linux sandboxes the integrations.
 - A Zigbee USB stick that Zigbee2MQTT supports, such as a Sonoff ZBDongle-E or ZBDongle-P. Plug it into a USB 2 port, or use a short extension cable: USB 3 ports disturb Zigbee.
 - Zigbee lights and buttons. [The list of devices Zigbee2MQTT supports](https://www.zigbee2mqtt.io/supported-devices/) says which ones.
 
@@ -91,3 +91,5 @@ docker compose logs zigbee2mqtt
 ```
 
 Logs are kept to 30 MB a service, so they do not fill the SD card.
+
+If the logs say an integration is not started because this system cannot sandbox it, update the Pi and Docker: the sandbox needs Linux 6.7 or later, which Raspberry Pi OS "trixie" has.

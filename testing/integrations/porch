@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import json
+import socket
 import sys
 
 lights = {"porch": {"on": False, "brightness": None}}
@@ -20,9 +21,27 @@ def command(message):
     return {"type": "confirmed", "state": light}
 
 
+def attempt(action):
+    try:
+        if "write" in action:
+            with open(action["write"], "w") as written:
+                written.write("from the porch\n")
+        elif "read" in action:
+            with open(action["read"], "rb") as read:
+                read.read(1)
+        else:
+            socket.create_connection(("127.0.0.1", action["connect"]), timeout=2).close()
+    except OSError as error:
+        return {"type": "failed", "reason": f"Refused: {error.strerror}"}
+    return {"type": "done"}
+
+
 def simulate(message):
     device = message["device"]
     action = message["action"]
+    if action["type"] == "try":
+        send(dict(attempt(action), id=message["id"]))
+        return
     send({"id": message["id"], "type": "done"})
     if action["type"] == "switch_at_wall":
         lights[device]["on"] = action["on"]

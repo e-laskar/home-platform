@@ -1,4 +1,4 @@
-use adapter_integrations::{Integrations, Report, Timing, Unsimulated};
+use adapter_integrations::{Integrations, Launch, Report, Timing, Unsimulated};
 use application::{
     Announced, Announcement,
     ports::{DeviceGateway, NoResponse},
@@ -39,12 +39,36 @@ fn install(folder: &Path, name: &str, body: &str) {
 }
 
 fn started(folder: &Path, timing: Timing) -> (Integrations, UnboundedReceiver<Report>) {
+    started_with(folder, timing, Launch::Unsandboxed)
+}
+
+fn started_with(
+    folder: &Path,
+    timing: Timing,
+    launch: Launch,
+) -> (Integrations, UnboundedReceiver<Report>) {
     let (reports, received) = unbounded_channel();
     let data = folder.join("data");
-    let integrations = Integrations::start(folder, &data, timing, move |report| {
+    let integrations = Integrations::start(folder, &data, timing, launch, move |report| {
         let _ = reports.send(report);
     });
     (integrations, received)
+}
+
+const LAUNCHER: &str = r#"#!/usr/bin/env python3
+import json, os, sys
+confinement = json.loads(sys.argv[2])
+with open(os.path.join(confinement["data"], "launched.json"), "w") as launched:
+    json.dump({"argument": sys.argv[1], "confinement": confinement}, launched)
+os.chdir(confinement["data"])
+os.execv(confinement["program"], [confinement["program"]])
+"#;
+
+fn launcher_in(folder: &Path) -> Launch {
+    let launcher = folder.join("launcher");
+    fs::write(&launcher, LAUNCHER).unwrap();
+    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o755)).unwrap();
+    Launch::Sandboxed { launcher }
 }
 
 async fn next(reports: &mut UnboundedReceiver<Report>) -> Report {
@@ -155,6 +179,61 @@ send({"type": "hello", "devices": [light("porch", "Porch", False)]})
 
     let kept = fs::read_to_string(folder.path().join("data/keeper/kept.txt")).unwrap();
     assert!(kept.starts_with("keeper\nkeeper\n"), "{kept}");
+}
+
+#[tokio::test]
+async fn sandboxed_integrations_are_started_by_the_launcher_with_their_confinement() {
+    let tools = TempDir::new().unwrap();
+    let folder = TempDir::new().unwrap();
+    install(folder.path(), "lights", LIGHTS);
+    fs::write(
+        folder.path().join("lights.permissions.json"),
+        r#"{"connect": [1883], "read": ["/dev/ttyACM0"]}"#,
+    )
+    .unwrap();
+
+    let (_integrations, mut reports) =
+        started_with(folder.path(), QUICK, launcher_in(tools.path()));
+
+    next(&mut reports).await;
+    let launched = fs::read_to_string(folder.path().join("data/lights/launched.json")).unwrap();
+    let launched: serde_json::Value = serde_json::from_str(&launched).unwrap();
+    assert_eq!(
+        launched,
+        json!({
+            "argument": "sandbox",
+            "confinement": {
+                "program": folder.path().join("lights"),
+                "data": folder.path().join("data/lights"),
+                "read": ["/dev/ttyACM0"],
+                "connect": [1883],
+            }
+        })
+    );
+}
+
+#[tokio::test]
+async fn an_integration_whose_permissions_are_not_understood_is_not_started() {
+    let tools = TempDir::new().unwrap();
+    let folder = TempDir::new().unwrap();
+    install(folder.path(), "lights", LIGHTS);
+    install(
+        folder.path(),
+        "gate",
+        r#"send({"type": "hello", "devices": [button("gate", "Gate")]})
+for message in messages(): pass
+"#,
+    );
+    fs::write(folder.path().join("gate.permissions.json"), "everything").unwrap();
+
+    let (integrations, mut reports) = started_with(folder.path(), QUICK, launcher_in(tools.path()));
+
+    next(&mut reports).await;
+    next(&mut reports).await;
+    tokio::time::sleep(QUICK.restart * 3).await;
+    assert!(integrations.owns(&id("porch")));
+    assert!(!integrations.owns(&id("gate")));
+    assert!(!folder.path().join("data/gate/launched.json").exists());
 }
 
 #[tokio::test]
