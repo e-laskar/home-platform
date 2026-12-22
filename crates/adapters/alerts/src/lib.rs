@@ -23,7 +23,7 @@ pub struct Ntfy {
 const LONGEST_TOPIC: usize = 64;
 
 impl Ntfy {
-    pub fn at(address: &str, token: Option<String>) -> Result<Self, InvalidAddress> {
+    pub fn at(address: &str, token: Option<&str>) -> Result<Self, InvalidAddress> {
         let (server, topic) = address.rsplit_once('/').ok_or(InvalidAddress)?;
         let host = server
             .strip_prefix("https://")
@@ -40,7 +40,7 @@ impl Ntfy {
             agent: config.into(),
             server: server.to_owned(),
             topic: topic.to_owned(),
-            token,
+            token: token.filter(|token| !token.is_empty()).map(str::to_owned),
         })
     }
 }
@@ -99,9 +99,13 @@ mod tests {
             "topic": "my_home-1", "title": "Entrée", "message": "La porte est ouverte"
         });
 
-        for (token, expected) in [(None, None), (Some("tk_1"), Some("Bearer tk_1"))] {
+        for (token, expected) in [
+            (None, None),
+            (Some(""), None),
+            (Some("tk_1"), Some("Bearer tk_1")),
+        ] {
             let address = format!("{server}/my_home-1");
-            let ntfy = Ntfy::at(&address, token.map(str::to_owned)).unwrap();
+            let ntfy = Ntfy::at(&address, token).unwrap();
             let sent = ntfy.send("Entrée", "La porte est ouverte").await;
             assert_eq!(sent, Ok(()));
             let expected = (expected.map(str::to_owned), published.clone());
