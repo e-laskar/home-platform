@@ -44,6 +44,7 @@ struct World {
     access_by_hand: bool,
     service: Option<std::net::TcpListener>,
     porch_connects: Vec<u16>,
+    minutes_gone: i64,
 }
 
 fn install(folder: &Path, name: &str, program: &Path) {
@@ -246,6 +247,16 @@ impl World {
                 let sensor = name_of(&trigger["device"]);
                 let known = |(_, reading): &&(&str, &str)| *reading == trigger["reading"];
                 format!("when {sensor}{}", READINGS.iter().find(known).unwrap().0)
+            }
+            "lasting" => {
+                let known = |(_, reading): &&(&str, &str)| trigger["reading"] == *reading;
+                let (lasts, _) = LASTING.iter().find(known).unwrap();
+                let minutes = trigger["minutes"].as_u64().unwrap();
+                let unit = if minutes == 1 { "minute" } else { "minutes" };
+                format!(
+                    "when {}{lasts}{minutes} {unit}",
+                    name_of(&trigger["device"])
+                )
             }
             "level" => format!(
                 "when {} {} {} {}",
@@ -530,7 +541,28 @@ fn level_from(when: &str) -> Option<Value> {
     }))
 }
 
+const LASTING: [(&str, &str); 4] = [
+    (" has been open for ", "open"),
+    (" has been closed for ", "closed"),
+    (" has detected no motion for ", "no_motion"),
+    (" has detected motion for ", "motion"),
+];
+
+fn lasting_from(when: &str) -> Option<Value> {
+    let (sensor, reading, duration) = LASTING.into_iter().find_map(|(lasts, reading)| {
+        let (sensor, duration) = when.split_once(lasts)?;
+        Some((sensor.strip_prefix("when ")?, reading, duration))
+    })?;
+    let minutes: u64 = duration.split_once(' ')?.0.parse().ok()?;
+    Some(json!({
+        "type": "lasting", "device": id(sensor), "reading": reading, "minutes": minutes
+    }))
+}
+
 fn trigger_from(when: &str) -> Value {
+    if let Some(lasting) = lasting_from(when) {
+        return lasting;
+    }
     if let Some(level) = level_from(when) {
         return level;
     }
@@ -1283,6 +1315,28 @@ async fn clock_runs(world: &mut World, from: String, to: String, date: String) {
     let body = json!({ "date": date, "from": from, "to": to });
     let (status, _) = world.post("/api/simulator/clock", body).await;
     assert_eq!(status, 204);
+}
+
+#[when(regex = r"^(\d+) minutes? go(?:es)? by$")]
+async fn minutes_go_by(world: &mut World, minutes: i64) {
+    let last_report = world.shown["devices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|device| device["lastReading"]["at"].as_i64())
+        .max()
+        .expect("a sensor reported something");
+    let next_minute = (last_report + 59_999) / 60_000 * 60;
+    for _ in 0..minutes {
+        world.minutes_gone += 1;
+        let at = jiff::Timestamp::from_second(next_minute + world.minutes_gone * 60).unwrap();
+        let local = at.in_tz("Europe/Paris").unwrap();
+        let time = local.strftime("%H:%M").to_string();
+        let date = local.strftime("%Y-%m-%d").to_string();
+        let body = json!({ "date": date, "from": time, "to": time });
+        let (status, _) = world.post("/api/simulator/clock", body).await;
+        assert_eq!(status, 204);
+    }
 }
 
 #[then(expr = "the history shows, newest first:")]
