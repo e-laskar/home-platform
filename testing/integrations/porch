@@ -31,6 +31,11 @@ def simulate(message):
         send({"type": "pressed", "device": device, "press": action["press"]})
     elif action["type"] == "set_reachable":
         (unreachable.discard if action["reachable"] else unreachable.add)(device)
+    elif action["type"] == "pair":
+        lights["shed"] = {"on": False, "brightness": None}
+        send({"type": "hello", "devices": [
+            {"id": "shed", "name": "Shed", "kind": "light", "state": lights["shed"]},
+        ]})
     elif action["type"] == "stop":
         sys.exit(1)
 

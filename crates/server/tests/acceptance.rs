@@ -554,6 +554,11 @@ async fn porch_integration_installed(world: &mut World) {
     }
 }
 
+#[when(expr = "the porch integration pairs a light {string}")]
+async fn porch_integration_pairs(world: &mut World, _name: String) {
+    world.simulate("Porch", json!({ "type": "pair" })).await;
+}
+
 #[when("the porch integration stops")]
 async fn porch_integration_stops(world: &mut World) {
     world.simulate("Porch", json!({ "type": "stop" })).await;

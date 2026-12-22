@@ -282,6 +282,39 @@ for message in messages():
 }
 
 #[tokio::test]
+async fn an_integration_may_announce_more_devices_at_any_time() {
+    let folder = TempDir::new().unwrap();
+    install(
+        folder.path(),
+        "pairing",
+        r#"send({"type": "hello", "devices": [light("porch", "Porch", False)]})
+for message in messages():
+    if message["type"] == "simulate":
+        send({"id": message["id"], "type": "done"})
+        send({"type": "hello", "devices": [light("shed", "Shed", False), button("gate", "Gate")]})
+    else:
+        send({"id": message["id"], "type": "confirmed", "state": {"on": True, "brightness": None}})
+"#,
+    );
+    let (integrations, mut reports) = started(folder.path(), QUICK);
+    next(&mut reports).await;
+    assert!(!integrations.owns(&id("shed")));
+
+    let paired = integrations
+        .simulate(&id("porch"), json!({ "type": "pair" }))
+        .await;
+
+    assert_eq!(paired, Ok(()));
+    assert_eq!(
+        next(&mut reports).await,
+        announced_light("shed", "Shed", value(OnOff::Off, None))
+    );
+    assert_eq!(next(&mut reports).await, announced_button("gate", "Gate"));
+    let turned_on = integrations.send(&id("shed"), Command::TurnOn).await;
+    assert_eq!(turned_on, Ok(value(OnOff::On, None)));
+}
+
+#[tokio::test]
 async fn an_integration_that_stops_is_started_again_and_announces_again() {
     let folder = TempDir::new().unwrap();
     install(

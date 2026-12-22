@@ -8,6 +8,13 @@ Feature: Integrations
     Then the dashboard shows "Porch" as off
     And the dashboard shows "Gate button" as never pressed
 
+  Scenario: A device an integration pairs later is shown and controlled
+    Given the porch integration is installed
+    When the porch integration pairs a light "Shed"
+    Then the dashboard shows "Shed" as off
+    When I turn on "Shed"
+    Then the dashboard shows "Shed" as on
+
   Scenario: A command goes to the integration of its device
     Given the porch integration is installed
     When I turn on "Porch"

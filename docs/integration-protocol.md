@@ -27,6 +27,8 @@ The first message of an integration lists its devices, with their actual state:
 - `brightness` is between 1 and 100 for a light that can be dimmed, and `null` for one that cannot.
 - The state replaces the one the home kept: the integration knows what the device is doing now.
 
+An integration may send `hello` again at any time, listing only the devices it has to announce, for example a light it has just paired. The home takes in each of them the same way.
+
 A device another integration already announced is refused and logged. A device that is not announced again stays in the home, and commands to it fail until an integration announces it.
 
 ## Commands: server to integration
