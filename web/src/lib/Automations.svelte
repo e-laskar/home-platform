@@ -142,7 +142,7 @@
 	}
 </script>
 
-<section aria-labelledby="automations-title">
+<section class="panel" aria-labelledby="automations-title">
 	<h2 id="automations-title">Automations</h2>
 	<ul>
 		{#each automations as automation (automation.id)}
@@ -153,18 +153,19 @@
 					<span>{sentence}</span>
 				</p>
 				<button
+					class="small"
 					aria-label="Edit {automation.name}"
 					disabled={!connected}
 					onclick={() => edit({ id: automation.id, automation })}
 				>
 					Edit
 				</button>
-				<button aria-label="Delete {automation.name}" disabled={!connected} onclick={() => remove(automation.id)}>
+				<button class="small quiet" aria-label="Delete {automation.name}" disabled={!connected} onclick={() => remove(automation.id)}>
 					Delete
 				</button>
 			</li>
 		{:else}
-			<li>No automations yet.</li>
+			<li class="muted">No automations yet.</li>
 		{/each}
 	</ul>
 	{#if editing}
@@ -275,46 +276,98 @@
 			</div>
 		</form>
 	{/if}
-	<button disabled={!connected || editing !== undefined} onclick={() => edit({})}>Add an automation</button>
+	<button class="primary add" disabled={!connected || editing !== undefined} onclick={() => edit({})}>
+		Add an automation
+	</button>
 </section>
 
 <style>
+	section {
+		display: flex;
+		flex-direction: column;
+		gap: 1rem;
+	}
 	ul {
-		list-style: none;
+		margin: 0;
 		padding: 0;
+		list-style: none;
 	}
 	li {
 		display: flex;
 		align-items: center;
 		gap: 0.5rem;
-		padding: 0.5rem 0;
+		padding: 0.75rem 0;
+		border-top: 1px solid var(--line);
+	}
+	li:first-child {
+		border-top: 0;
+		padding-top: 0;
 	}
 	li p {
 		flex: 1;
 		display: flex;
 		flex-direction: column;
+		gap: 0.125rem;
 		margin: 0;
+	}
+	li span {
+		color: var(--muted);
+		font-size: 0.9375rem;
+	}
+	.small {
+		min-height: 2rem;
+		padding: 0.25rem 0.75rem;
+		font-size: 0.875rem;
 	}
 	form {
 		display: grid;
 		grid-template-columns: auto 1fr;
-		gap: 0.5rem 1rem;
+		gap: 0.625rem 1rem;
 		align-items: center;
-		margin-bottom: 0.75rem;
+		padding: 1rem;
+		border-radius: var(--radius-small);
+		background: var(--surface-sunk);
 	}
-	.condition,
+	form input:not([type='checkbox']),
+	form select {
+		background: var(--surface);
+	}
+	.condition {
+		grid-column: 1 / -1;
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		margin-top: 0.25rem;
+		color: var(--text);
+	}
 	.days {
 		grid-column: 1 / -1;
-	}
-	.days {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.25rem 0.75rem;
+		gap: 0.5rem 1rem;
 		margin: 0;
+	}
+	.days label {
+		display: flex;
+		align-items: center;
+		gap: 0.375rem;
+		color: var(--text);
 	}
 	.form-buttons {
 		grid-column: 1 / -1;
 		display: flex;
 		gap: 0.5rem;
+		margin-top: 0.25rem;
+	}
+	.add {
+		align-self: flex-start;
+	}
+	@media (max-width: 30rem) {
+		li {
+			flex-wrap: wrap;
+		}
+		li p {
+			flex-basis: 100%;
+		}
 	}
 </style>

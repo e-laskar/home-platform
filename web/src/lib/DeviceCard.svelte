@@ -28,11 +28,15 @@
 </script>
 
 <li>
-	<span id="name-{device.id}">{device.name}</span>
-	<button class="rename" aria-label="Rename {device.name}" disabled={!connected} onclick={() => (renaming = true)}>
-		Rename
-	</button>
-	{@render controls()}
+	<div class="top">
+		<span class="name" id="name-{device.id}">{device.name}</span>
+		<button class="rename quiet" aria-label="Rename {device.name}" disabled={!connected} onclick={() => (renaming = true)}>
+			Rename
+		</button>
+	</div>
+	<div class="controls">
+		{@render controls()}
+	</div>
 	{#if renaming}
 		<form onsubmit={saveName}>
 			<input type="text" name="name" aria-label="New name for {device.name}" value={device.name} />
@@ -46,16 +50,45 @@
 <style>
 	li {
 		display: flex;
-		flex-wrap: wrap;
+		flex-direction: column;
+		gap: 0.875rem;
+		padding: 1.125rem 1.25rem 1.25rem;
+		border: 1px solid var(--line);
+		border-radius: var(--radius);
+		background: var(--surface);
+		box-shadow: var(--shadow);
+		transition:
+			background 0.3s,
+			border-color 0.3s;
+	}
+	li:has(:global(button[role='switch'][aria-checked='true'])) {
+		border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+		background: linear-gradient(160deg, var(--glow), var(--surface) 70%);
+	}
+	.top {
+		display: flex;
 		align-items: center;
-		gap: 0.5rem 1rem;
-		padding: 0.75rem 0;
-		border-bottom: 1px solid light-dark(#ddd, #444);
+		justify-content: space-between;
+		gap: 0.5rem;
+	}
+	.name {
+		font-size: 1.0625rem;
+		font-weight: 650;
+	}
+	.rename {
+		min-height: 1.75rem;
+		padding: 0.125rem 0.625rem;
+		font-size: 0.8125rem;
+	}
+	.controls {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
 	}
 	form {
 		display: flex;
 		gap: 0.5rem;
-		width: 100%;
 	}
 	form input {
 		flex: 1;

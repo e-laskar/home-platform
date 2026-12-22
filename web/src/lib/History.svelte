@@ -61,15 +61,17 @@
 	}
 </script>
 
-<section aria-labelledby="history-title">
+<section class="panel" aria-labelledby="history-title">
 	<h2 id="history-title">History</h2>
-	<label for="history-device">Device</label>
-	<select id="history-device" bind:value={device}>
-		<option value="">All devices</option>
-		{#each home.devices as known (known.id)}
-			<option value={known.id}>{known.name}</option>
-		{/each}
-	</select>
+	<div class="filter">
+		<label for="history-device">Device</label>
+		<select id="history-device" bind:value={device}>
+			<option value="">All devices</option>
+			{#each home.devices as known (known.id)}
+				<option value={known.id}>{known.name}</option>
+			{/each}
+		</select>
+	</div>
 	<ol>
 		{#each entries as entry (entry.id)}
 			<li>
@@ -77,27 +79,54 @@
 				<span>{told(entry)}</span>
 			</li>
 		{:else}
-			<p>Nothing has happened yet.</p>
+			<p class="muted">Nothing has happened yet.</p>
 		{/each}
 	</ol>
 	{#if more}
-		<button type="button" onclick={() => load(true)}>Show more</button>
+		<button type="button" class="more" onclick={() => load(true)}>Show more</button>
 	{/if}
 </section>
 
 <style>
+	section {
+		display: flex;
+		flex-direction: column;
+		gap: 1rem;
+	}
+	.filter {
+		display: flex;
+		align-items: center;
+		gap: 0.75rem;
+		max-width: 24rem;
+	}
 	ol {
-		list-style: none;
+		margin: 0;
 		padding: 0;
+		list-style: none;
 	}
 	li {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0 0.75rem;
-		padding: 0.25rem 0;
+		display: grid;
+		grid-template-columns: 12.5rem 1fr;
+		gap: 0.75rem;
+		padding: 0.625rem 0;
+		border-top: 1px solid var(--line);
+	}
+	li:first-child {
+		border-top: 0;
 	}
 	time {
-		color: GrayText;
+		color: var(--muted);
+		font-size: 0.875rem;
 		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+	}
+	.more {
+		align-self: center;
+	}
+	@media (max-width: 30rem) {
+		li {
+			grid-template-columns: 1fr;
+			gap: 0.125rem;
+		}
 	}
 </style>

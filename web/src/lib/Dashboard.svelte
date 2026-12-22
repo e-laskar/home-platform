@@ -54,14 +54,18 @@
 </script>
 
 <main>
-	<h1>Home</h1>
+	<header>
+		<h1>Home</h1>
+		<div class="account">
+			<button type="button" class="quiet" onclick={() => leave(false)}>Log out</button>
+			<button type="button" class="quiet" onclick={() => leave(true)}>Log out everywhere</button>
+		</div>
+	</header>
 	<nav>
 		<a href="#home" aria-current={page === 'home' ? 'page' : undefined} onclick={(event) => open(event, 'home')}>Home</a>
 		<a href="#history" aria-current={page === 'history' ? 'page' : undefined} onclick={(event) => open(event, 'history')}>
 			History
 		</a>
-		<button type="button" onclick={() => leave(false)}>Log out</button>
-		<button type="button" onclick={() => leave(true)}>Log out everywhere</button>
 	</nav>
 
 	{#if error}
@@ -72,7 +76,7 @@
 		{#if lostBecause}
 			<p class="notice" role="status">Cannot load the home: {lostBecause}</p>
 		{:else}
-			<p>Connecting…</p>
+			<p class="muted">Connecting…</p>
 		{/if}
 	{:else}
 		{#if !connected}
@@ -83,7 +87,7 @@
 		{#if page === 'history'}
 			<History {home} onerror={(message) => (error = message)} />
 		{:else}
-		<ul>
+		<ul class="devices">
 			{#each home.devices as device (device.id)}
 				{#if device.kind === 'light'}
 					<Light light={device} {connected} onerror={(message) => (error = message)} />
@@ -91,48 +95,103 @@
 					<Button button={device} {connected} onerror={(message) => (error = message)} />
 				{/if}
 			{:else}
-				<li>No devices yet.</li>
+				<li class="panel muted">No devices yet.</li>
 			{/each}
 		</ul>
-		<Automations
-			automations={home.automations}
-			devices={home.devices}
-			{connected}
-			onerror={(message) => (error = message)}
-		/>
-		<Place place={home.place} {connected} onerror={(message) => (error = message)} />
+		<div class="panels">
+			<Automations
+				automations={home.automations}
+				devices={home.devices}
+				{connected}
+				onerror={(message) => (error = message)}
+			/>
+			<Place place={home.place} {connected} onerror={(message) => (error = message)} />
+		</div>
 		{/if}
 	{/if}
 </main>
 
 <style>
-	:global(:root) {
-		color-scheme: light dark;
-		font-family: system-ui, sans-serif;
-	}
 	main {
-		max-width: 32rem;
+		display: flex;
+		flex-direction: column;
+		gap: 1.25rem;
+		max-width: 64rem;
 		margin: 0 auto;
-		padding: 1.5rem 1rem;
+		padding: 2rem 1.25rem 3rem;
 	}
-	ul {
-		list-style: none;
-		padding: 0;
+	header {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem;
+	}
+	h1 {
+		font-size: 2rem;
+	}
+	.account {
+		display: flex;
+		gap: 0.25rem;
+	}
+	.account button {
+		padding-inline: 0.625rem;
+		font-size: 0.875rem;
 	}
 	nav {
 		display: flex;
-		gap: 1rem;
+		align-self: flex-start;
+		gap: 0.25rem;
+		padding: 0.25rem;
+		border: 1px solid var(--line);
+		border-radius: 999px;
+		background: var(--surface);
+	}
+	nav a {
+		padding: 0.375rem 1.125rem;
+		border-radius: 999px;
+		color: var(--muted);
+		font-weight: 600;
+		text-decoration: none;
+		transition:
+			background 0.15s,
+			color 0.15s;
+	}
+	nav a:hover {
+		color: var(--text);
 	}
 	nav a[aria-current='page'] {
-		font-weight: bold;
-		text-decoration: none;
+		background: var(--text);
+		color: var(--page);
 	}
-	.notice {
-		padding: 0.75rem;
-		border-radius: 0.5rem;
-		background: light-dark(#eee, #333);
+	.devices {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+		gap: 1rem;
+		margin: 0;
+		padding: 0;
+		list-style: none;
 	}
-	.error {
-		background: light-dark(#fde7e7, #5a1f1f);
+	.panels {
+		display: grid;
+		grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+		align-items: start;
+		gap: 1rem;
+	}
+	@media (max-width: 48rem) {
+		main {
+			padding: 1.25rem 1rem 2rem;
+		}
+		h1 {
+			font-size: 1.625rem;
+		}
+		.account button {
+			min-height: 2rem;
+			padding-inline: 0.5rem;
+			font-size: 0.8125rem;
+		}
+		.panels {
+			grid-template-columns: minmax(0, 1fr);
+		}
 	}
 </style>

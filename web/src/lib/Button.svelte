@@ -44,7 +44,7 @@
 	<div class="presses">
 		{#each presses as [kind, shown] (kind)}
 			<button aria-label="{shown} press on {button.name}" disabled={!connected} onclick={() => press(kind)}>
-				{shown} press
+				{shown}
 			</button>
 		{/each}
 	</div>
@@ -52,11 +52,19 @@
 
 <style>
 	.state {
-		margin-left: auto;
+		color: var(--muted);
+		font-size: 0.9375rem;
+		font-weight: 550;
 	}
 	.presses {
 		display: flex;
-		gap: 0.5rem;
-		width: 100%;
+		flex-wrap: wrap;
+		gap: 0.375rem;
+	}
+	.presses button {
+		flex: 1;
+		padding-inline: 0.625rem;
+		font-size: 0.875rem;
+		white-space: nowrap;
 	}
 </style>

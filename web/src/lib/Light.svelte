@@ -82,27 +82,34 @@
 
 <style>
 	.state {
-		margin-left: auto;
+		color: var(--muted);
+		font-size: 0.9375rem;
+		font-weight: 550;
 	}
 	input[type='range'] {
 		width: 100%;
 		margin: 0.25rem 0;
 	}
 	button[role='switch'] {
-		width: 3.5rem;
-		height: 2rem;
-		padding: 0.25rem;
+		flex: none;
+		width: 3.25rem;
+		height: 1.875rem;
+		min-height: 0;
+		padding: 0.1875rem;
 		border: 0;
-		border-radius: 1rem;
-		background: #767676;
-		cursor: pointer;
+		border-radius: 999px;
+		background: var(--off);
+		justify-content: flex-start;
+		transition: background 0.2s;
+	}
+	button[role='switch']:hover:not(:disabled) {
+		background: color-mix(in srgb, var(--off) 85%, var(--text));
 	}
 	button[role='switch'][aria-checked='true'] {
-		background: #1a7f37;
+		background: var(--accent);
 	}
-	button[role='switch']:disabled {
-		opacity: 0.5;
-		cursor: default;
+	button[role='switch'][aria-checked='true']:hover:not(:disabled) {
+		background: color-mix(in srgb, var(--accent) 88%, black);
 	}
 	.thumb {
 		display: block;
@@ -110,8 +117,10 @@
 		height: 1.5rem;
 		border-radius: 50%;
 		background: white;
+		box-shadow: 0 1px 3px #0000004d;
+		transition: transform 0.2s;
 	}
 	button[aria-checked='true'] .thumb {
-		margin-left: auto;
+		transform: translateX(1.375rem);
 	}
 </style>
