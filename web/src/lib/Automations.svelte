@@ -115,10 +115,13 @@
 
 	function describe({ triggers, action, conditions }: Automation) {
 		const chosen = action.devices.map(nameOf).join(' and ');
-		const then =
+		const command =
 			action.command.type === 'set_brightness'
 				? `set ${chosen} to ${action.command.percent}%`
 				: `${action.command.type === 'turn_on' ? 'turn on' : 'turn off'} ${chosen}`;
+		const steps = action.devices.length ? [command] : [];
+		if (action.alert) steps.push(`send “${action.alert}”`);
+		const then = steps.join(' and ');
 		return capitalized([triggers.map(when).join(' or '), then, ...conditions.map(only)].join(', '));
 	}
 
@@ -213,7 +216,11 @@
 		return {
 			name: field('name'),
 			triggers: triggers.map(triggerFrom),
-			action: { devices: fields.getAll('light') as string[], command: chosen },
+			action: {
+				devices: fields.getAll('light') as string[],
+				command: chosen,
+				alert: field('alert') || undefined
+			},
 			conditions
 		};
 	}
@@ -390,6 +397,14 @@
 					value={percentOf(editing.automation?.action.command)}
 				/>
 			{/if}
+			<label for="automation-alert">Alert on the phones (optional)</label>
+			<input
+				id="automation-alert"
+				type="text"
+				name="alert"
+				maxlength="200"
+				value={editing.automation?.action.alert}
+			/>
 			<label class="condition"><input type="checkbox" bind:checked={editing.only.between} /> Only between</label>
 			{#if editing.only.between}
 				<label for="condition-from">From</label>
@@ -524,7 +539,7 @@
 	}
 	form {
 		display: grid;
-		grid-template-columns: auto 1fr;
+		grid-template-columns: fit-content(45%) minmax(0, 1fr);
 		gap: 0.625rem 1rem;
 		align-items: center;
 		padding: 1rem;

@@ -412,6 +412,23 @@ async fn it_stops_with_the_reason_when_the_days_of_history_are_not_understood() 
 }
 
 #[tokio::test]
+async fn it_stops_with_the_reason_when_the_address_of_alerts_is_not_understood() {
+    let image = empty_image()
+        .await
+        .with_wait_for(WaitFor::exit(ExitWaitStrategy::new().with_exit_code(1)));
+    let container = with_the_built_server(image)
+        .with_env_var("HOME_PLATFORM_ALERTS", "my-home")
+        .start()
+        .await
+        .expect("the server container runs");
+
+    let stderr = String::from_utf8(container.stderr_to_vec().await.unwrap()).unwrap();
+    let expected = "HOME_PLATFORM_ALERTS: \
+        it must be a server and a topic, such as https://ntfy.sh/my-home\n";
+    assert_eq!(stderr, expected);
+}
+
+#[tokio::test]
 async fn it_stops_with_the_reason_when_the_sandbox_setting_is_not_understood() {
     let image = empty_image()
         .await

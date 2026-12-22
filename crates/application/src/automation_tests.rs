@@ -2,13 +2,16 @@ use super::*;
 use crate::history_fake::{FailingHistory, MemoryHistory};
 use crate::{Announced, Announcement};
 use domain::{
-    Action, Automation, AutomationId, Brightness, Command, CommandRequest, Condition, Crossing,
-    Date, Days, Kind, Lasting, Level, LocalMoment, Location, Measure, Measured, Moved, OnOff,
-    Press, Reading, Sense, SunEvent, SunOffset, TimeOfDay, TimeWindow, Trigger, Weekday,
+    Action, AlertText, Automation, AutomationId, Brightness, Command, CommandRequest, Condition,
+    Crossing, Date, Days, Kind, Lasting, Level, LocalMoment, Location, Measure, Measured, Moved,
+    OnOff, Press, Reading, Sense, SunEvent, SunOffset, TimeOfDay, TimeWindow, Trigger, Weekday,
     sun_time_in_utc_minutes,
 };
 use domain::{Cause, Change, Entry, Retention};
-use ports::{AutomationRepository, BoxFuture, Calendar, History, HistoryQuery, PlaceRepository};
+use ports::{
+    AlertFailed, Alerts, AutomationRepository, BoxFuture, Calendar, History, HistoryQuery,
+    PlaceRepository,
+};
 use std::{
     collections::BTreeMap,
     future::Future,
@@ -280,6 +283,7 @@ fn on_all(triggers: Vec<Trigger>, lights: &[&str], command: CommandRequest) -> A
     let action = Action {
         devices: lights.iter().map(|light| DeviceId::new(*light)).collect(),
         command,
+        alert: None,
     };
     Automation::new("Hall light", triggers, action).unwrap()
 }
@@ -502,7 +506,7 @@ fn an_automation_needs_a_trigger_and_a_light() {
         refused,
         [
             "An automation needs a trigger",
-            "An automation needs a light"
+            "An automation needs a light or an alert"
         ]
     );
     assert_eq!(fixture.home.automations(), Ok(vec![]));
@@ -1485,4 +1489,115 @@ fn an_automation_runs_once_a_reading_has_lasted() {
 
     let kitchen_on = (DeviceId::new("kitchen"), Command::TurnOn);
     assert_eq!(sent_by(&fixture), [kitchen_on]);
+}
+
+#[derive(Default)]
+struct Phone {
+    received: Mutex<Vec<(String, String)>>,
+    off: bool,
+}
+
+struct SlowPhone;
+
+impl Alerts for SlowPhone {
+    fn send<'a>(&'a self, _: &'a str, _: &'a str) -> BoxFuture<'a, Result<(), AlertFailed>> {
+        Box::pin(std::future::pending())
+    }
+}
+
+impl Alerts for Phone {
+    fn send<'a>(
+        &'a self,
+        title: &'a str,
+        message: &'a str,
+    ) -> BoxFuture<'a, Result<(), AlertFailed>> {
+        let received = (title.to_owned(), message.to_owned());
+        self.received.lock().unwrap().push(received);
+        let sent = if self.off {
+            Err(AlertFailed("the phone is off".into()))
+        } else {
+            Ok(())
+        };
+        Box::pin(std::future::ready(sent))
+    }
+}
+
+fn fixture_with_phone(off: bool) -> (Fixture, Arc<Phone>) {
+    let phone = Arc::new(Phone {
+        off,
+        ..Phone::default()
+    });
+    let mut fixture = fixture();
+    fixture.home = fixture.home.with_alerts(Some(phone.clone()));
+    (fixture, phone)
+}
+
+fn alerting(message: &str) -> Automation {
+    let mut automation = timed(at(7, 0), "kitchen", CommandRequest::TurnOn);
+    automation.action.alert = AlertText::new(message).ok();
+    automation
+}
+
+#[test]
+fn an_automation_sends_its_alert_under_its_name_after_its_command() {
+    let (fixture, phone) = fixture_with_phone(false);
+    let automation = alerting("Good morning");
+    fixture.home.add_automation(automation.clone()).unwrap();
+
+    assert_eq!(run(fixture.home.run_due_automations(utc(7, 0))), []);
+
+    let received = (automation.name().to_owned(), "Good morning".to_owned());
+    assert_eq!(*phone.received.lock().unwrap(), [received]);
+    let kitchen_on = (DeviceId::new("kitchen"), Command::TurnOn);
+    assert_eq!(sent_by(&fixture), [kitchen_on]);
+}
+
+#[test]
+fn an_alert_that_is_slow_to_send_delays_no_light() {
+    let mut fixture = fixture();
+    fixture.home = fixture.home.with_alerts(Some(Arc::new(SlowPhone)));
+    fixture.home.add_automation(alerting("Hello")).unwrap();
+    let dim = CommandRequest::SetBrightness { percent: 40 };
+    let next = timed(at(7, 0), "living-room", dim);
+    fixture.home.add_automation(next).unwrap();
+
+    let running = std::pin::pin!(fixture.home.run_due_automations(utc(7, 0)));
+    let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+    assert!(running.poll(&mut context).is_pending());
+
+    assert_eq!(sent_by(&fixture).len(), 2);
+}
+
+#[test]
+fn an_alert_that_is_not_sent_is_reported_and_the_light_still_turns_on() {
+    let (fixture, _phone) = fixture_with_phone(true);
+    fixture.home.add_automation(alerting("Hello")).unwrap();
+
+    let failures = run(fixture.home.run_due_automations(utc(7, 0)));
+
+    assert_eq!(failures, [Error::AlertFailed("the phone is off".into())]);
+    assert_eq!(
+        failures[0].to_string(),
+        "The alert was not sent: the phone is off"
+    );
+    assert_eq!(sent_by(&fixture).len(), 1);
+}
+
+#[test]
+fn a_home_without_alerts_refuses_them() {
+    let fixture = fixture();
+    assert!(!fixture.home.can_send_alerts());
+    let refused = fixture.home.add_automation(alerting("Hello"));
+    assert_eq!(refused, Err(Error::NoAlerts));
+    assert_eq!(run(fixture.home.send_test_alert()), Err(Error::NoAlerts));
+    assert_eq!(
+        Error::NoAlerts.to_string(),
+        "Set HOME_PLATFORM_ALERTS to send alerts"
+    );
+
+    let (fixture, phone) = fixture_with_phone(false);
+    assert!(fixture.home.can_send_alerts());
+    assert_eq!(run(fixture.home.send_test_alert()), Ok(()));
+    let received = ("Home".into(), "Alerts from the home work".into());
+    assert_eq!(*phone.received.lock().unwrap(), [received]);
 }

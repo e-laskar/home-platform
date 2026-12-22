@@ -2,7 +2,7 @@
 
 Local-first home automation. It runs on your own server or Raspberry Pi and sends nothing to the cloud.
 
-Status: step 8 of the [roadmap](docs/roadmap.md) done: devices come from integrations, programs of their own that the server runs, Zigbee lights, buttons and sensors work through Zigbee2MQTT, and [the platform installs on a Raspberry Pi](docs/raspberry-pi.md) with Docker Compose. The dashboard asks for the household password, and integrations run in a sandbox. Two simulated lights are controlled and renamed from the dashboard, one can be dimmed, and they are remembered across restarts. A simulated button reports short, double and long presses, and automations created from the dashboard turn lights on, off or to a brightness when it is pressed, at a time of day, or before or after sunrise or sunset at the home's location. Conditions limit them to a time window, a light's state or some days of the week. A History page lists what happened to each device and what caused it: the dashboard, an automation or the device itself.
+Status: step 10 of the [roadmap](docs/roadmap.md) done: devices come from integrations, programs of their own that the server runs, Zigbee lights, buttons and sensors work through Zigbee2MQTT, and [the platform installs on a Raspberry Pi](docs/raspberry-pi.md) with Docker Compose. The dashboard asks for the household password, and integrations run in a sandbox. Two simulated lights are controlled and renamed from the dashboard, one can be dimmed, and they are remembered across restarts. A simulated button reports short, double and long presses, and automations created from the dashboard turn lights on, off or to a brightness when it is pressed, at a time of day, or before or after sunrise or sunset at the home's location. Conditions limit them to a time window, a light's state or some days of the week, a sensor's report or a level. They can also send alerts to phones. A History page lists what happened to each device and what caused it: the dashboard, an automation or the device itself.
 
 ## Run
 
@@ -25,6 +25,8 @@ It answers only when reached by IP address or `localhost`, so a website cannot r
 Devices are kept in `home-platform.db`, in the folder the server starts from. `HOME_PLATFORM_DB` sets another file. The server prints its full path when it starts.
 
 The history is kept for 30 days, so the SD card of a Raspberry Pi does not fill up. `HOME_PLATFORM_HISTORY_DAYS` sets between 1 and 3650 days.
+
+Automations can send alerts to phones through [ntfy](https://ntfy.sh) ([ADR 0013](docs/adr/0013-alerts-through-ntfy.md)). `HOME_PLATFORM_ALERTS` is the topic they go to, such as `https://ntfy.example.com/a-name-hard-to-guess`, and `HOME_PLATFORM_ALERTS_TOKEN` its access token, if it needs one. Without the first one, the home sends no alerts.
 
 The server runs every executable in the `integrations` folder, in the folder the server starts from, or in the folder `HOME_PLATFORM_INTEGRATIONS` names. An integration brings devices to the home, and can be written in any language: [the integration protocol](docs/integration-protocol.md) says what it reads and writes. [`testing/integrations/porch`](testing/integrations/porch) is a small one in Python.
 

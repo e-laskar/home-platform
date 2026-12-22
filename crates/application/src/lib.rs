@@ -12,8 +12,8 @@ use domain::{
     Trigger, checked_name,
 };
 use ports::{
-    AutomationRepository, Calendar, Clock, DeviceGateway, DeviceRepository, EventPublisher,
-    History, HistoryQuery, NoResponse, PlaceRepository, StorageFailed,
+    AlertFailed, Alerts, AutomationRepository, Calendar, Clock, DeviceGateway, DeviceRepository,
+    EventPublisher, History, HistoryQuery, NoResponse, PlaceRepository, StorageFailed,
 };
 use std::{
     collections::BTreeMap,
@@ -74,7 +74,9 @@ pub enum Error {
     UnknownTimeZone(String),
     NoPlace,
     NoTrigger,
-    NoLight,
+    NoAction,
+    NoAlerts,
+    AlertFailed(String),
     DidNotRespond { name: String },
     StorageFailed(StorageFailed),
 }
@@ -99,7 +101,9 @@ impl fmt::Display for Error {
             Self::UnknownTimeZone(name) => write!(f, "Unknown time zone {name}"),
             Self::NoPlace => f.write_str("Set where the home is to use sunrise or sunset"),
             Self::NoTrigger => f.write_str("An automation needs a trigger"),
-            Self::NoLight => f.write_str("An automation needs a light"),
+            Self::NoAction => f.write_str("An automation needs a light or an alert"),
+            Self::NoAlerts => f.write_str("Set HOME_PLATFORM_ALERTS to send alerts"),
+            Self::AlertFailed(reason) => write!(f, "The alert was not sent: {reason}"),
             Self::DidNotRespond { name } => write!(f, "{name} did not respond"),
             Self::StorageFailed(failure) => failure.fmt(f),
         }
@@ -118,6 +122,7 @@ pub struct Home {
     events: Arc<dyn EventPublisher>,
     clock: Arc<dyn Clock>,
     calendar: Arc<dyn Calendar>,
+    alerts: Option<Arc<dyn Alerts>>,
     /// Keeps find + save + publish atomic, so events follow state order.
     recording: Mutex<()>,
 }
@@ -139,8 +144,27 @@ impl Home {
             events,
             clock,
             calendar,
+            alerts: None,
             recording: Mutex::new(()),
         }
+    }
+
+    pub fn with_alerts(self, alerts: Option<Arc<dyn Alerts>>) -> Self {
+        Self { alerts, ..self }
+    }
+
+    pub fn can_send_alerts(&self) -> bool {
+        self.alerts.is_some()
+    }
+
+    pub async fn send_test_alert(&self) -> Result<(), Error> {
+        self.send_alert("Home", "Alerts from the home work").await
+    }
+
+    async fn send_alert(&self, title: &str, message: &str) -> Result<(), Error> {
+        let alerts = self.alerts.as_ref().ok_or(Error::NoAlerts)?;
+        let sent = alerts.send(title, message).await;
+        sent.map_err(|AlertFailed(reason)| Error::AlertFailed(reason))
     }
 
     pub fn devices(&self) -> Result<Vec<Device>, Error> {
@@ -403,6 +427,7 @@ impl Home {
             Err(failure) => return vec![failure],
         };
         let mut failures = Vec::new();
+        let mut alerts = Vec::new();
         for (id, automation) in &situation.automations {
             if due(automation, &situation)
                 && automation.conditions_hold(&situation.moment, &situation.devices)
@@ -418,6 +443,14 @@ impl Home {
                         failures.push(error);
                     }
                 }
+                if let Some(alert) = &action.alert {
+                    alerts.push((automation.name(), alert.as_str()));
+                }
+            }
+        }
+        for (title, message) in alerts {
+            if let Err(error) = self.send_alert(title, message).await {
+                failures.push(error);
             }
         }
         failures
@@ -453,7 +486,7 @@ impl Home {
             .check(&devices)
             .map_err(|refusal| match refusal {
                 AutomationRefusal::NoTrigger => Error::NoTrigger,
-                AutomationRefusal::NoLight => Error::NoLight,
+                AutomationRefusal::NoAction => Error::NoAction,
                 AutomationRefusal::Unknown(id) => Error::UnknownDevice(id),
                 AutomationRefusal::NotAButton(id) => Error::NotAButton { name: name_of(&id) },
                 AutomationRefusal::NeverReports(id) => Error::NeverReports { name: name_of(&id) },
@@ -462,6 +495,9 @@ impl Home {
                     Refusal::InvalidBrightness(invalid) => Error::InvalidBrightness(invalid),
                 },
             })?;
+        if automation.action.alert.is_some() && !self.can_send_alerts() {
+            return Err(Error::NoAlerts);
+        }
         if automation.uses_the_sun() && self.place.get()?.is_none() {
             return Err(Error::NoPlace);
         }

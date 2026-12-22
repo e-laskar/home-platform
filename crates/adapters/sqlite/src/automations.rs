@@ -4,7 +4,7 @@ use crate::{
 };
 use application::ports::{AutomationRepository, StorageFailed};
 use domain::{
-    Action, Automation, AutomationId, CommandRequest, Crossing, DeviceId, InvalidOffset,
+    Action, AlertText, Automation, AutomationId, CommandRequest, Crossing, DeviceId, InvalidOffset,
     InvalidTime, Lasting, SunEvent, SunOffset, TimeOfDay, Trigger,
 };
 use rusqlite::{Connection, Row, params, types::Type};
@@ -26,7 +26,7 @@ impl AutomationRepository for SqliteAutomations {
         let mut triggers = load_triggers(&connection).map_err(failed)?;
         let mut lights = load_lights(&connection).map_err(failed)?;
         let mut statement = connection
-            .prepare("SELECT id, name, command, percent FROM automations ORDER BY id")
+            .prepare("SELECT id, name, command, percent, alert FROM automations ORDER BY id")
             .map_err(failed)?;
         let rows = statement
             .query_map([], |row| {
@@ -34,6 +34,7 @@ impl AutomationRepository for SqliteAutomations {
                 let action = Action {
                     devices: lights.remove(&id).unwrap_or_default(),
                     command: command_from(row)?,
+                    alert: alert_from(row)?,
                 };
                 let triggers = triggers.remove(&id).unwrap_or_default();
                 let automation = Automation::new(&row.get::<_, String>(1)?, triggers, action)
@@ -56,8 +57,13 @@ impl AutomationRepository for SqliteAutomations {
         let (command, percent) = command_columns(automation.action.command);
         connection
             .execute(
-                "INSERT INTO automations (name, command, percent) VALUES (?1, ?2, ?3)",
-                params![automation.name(), command, percent],
+                "INSERT INTO automations (name, command, percent, alert) VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    automation.name(),
+                    command,
+                    percent,
+                    alert_column(&automation)
+                ],
             )
             .map_err(failed)?;
         let id = connection.last_insert_rowid();
@@ -72,8 +78,15 @@ impl AutomationRepository for SqliteAutomations {
         let connection = connection.transaction().map_err(failed)?;
         let changed = connection
             .execute(
-                "UPDATE automations SET name = ?2, command = ?3, percent = ?4 WHERE id = ?1",
-                params![id.value() as i64, automation.name(), command, percent],
+                "UPDATE automations SET name = ?2, command = ?3, percent = ?4, alert = ?5
+                 WHERE id = ?1",
+                params![
+                    id.value() as i64,
+                    automation.name(),
+                    command,
+                    percent,
+                    alert_column(&automation)
+                ],
             )
             .map_err(failed)?;
         if changed == 1 {
@@ -308,6 +321,19 @@ fn trigger_from(row: &Row) -> rusqlite::Result<Trigger> {
         }
         trigger => Err(unknown(1, "trigger", trigger)),
     }
+}
+
+fn alert_column(automation: &Automation) -> Option<&str> {
+    automation.action.alert.as_ref().map(AlertText::as_str)
+}
+
+fn alert_from(row: &Row) -> rusqlite::Result<Option<AlertText>> {
+    let Some(alert) = row.get::<_, Option<String>>(4)? else {
+        return Ok(None);
+    };
+    AlertText::new(&alert).map(Some).map_err(|invalid| {
+        rusqlite::Error::FromSqlConversionFailure(4, Type::Text, Box::new(invalid))
+    })
 }
 
 fn command_columns(command: CommandRequest) -> (&'static str, Option<i64>) {

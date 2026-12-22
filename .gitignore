@@ -14,3 +14,4 @@ node_modules/
 /deploy/.env
 /deploy/data/
 /deploy/caddy/
+/deploy/ntfy/

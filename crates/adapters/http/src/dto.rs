@@ -1,9 +1,9 @@
 use application::{Error, Home, Place};
 use domain::{
-    Action, Automation, AutomationId, Brightness, CommandRequest, Condition, Crossing, Days,
-    Device, DeviceId, InvalidOffset, InvalidTime, Kind, Lasting, Level, Location, Measure, OnOff,
-    Press, Pressed, Reading, Sense, Sensed, SunEvent, SunOffset, TimeOfDay, TimeWindow, Trigger,
-    Weekday,
+    Action, AlertText, Automation, AutomationId, Brightness, CommandRequest, Condition, Crossing,
+    Days, Device, DeviceId, InvalidOffset, InvalidTime, Kind, Lasting, Level, Location, Measure,
+    OnOff, Press, Pressed, Reading, Sense, Sensed, SunEvent, SunOffset, TimeOfDay, TimeWindow,
+    Trigger, Weekday,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -188,6 +188,7 @@ pub(crate) struct HomeDto {
     devices: Vec<DeviceDto>,
     automations: Vec<SavedAutomationDto>,
     place: Option<PlaceDto>,
+    alerts: bool,
 }
 
 pub(crate) fn home_snapshot(home: &Home) -> Result<HomeDto, Error> {
@@ -202,6 +203,7 @@ pub(crate) fn home_snapshot(home: &Home) -> Result<HomeDto, Error> {
         devices,
         automations,
         place,
+        alerts: home.can_send_alerts(),
     })
 }
 
@@ -549,6 +551,8 @@ impl From<Place> for PlaceDto {
 struct ActionDto {
     devices: Vec<String>,
     command: CommandDto,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    alert: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -575,6 +579,11 @@ impl TryFrom<AutomationDto> for Automation {
         let action = Action {
             devices: action.devices.into_iter().map(DeviceId::new).collect(),
             command: action.command.into(),
+            alert: action
+                .alert
+                .map(|text| AlertText::new(&text))
+                .transpose()
+                .map_err(|invalid| invalid.to_string())?,
         };
         let conditions = conditions
             .into_iter()
@@ -605,6 +614,7 @@ impl From<(AutomationId, Automation)> for SavedAutomationDto {
                     .map(|light| light.as_str().to_owned())
                     .collect(),
                 command: action.command.into(),
+                alert: action.alert.map(|alert| alert.as_str().to_owned()),
             },
             conditions: conditions.into_iter().map(ConditionDto::from).collect(),
         };

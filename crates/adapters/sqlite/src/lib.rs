@@ -25,7 +25,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-const SCHEMA_CHANGES: [&str; 12] = [
+const SCHEMA_CHANGES: [&str; 13] = [
     "CREATE TABLE devices (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -169,6 +169,7 @@ const SCHEMA_CHANGES: [&str; 12] = [
     ALTER TABLE conditions ADD COLUMN side TEXT;
     ALTER TABLE conditions ADD COLUMN threshold INTEGER;",
     "ALTER TABLE automation_triggers ADD COLUMN minutes INTEGER",
+    "ALTER TABLE automations ADD COLUMN alert TEXT",
 ];
 
 const COLUMNS: &str = "id, name, is_on, brightness, reported_at_ms, kind, last_press, reading";
@@ -508,9 +509,10 @@ mod tests {
     use application::ports::AutomationRepository;
     use application::{Place, ports::PlaceRepository};
     use domain::{
-        Action, Automation, AutomationId, Brightness, CommandRequest, Condition, Crossing, Days,
-        Lasting, Level, LightValue, Location, Measure, Measured, OnOff, Press, Pressed, Reading,
-        Sense, Sensed, State, SunEvent, SunOffset, TimeOfDay, TimeWindow, Trigger, Weekday,
+        Action, AlertText, Automation, AutomationId, Brightness, CommandRequest, Condition,
+        Crossing, Days, Lasting, Level, LightValue, Location, Measure, Measured, OnOff, Press,
+        Pressed, Reading, Sense, Sensed, State, SunEvent, SunOffset, TimeOfDay, TimeWindow,
+        Trigger, Weekday,
     };
     use std::time::{Duration, SystemTime};
     use tempfile::TempDir;
@@ -624,7 +626,7 @@ mod tests {
         let path = folder.path().join("home.db");
         drop(database(&folder));
         let newer = Connection::open(&path).unwrap();
-        newer.pragma_update(None, "user_version", 13).unwrap();
+        newer.pragma_update(None, "user_version", 14).unwrap();
         drop(newer);
 
         let Err(StorageFailed(reason)) = SqliteDevices::open(&path) else {
@@ -632,7 +634,7 @@ mod tests {
         };
 
         let expected =
-            "the database comes from a newer version (schema 13, this version knows up to 12)";
+            "the database comes from a newer version (schema 14, this version knows up to 13)";
         assert_eq!(reason, expected);
     }
 
@@ -759,12 +761,37 @@ mod tests {
                  ALTER TABLE conditions DROP COLUMN side;
                  ALTER TABLE conditions DROP COLUMN threshold;
                  ALTER TABLE automation_triggers DROP COLUMN minutes;
+                 ALTER TABLE automations DROP COLUMN alert;
                  PRAGMA user_version = 10;",
             )
             .unwrap();
         drop(devices);
 
         assert_eq!(database(&folder).all(), Ok(vec![remote]));
+    }
+
+    #[test]
+    fn alerts_are_kept_with_their_automation() {
+        let folder = TempDir::new().unwrap();
+        let automations = database(&folder).automations();
+        let mut automation = after_sunset();
+        automation.action.alert = AlertText::new("The sun has set").ok();
+        let id = automations.add(automation.clone()).unwrap();
+        let kept = || database(&folder).automations().all();
+        assert_eq!(kept(), Ok(vec![(id, automation.clone())]));
+
+        automations.replace(id, after_sunset()).unwrap();
+        assert_eq!(kept(), Ok(vec![(id, after_sunset())]));
+        automations.replace(id, automation.clone()).unwrap();
+        assert_eq!(kept(), Ok(vec![(id, automation)]));
+
+        let devices = database(&folder);
+        let blank = "UPDATE automations SET alert = ' '";
+        devices.lock().execute(blank, []).unwrap();
+        let Err(StorageFailed(reason)) = automations.all() else {
+            panic!("a blank alert cannot be read");
+        };
+        assert!(reason.contains("index: 4"), "{reason}");
     }
 
     #[test]
@@ -932,6 +959,7 @@ mod tests {
         let action = Action {
             devices: lights.iter().map(|light| DeviceId::new(*light)).collect(),
             command,
+            alert: None,
         };
         let name = format!("Automation of {}", lights.join("+"));
         Automation::new(&name, triggers, action).unwrap()

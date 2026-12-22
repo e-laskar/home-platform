@@ -3,7 +3,7 @@ use crate::{
     LocalMoment, Location, Moved, Press, Reading, Refusal, SunEvent, SunOffset, TimeOfDay,
     device::checked_name, sun_time_in_utc_minutes,
 };
-use std::time::SystemTime;
+use std::{fmt, time::SystemTime};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct AutomationId(u64);
@@ -49,6 +49,41 @@ pub enum Trigger {
 pub struct Action {
     pub devices: Vec<DeviceId>,
     pub command: CommandRequest,
+    pub alert: Option<AlertText>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlertText(String);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidAlert;
+
+const LONGEST_ALERT: usize = 200;
+
+impl fmt::Display for InvalidAlert {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "An alert must have between 1 and {LONGEST_ALERT} characters"
+        )
+    }
+}
+
+impl std::error::Error for InvalidAlert {}
+
+impl AlertText {
+    pub fn new(text: &str) -> Result<Self, InvalidAlert> {
+        let text = text.trim();
+        if (1..=LONGEST_ALERT).contains(&text.chars().count()) {
+            Ok(Self(text.to_owned()))
+        } else {
+            Err(InvalidAlert)
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,7 +99,7 @@ const MINUTES_IN_A_DAY: i64 = 24 * 60;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AutomationRefusal {
     NoTrigger,
-    NoLight,
+    NoAction,
     Unknown(DeviceId),
     NotAButton(DeviceId),
     NeverReports(DeviceId),
@@ -144,8 +179,8 @@ impl Automation {
         if self.triggers.is_empty() {
             return Err(AutomationRefusal::NoTrigger);
         }
-        if self.action.devices.is_empty() {
-            return Err(AutomationRefusal::NoLight);
+        if self.action.devices.is_empty() && self.action.alert.is_none() {
+            return Err(AutomationRefusal::NoAction);
         }
         let find = |id: &DeviceId| {
             devices
@@ -266,6 +301,7 @@ mod tests {
         Action {
             devices: lights.iter().map(|light| id(light)).collect(),
             command,
+            alert: None,
         }
     }
 
@@ -337,7 +373,7 @@ mod tests {
         );
 
         assert_eq!(no_trigger.check(&home()), Err(AutomationRefusal::NoTrigger));
-        assert_eq!(no_light.check(&home()), Err(AutomationRefusal::NoLight));
+        assert_eq!(no_light.check(&home()), Err(AutomationRefusal::NoAction));
     }
 
     #[test]
@@ -582,6 +618,27 @@ mod tests {
             expecting.check(&home()),
             Err(AutomationRefusal::Unknown(id("door")))
         );
+    }
+
+    #[test]
+    fn an_alert_has_between_1_and_200_characters_once_trimmed() {
+        let longest = "é".repeat(200);
+        assert_eq!(AlertText::new(&longest).unwrap().as_str(), longest);
+        assert_eq!(AlertText::new("  Hello \n").unwrap().as_str(), "Hello");
+        for refused in ["", " ", &"é".repeat(201)] {
+            assert_eq!(AlertText::new(refused), Err(InvalidAlert));
+        }
+        assert_eq!(
+            InvalidAlert.to_string(),
+            "An alert must have between 1 and 200 characters"
+        );
+    }
+
+    #[test]
+    fn an_alert_is_enough_without_a_light() {
+        let mut action = on(&[], CommandRequest::TurnOn);
+        action.alert = AlertText::new("Hello").ok();
+        assert_eq!(when(vec![at(7, 30)], action).check(&home()), Ok(()));
     }
 
     #[test]

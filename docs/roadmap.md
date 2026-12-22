@@ -13,7 +13,7 @@ Each step ends with something a user can try from the dashboard. Steps are done 
 | 7 | Login and sandboxed integrations | Done |
 | 8 | Sensors | Done |
 | 9 | Finer automations | Done |
-| 10 | Alerts on the phone | Planned |
+| 10 | Alerts on the phone | Done |
 | 11 | More devices to control | Planned |
 | 12 | Rooms and scenes | Planned |
 
@@ -70,7 +70,7 @@ Devices that only report. Their reports are kept in the history.
 
 ## 10. Alerts on the phone
 
-An automation can send a notification to the phones of the home, such as "Front door has been open for 10 minutes".
+An automation can send a notification to the phones of the home, such as "Front door has been open for 10 minutes", on its own or along with a command to lights. Alerts go through ntfy, which can run on the Raspberry Pi ([ADR 0013](adr/0013-alerts-through-ntfy.md)). Done.
 
 ## 11. More devices to control
 

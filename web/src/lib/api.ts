@@ -57,14 +57,14 @@ export type Condition =
 export type Automation = {
 	name: string;
 	triggers: Trigger[];
-	action: { devices: string[]; command: Command };
+	action: { devices: string[]; command: Command; alert?: string };
 	conditions: Condition[];
 };
 
 export type SavedAutomation = Automation & { id: number };
 
 export type Place = { latitude: number; longitude: number; timeZone: string };
-export type Home = { devices: Device[]; automations: SavedAutomation[]; place: Place | null };
+export type Home = { devices: Device[]; automations: SavedAutomation[]; place: Place | null; alerts: boolean };
 
 export type Change =
 	| { type: 'light'; on: boolean; brightness: number | null }
@@ -142,6 +142,10 @@ export async function removeAutomation(id: number): Promise<void> {
 export async function setPlace(place: Place): Promise<Place> {
 	const response = await send('PUT', '/api/place', place, 'Saving the location failed');
 	return response.json();
+}
+
+export async function sendTestAlert(): Promise<void> {
+	await send('POST', '/api/alerts/test', undefined, 'Sending the test alert failed');
 }
 
 export async function loadHistory(device?: string, before?: number): Promise<HistoryEntry[]> {

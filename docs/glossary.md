@@ -14,7 +14,8 @@ Code, scenarios and the dashboard use these words with exactly these meanings.
 | **Trigger** | What starts an automation: a button getting a given press, a sensor reporting a given reading such as "Front door opens", what a sensor reports having lasted such as "Front door has been open for 10 minutes", a level crossing a threshold such as "Bedroom temperature rises above 25 °C", a time of day such as 07:30, or sunrise or sunset moved by an offset such as "15 minutes after sunset" |
 | **Location** | Where the home is: a latitude, a longitude and a time zone. Times of day are in its time zone, and sunrise and sunset are computed from it |
 | **Condition** | What must hold for an automation to act, checked in the home's local time: a time window such as "only between 22:00 and 06:00", which can cross midnight, the state of a light such as "only if Kitchen is off", what a sensor last reported such as "only if Front door is closed", a level such as "only if Bedroom temperature is below 18 °C", or days of the week such as "only on Saturday and Sunday" |
-| **Action** | A command an automation sends to one or more lights, such as "turn on Kitchen and Living room" |
+| **Action** | A command an automation sends to one or more lights, such as "turn on Kitchen and Living room", an alert, or both |
+| **Alert** | A message an automation sends to the phones of the home, such as "Close the door" |
 | **History** | What happened to the devices: a light that changed or a button that got a press, with when and its cause. Kept for 30 days unless set otherwise |
 | **Cause** | What made a device change: the dashboard, an automation (kept with its name at that time), or the device itself, such as a switch on the wall |
 | **Integration** | A program of its own that brings devices to the home and translates for them, such as simulated lights or a Zigbee stick. It speaks [the integration protocol](integration-protocol.md) |

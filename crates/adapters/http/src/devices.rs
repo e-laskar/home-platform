@@ -61,7 +61,9 @@ pub(crate) fn status_of(error: &Error) -> StatusCode {
         | Error::UnknownTimeZone(_)
         | Error::NoPlace
         | Error::NoTrigger
-        | Error::NoLight => StatusCode::UNPROCESSABLE_ENTITY,
+        | Error::NoAlerts
+        | Error::NoAction => StatusCode::UNPROCESSABLE_ENTITY,
+        Error::AlertFailed(_) => StatusCode::BAD_GATEWAY,
         Error::DidNotRespond { .. } => StatusCode::GATEWAY_TIMEOUT,
         Error::StorageFailed(_) => StatusCode::INTERNAL_SERVER_ERROR,
     }
@@ -78,11 +80,21 @@ mod tests {
     use crate::testing::api_whose_storage_fails_with;
 
     #[test]
+    fn an_alert_the_service_does_not_take_is_a_bad_gateway() {
+        let failed = Error::AlertFailed("the phone is off".into());
+        assert_eq!(status_of(&failed), StatusCode::BAD_GATEWAY);
+        assert_eq!(
+            status_of(&Error::NoAlerts),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
+
+    #[test]
     fn an_automation_that_can_never_run_cannot_be_processed() {
         let never_reports = Error::NeverReports {
             name: "Kitchen".into(),
         };
-        for refused in [Error::NoTrigger, Error::NoLight, never_reports] {
+        for refused in [Error::NoTrigger, Error::NoAction, never_reports] {
             assert_eq!(status_of(&refused), StatusCode::UNPROCESSABLE_ENTITY);
         }
     }

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { followHome, logOut, logOutEverywhere, type Home } from './api';
+	import Alerts from './Alerts.svelte';
 	import Automations from './Automations.svelte';
 	import Button from './Button.svelte';
 	import DeviceCard from './DeviceCard.svelte';
@@ -111,7 +112,10 @@
 				{connected}
 				onerror={(message) => (error = message)}
 			/>
-			<Place place={home.place} {connected} onerror={(message) => (error = message)} />
+			<div class="settings">
+				<Place place={home.place} {connected} onerror={(message) => (error = message)} />
+				<Alerts available={home.alerts} {connected} onerror={(message) => (error = message)} />
+			</div>
 		</div>
 		{/if}
 	{/if}
@@ -182,6 +186,10 @@
 		display: grid;
 		grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
 		align-items: start;
+		gap: 1rem;
+	}
+	.settings {
+		display: grid;
 		gap: 1rem;
 	}
 	@media (max-width: 48rem) {

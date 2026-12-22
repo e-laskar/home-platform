@@ -15,6 +15,8 @@ services:
       HOME_PLATFORM_MQTT: mqtt://mosquitto:1883
       HOME_PLATFORM_HOSTS: ${HOME_PLATFORM_NAME:-raspberrypi.local}
       HOME_PLATFORM_HTTPS: "true"
+      HOME_PLATFORM_ALERTS: ${HOME_PLATFORM_ALERTS:-}
+      HOME_PLATFORM_ALERTS_TOKEN: ${HOME_PLATFORM_ALERTS_TOKEN:-}
     volumes:
       - ./data:/data
     depends_on:
@@ -28,6 +30,7 @@ services:
       - "80:80"
       - "443:443"
       - "8443:8443"
+      - "8444:8444"
     environment:
       HOME_PLATFORM_NAME: ${HOME_PLATFORM_NAME:-raspberrypi.local}
     volumes:
@@ -56,4 +59,19 @@ services:
       - ${ZIGBEE_STICK:?Set ZIGBEE_STICK in .env to the path of the Zigbee USB stick}:/dev/ttyACM0
     depends_on:
       - mosquitto
+    logging: *logging
+
+  ntfy:
+    image: binwiederhier/ntfy:v2
+    profiles: [alerts]
+    restart: unless-stopped
+    command: serve
+    environment:
+      TZ: ${TZ:-Europe/Paris}
+      NTFY_BASE_URL: https://${HOME_PLATFORM_NAME:-raspberrypi.local}:8444
+      NTFY_BEHIND_PROXY: "true"
+      NTFY_CACHE_FILE: /var/lib/ntfy/cache.db
+      NTFY_UPSTREAM_BASE_URL: ${NTFY_UPSTREAM_BASE_URL:-}
+    volumes:
+      - ./ntfy:/var/lib/ntfy
     logging: *logging
