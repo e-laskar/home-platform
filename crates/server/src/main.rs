@@ -54,6 +54,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
         database: database.clone(),
         integrations: std::path::absolute(integrations)?,
         retention,
+        backups: env::var_os("HOME_PLATFORM_BACKUPS").map(PathBuf::from),
+        backup_folders: server::folders_from(
+            env::var("HOME_PLATFORM_BACKUP_FOLDERS").ok().as_deref(),
+        ),
         own_names: server::own_names_from(env::var("HOME_PLATFORM_HOSTS").ok().as_deref()),
         behind_https: server::behind_https_from(env::var("HOME_PLATFORM_HTTPS").ok().as_deref()),
         launch: server::launch_from(

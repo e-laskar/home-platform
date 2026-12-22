@@ -31,6 +31,8 @@ rumqttc.workspace = true
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
 tempfile = "3.27.0"
 tokio = { workspace = true, features = ["test-util"] }
+flate2 = "1"
+tar = "0.4"
 testcontainers = "0.29.2"
 tokio-tungstenite = "0.30"
 

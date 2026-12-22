@@ -38,13 +38,20 @@ pub fn retention_from(days: Option<&str>) -> Result<Retention, InvalidRetention>
     }
 }
 
-pub fn own_names_from(names: Option<&str>) -> Vec<String> {
-    names
-        .unwrap_or_default()
+/// The items of a list written between commas, such as an environment variable.
+fn listed(list: Option<&str>) -> impl Iterator<Item = &str> {
+    list.unwrap_or_default()
         .split(',')
-        .map(|name| name.trim().to_ascii_lowercase())
-        .filter(|name| !name.is_empty())
-        .collect()
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+}
+
+pub fn own_names_from(names: Option<&str>) -> Vec<String> {
+    listed(names).map(str::to_ascii_lowercase).collect()
+}
+
+pub fn folders_from(folders: Option<&str>) -> Vec<PathBuf> {
+    listed(folders).map(PathBuf::from).collect()
 }
 
 pub struct Settings {
@@ -56,6 +63,10 @@ pub struct Settings {
     pub behind_https: bool,
     pub launch: Launch,
     pub alerts: Option<Arc<dyn Alerts>>,
+    /// Where nightly backups go, a folder the home never creates, so an unplugged drive is noticed.
+    pub backups: Option<PathBuf>,
+    /// More folders a backup holds, such as Zigbee2MQTT's.
+    pub backup_folders: Vec<PathBuf>,
 }
 
 pub fn alerts_from(

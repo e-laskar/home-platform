@@ -47,6 +47,10 @@ struct World {
     porch_connects: Vec<u16>,
     minutes_gone: i64,
     phones: Option<Phones>,
+    /// The folder of the backups, on the "USB drive", and where it is moved when unplugged.
+    drive: Option<TempDir>,
+    backup_folders: Vec<PathBuf>,
+    downloaded: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Clone)]
@@ -112,6 +116,8 @@ impl World {
             database: storage.path().join("home.db"),
             integrations,
             retention: domain::Retention::DEFAULT,
+            backups: self.drive.as_ref().map(|drive| drive.path().join("home")),
+            backup_folders: self.backup_folders.clone(),
             own_names: self.own_names.clone(),
             behind_https: false,
             launch: adapter_integrations::Launch::Sandboxed {
@@ -469,6 +475,33 @@ impl World {
             .and_then(|cookie| cookie.split(';').next())
             .map(str::to_owned);
         (status, response.json().await.unwrap_or(Value::Null), cookie)
+    }
+
+    async fn download(&self, path: &str) -> (u16, Vec<u8>) {
+        let mut request = reqwest::Client::new().get(format!("http://{}{path}", self.address));
+        if let Some(session) = &self.session {
+            request = request.header("cookie", session);
+        }
+        let response = request.send().await.unwrap();
+        let status = response.status().as_u16();
+        (status, response.bytes().await.unwrap().to_vec())
+    }
+
+    fn backup_folder(&self) -> PathBuf {
+        self.drive
+            .as_ref()
+            .expect("a USB drive")
+            .path()
+            .join("home")
+    }
+
+    fn files_on_the_drive(&self) -> Vec<String> {
+        let mut names: Vec<_> = fs::read_dir(self.backup_folder())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
     }
 
     async fn enter(&mut self, path: &str, password: &str) -> Option<String> {
@@ -1725,6 +1758,138 @@ async fn days_have_passed(world: &mut World, days: i64) {
         date.to_string(),
     )
     .await;
+}
+
+fn backup_name(date: &str) -> String {
+    format!("home-{date}.tar.gz")
+}
+
+/// Opens a backup and lists its files, keeping the database in a folder to read it.
+fn unpack(archive: &[u8], into: &Path) -> Vec<String> {
+    let mut entries = tar::Archive::new(flate2::read::GzDecoder::new(archive));
+    let mut names = Vec::new();
+    for entry in entries.entries().unwrap() {
+        let mut entry = entry.unwrap();
+        let name = entry.path().unwrap().display().to_string();
+        entry.unpack_in(into).unwrap();
+        names.push(name);
+    }
+    names
+}
+
+#[given("the home keeps its backups on a USB drive")]
+async fn backups_on_a_drive(world: &mut World) {
+    let drive = TempDir::new().unwrap();
+    fs::create_dir(drive.path().join("home")).unwrap();
+    world.drive = Some(drive);
+}
+
+#[given(expr = "the home also backs up the folder {string}")]
+async fn also_backs_up(world: &mut World, name: String) {
+    let storage = world.storage.get_or_insert_with(|| TempDir::new().unwrap());
+    let folder = storage.path().join(&name);
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("configuration.yaml"), "network_key: GENERATE\n").unwrap();
+    world.backup_folders.push(folder);
+}
+
+#[given(expr = "{int} nightly backups from {word} to {word} are on the USB drive")]
+async fn nightly_backups_on_the_drive(world: &mut World, count: usize, from: String, to: String) {
+    let mut date: jiff::civil::Date = from.parse().unwrap();
+    let last: jiff::civil::Date = to.parse().unwrap();
+    let mut made = 0;
+    while date <= last {
+        fs::write(
+            world.backup_folder().join(backup_name(&date.to_string())),
+            b"old",
+        )
+        .unwrap();
+        made += 1;
+        date = date.tomorrow().unwrap();
+    }
+    assert_eq!(made, count);
+}
+
+#[given(expr = "the file {string} is on the USB drive")]
+async fn file_on_the_drive(world: &mut World, name: String) {
+    fs::write(world.backup_folder().join(name), b"not a backup").unwrap();
+}
+
+#[given("the USB drive is unplugged")]
+async fn drive_unplugged(world: &mut World) {
+    let folder = world.backup_folder();
+    fs::rename(&folder, folder.with_file_name("unplugged")).unwrap();
+}
+
+#[then(expr = "a backup dated {word} is on the USB drive")]
+async fn backup_on_the_drive(world: &mut World, date: String) {
+    let backup = world.backup_folder().join(backup_name(&date));
+    world.downloaded = Some(fs::read(&backup).expect("the backup is on the drive"));
+}
+
+#[then(expr = "the backup dated {word} is no longer on the USB drive")]
+async fn backup_gone(world: &mut World, date: String) {
+    assert!(!world.files_on_the_drive().contains(&backup_name(&date)));
+}
+
+#[then(expr = "{int} backups are on the USB drive")]
+async fn backups_on_the_drive(world: &mut World, count: usize) {
+    let backups = world.files_on_the_drive();
+    let backups = backups.iter().filter(|name| name.ends_with(".tar.gz"));
+    assert_eq!(backups.count(), count);
+}
+
+#[then(expr = "the file {string} is still on the USB drive")]
+async fn file_still_on_the_drive(world: &mut World, name: String) {
+    assert!(world.files_on_the_drive().contains(&name));
+}
+
+#[when("I download a backup from the dashboard")]
+async fn download_backup(world: &mut World) {
+    let (status, archive) = world.download("/api/backups/download").await;
+    assert_eq!(status, 200);
+    world.downloaded = Some(archive);
+}
+
+#[then("that backup holds the devices of the home")]
+async fn backup_holds_devices(world: &mut World) {
+    let unpacked = TempDir::new().unwrap();
+    let names = unpack(world.downloaded.as_ref().unwrap(), unpacked.path());
+    assert!(names.contains(&"manifest.json".to_owned()), "{names:?}");
+    let database = unpacked.path().join("home-platform.db");
+    let devices = adapter_sqlite::SqliteDevices::open(&database).unwrap();
+    let devices = application::ports::DeviceRepository::all(&devices).unwrap();
+    assert!(devices.iter().any(|device| device.name() == "Kitchen"));
+}
+
+#[then(expr = "that backup holds the folder {string}")]
+async fn backup_holds_folder(world: &mut World, name: String) {
+    let unpacked = TempDir::new().unwrap();
+    let names = unpack(world.downloaded.as_ref().unwrap(), unpacked.path());
+    let file = format!("folders/{name}/configuration.yaml");
+    assert!(names.contains(&file), "{names:?}");
+}
+
+#[then(expr = "the dashboard shows the last backup was made on {word}")]
+async fn shown_last_backup(world: &mut World, date: String) {
+    while world.shown["backups"]["lastGood"] != date {
+        world.next_update().await;
+    }
+}
+
+#[then(
+    expr = "the dashboard shows the last backup failed, and the last good one was made on {word}"
+)]
+async fn shown_failed_backup(world: &mut World, date: String) {
+    while world.shown["backups"]["lastFailure"].is_null() {
+        world.next_update().await;
+    }
+    assert_eq!(world.shown["backups"]["lastGood"], date);
+}
+
+#[then("the dashboard shows nightly backups are not set up")]
+async fn shown_no_backups(world: &mut World) {
+    assert_eq!(world.shown["backups"]["drive"], false);
 }
 
 #[tokio::main]
