@@ -41,6 +41,7 @@ struct World {
     own_names: Vec<String>,
     session: Option<String>,
     other_session: Option<String>,
+    access_by_hand: bool,
 }
 
 fn install(folder: &Path, name: &str, program: &Path) {
@@ -87,10 +88,20 @@ impl World {
             integrations,
             retention: domain::Retention::DEFAULT,
             own_names: self.own_names.clone(),
+            behind_https: false,
         };
         let app = server::app(&settings).unwrap().router;
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         self.server = Some(server);
+        if self.access_by_hand {
+            return;
+        }
+        if self.session.is_none() {
+            self.session = self
+                .enter("/api/access/setup", "the household password")
+                .await;
+            self.reply = None;
+        }
         self.wait_for_the_simulated_devices().await;
     }
 
@@ -582,6 +593,7 @@ async fn website_turns_on(world: &mut World, website: String, name: String) {
         .post(format!("http://{}{path}", world.address))
         .header("host", host)
         .header("origin", origin)
+        .header("cookie", world.session.clone().unwrap_or_default())
         .json(&json!({ "type": "turn_on" }))
         .send()
         .await
@@ -591,11 +603,13 @@ async fn website_turns_on(world: &mut World, website: String, name: String) {
 
 #[given("the home has no password yet")]
 async fn no_password_yet(world: &mut World) {
+    world.access_by_hand = true;
     world.start_server().await;
 }
 
 #[given(expr = "the home's password is {string}")]
 async fn password_is(world: &mut World, password: String) {
+    world.access_by_hand = true;
     world.start_server().await;
     world.enter("/api/access/setup", &password).await;
     world.reply = None;
@@ -712,6 +726,11 @@ async fn website_opens_the_live_feed(world: &mut World, website: String) {
     request
         .headers_mut()
         .insert("origin", origin.parse().unwrap());
+    if let Some(session) = &world.session {
+        request
+            .headers_mut()
+            .insert("cookie", session.parse().unwrap());
+    }
     world.website_status = Some(match connect_async(request).await {
         Ok((_, response)) => response.status().as_u16(),
         Err(tungstenite::Error::Http(response)) => response.status().as_u16(),
