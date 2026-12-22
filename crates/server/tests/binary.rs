@@ -164,13 +164,16 @@ async fn it_lists_devices_and_serves_the_dashboard() {
         .send()
         .await;
     let mut devices: Value = response.unwrap().json().await.unwrap();
-    for light in &mut devices.as_array_mut().unwrap()[1..] {
+    let lights = devices.as_array_mut().unwrap().iter_mut();
+    for light in lights.filter(|device| device["kind"] == "light") {
         assert!(light["reportedAt"].take().as_u64().unwrap() > 0);
     }
     assert_eq!(
         devices,
         json!([
+            { "id": "front-door", "name": "Front door", "kind": "contact", "lastReading": null },
             { "id": "hall-button", "name": "Hall button", "kind": "button", "lastPress": null },
+            { "id": "hallway", "name": "Hallway", "kind": "motion", "lastReading": null },
             { "id": "kitchen", "name": "Kitchen", "kind": "light", "on": false, "brightness": null, "reportedAt": null },
             { "id": "living-room", "name": "Living room", "kind": "light", "on": false, "brightness": 100, "reportedAt": null }
         ])
