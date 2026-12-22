@@ -21,7 +21,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-const SCHEMA_CHANGES: [&str; 7] = [
+const SCHEMA_CHANGES: [&str; 8] = [
     "CREATE TABLE devices (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -108,6 +108,39 @@ const SCHEMA_CHANGES: [&str; 7] = [
         digest TEXT PRIMARY KEY,
         started_at_ms INTEGER NOT NULL
     ) STRICT;",
+    "CREATE TABLE automation_triggers (
+        automation INTEGER NOT NULL,
+        position INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        button TEXT,
+        press TEXT,
+        at_minute INTEGER,
+        sun_event TEXT,
+        offset_minutes INTEGER,
+        PRIMARY KEY (automation, position)
+    ) STRICT;
+    INSERT INTO automation_triggers
+        (automation, position, kind, button, press, at_minute, sun_event, offset_minutes)
+        SELECT id, 0, trigger, button, press, at_minute, sun_event, offset_minutes
+        FROM automations;
+    CREATE TABLE automation_lights (
+        automation INTEGER NOT NULL,
+        position INTEGER NOT NULL,
+        device TEXT NOT NULL,
+        PRIMARY KEY (automation, position)
+    ) STRICT;
+    INSERT INTO automation_lights (automation, position, device)
+        SELECT id, 0, device FROM automations;
+    CREATE TABLE automations_with_parts (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        command TEXT NOT NULL,
+        percent INTEGER
+    ) STRICT;
+    INSERT INTO automations_with_parts (id, name, command, percent)
+        SELECT id, name, command, percent FROM automations;
+    DROP TABLE automations;
+    ALTER TABLE automations_with_parts RENAME TO automations;",
 ];
 
 const COLUMNS: &str = "id, name, is_on, brightness, reported_at_ms, kind, last_press";
@@ -443,7 +476,7 @@ mod tests {
         let path = folder.path().join("home.db");
         drop(database(&folder));
         let newer = Connection::open(&path).unwrap();
-        newer.pragma_update(None, "user_version", 8).unwrap();
+        newer.pragma_update(None, "user_version", 9).unwrap();
         drop(newer);
 
         let Err(StorageFailed(reason)) = SqliteDevices::open(&path) else {
@@ -451,7 +484,7 @@ mod tests {
         };
 
         let expected =
-            "the database comes from a newer version (schema 8, this version knows up to 7)";
+            "the database comes from a newer version (schema 9, this version knows up to 8)";
         assert_eq!(reason, expected);
     }
 
@@ -534,11 +567,106 @@ mod tests {
     }
 
     fn timed(trigger: Trigger, light: &str, command: CommandRequest) -> Automation {
+        on_all(vec![trigger], &[light], command)
+    }
+
+    fn on_all(triggers: Vec<Trigger>, lights: &[&str], command: CommandRequest) -> Automation {
         let action = Action {
-            device: DeviceId::new(light),
+            devices: lights.iter().map(|light| DeviceId::new(*light)).collect(),
             command,
         };
-        Automation::new(&format!("Automation of {light}"), trigger, action).unwrap()
+        let name = format!("Automation of {}", lights.join("+"));
+        Automation::new(&name, triggers, action).unwrap()
+    }
+
+    fn evening() -> Automation {
+        let press = Trigger::Press {
+            button: DeviceId::new("hall-button"),
+            press: Press::Double,
+        };
+        let sunset = Trigger::Sun {
+            event: SunEvent::Sunset,
+            offset: SunOffset::new(-15).unwrap(),
+        };
+        let seven = Trigger::At(TimeOfDay::new(19, 0).unwrap());
+        on_all(
+            vec![press, sunset, seven],
+            &["living-room", "kitchen", "porch"],
+            CommandRequest::SetBrightness { percent: 60 },
+        )
+    }
+
+    #[test]
+    fn every_trigger_and_light_of_an_automation_is_kept_in_order() {
+        let folder = TempDir::new().unwrap();
+        let automations = database(&folder).automations();
+        let id = automations.add(evening()).unwrap();
+        let other = automations.add(at_half_past_seven()).unwrap();
+
+        let expected = vec![(id, evening()), (other, at_half_past_seven())];
+        assert_eq!(database(&folder).automations().all(), Ok(expected));
+        automations.replace(id, before_sunrise()).unwrap();
+        automations.replace(other, evening()).unwrap();
+        let expected = vec![(id, before_sunrise()), (other, evening())];
+        assert_eq!(database(&folder).automations().all(), Ok(expected));
+    }
+
+    #[test]
+    fn a_removed_automation_leaves_no_trigger_or_light_behind() {
+        let folder = TempDir::new().unwrap();
+        let devices = database(&folder);
+        let automations = devices.automations();
+        let id = automations.add(evening()).unwrap();
+        automations.remove(id).unwrap();
+
+        let leftovers: i64 = devices
+            .lock()
+            .query_row(
+                "SELECT (SELECT count(*) FROM automation_triggers)
+                      + (SELECT count(*) FROM automation_lights)",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(leftovers, 0);
+        let next = automations.add(at_half_past_seven()).unwrap();
+        assert_eq!(automations.all(), Ok(vec![(next, at_half_past_seven())]));
+    }
+
+    #[test]
+    fn the_automations_of_the_seventh_version_keep_their_trigger_and_light() {
+        let folder = TempDir::new().unwrap();
+        let path = folder.path().join("home.db");
+        let seventh_version = Connection::open(&path).unwrap();
+        for change in &SCHEMA_CHANGES[..7] {
+            seventh_version.execute_batch(change).unwrap();
+        }
+        seventh_version
+            .execute_batch(
+                "INSERT INTO automations (name, trigger, sun_event, offset_minutes, device,
+                                          command, percent)
+                 VALUES ('Automation of living-room', 'sun', 'sunrise', -30, 'living-room',
+                         'set_brightness', 40);
+                 INSERT INTO automations (name, trigger, button, press, device, command)
+                 VALUES ('Automation of kitchen', 'press', 'hall-button', 'short', 'kitchen',
+                         'turn_on');
+                 INSERT INTO conditions (automation, position, kind, days)
+                 VALUES (2, 0, 'days', 3);
+                 PRAGMA user_version = 7;",
+            )
+            .unwrap();
+        drop(seventh_version);
+
+        let automations = SqliteDevices::open(&path).unwrap().automations();
+
+        let pressed = automation(Press::Short, "kitchen", CommandRequest::TurnOn).only_when(vec![
+            Condition::Days(Days::new(&[Weekday::Monday, Weekday::Tuesday]).unwrap()),
+        ]);
+        let expected = vec![
+            (AutomationId::new(1), before_sunrise()),
+            (AutomationId::new(2), pressed),
+        ];
+        assert_eq!(automations.all(), Ok(expected));
     }
 
     fn three_automations() -> [Automation; 3] {
@@ -696,22 +824,26 @@ mod tests {
             reason
         };
 
-        corrupt("UPDATE automations SET sun_event = 'noon'");
-        let expected = "Conversion error from type Text at index: 6, unknown sun event: noon";
+        corrupt("UPDATE automation_triggers SET sun_event = 'noon'");
+        let expected = "Conversion error from type Text at index: 5, unknown sun event: noon";
         assert_eq!(reason(), expected);
 
-        corrupt("UPDATE automations SET sun_event = 'sunset', offset_minutes = 721");
-        let expected = "Conversion error from type Integer at index: 7, \
+        corrupt("UPDATE automation_triggers SET sun_event = 'sunset', offset_minutes = 721");
+        let expected = "Conversion error from type Integer at index: 6, \
                         An offset must be between -720 and 720 minutes";
         assert_eq!(reason(), expected);
 
-        corrupt("UPDATE automations SET trigger = 'time', at_minute = 1440");
-        let expected = "Conversion error from type Integer at index: 5, \
+        corrupt("UPDATE automation_triggers SET kind = 'time', at_minute = 1440");
+        let expected = "Conversion error from type Integer at index: 4, \
                         A time must be between 00:00 and 23:59";
         assert_eq!(reason(), expected);
 
-        corrupt("UPDATE automations SET trigger = 'moon'");
-        let expected = "Conversion error from type Text at index: 2, unknown trigger: moon";
+        corrupt("UPDATE automation_triggers SET kind = 'press', button = 'b', press = 'triple'");
+        let expected = "Conversion error from type Text at index: 3, unknown press: triple";
+        assert_eq!(reason(), expected);
+
+        corrupt("UPDATE automation_triggers SET kind = 'moon'");
+        let expected = "Conversion error from type Text at index: 1, unknown trigger: moon";
         assert_eq!(reason(), expected);
     }
 
@@ -739,7 +871,7 @@ mod tests {
         let automations = SqliteDevices::open(&path).unwrap().automations();
 
         let mut kept = automation(Press::Short, "kitchen", CommandRequest::TurnOn);
-        kept = Automation::new("kitchen on a short press", kept.trigger, kept.action).unwrap();
+        kept = Automation::new("kitchen on a short press", kept.triggers, kept.action).unwrap();
         assert_eq!(automations.all(), Ok(vec![(AutomationId::new(1), kept)]));
     }
 
@@ -831,23 +963,14 @@ mod tests {
         };
         assert_eq!(
             reason,
-            "Conversion error from type Text at index: 9, unknown command: blink"
+            "Conversion error from type Text at index: 2, unknown command: blink"
         );
 
-        corrupt("UPDATE automations SET command = 'set_brightness', press = 'triple'");
-        let Err(StorageFailed(reason)) = automations.all() else {
-            panic!("a triple press cannot be read");
-        };
-        assert_eq!(
-            reason,
-            "Conversion error from type Text at index: 4, unknown press: triple"
-        );
-
-        corrupt("UPDATE automations SET press = 'long', percent = NULL");
+        corrupt("UPDATE automations SET command = 'set_brightness', percent = NULL");
         let Err(StorageFailed(reason)) = automations.all() else {
             panic!("a brightness without a percentage cannot be read");
         };
-        assert!(reason.starts_with("Invalid column type Null at index: 10"));
+        assert!(reason.starts_with("Invalid column type Null at index: 3"));
 
         corrupt("UPDATE automations SET percent = 40, name = '  '");
         let Err(StorageFailed(reason)) = automations.all() else {

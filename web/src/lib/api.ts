@@ -33,8 +33,8 @@ export type Condition =
 	| { type: 'days'; days: Weekday[] };
 export type Automation = {
 	name: string;
-	trigger: Trigger;
-	action: { device: string; command: Command };
+	triggers: Trigger[];
+	action: { devices: string[]; command: Command };
 	conditions: Condition[];
 };
 

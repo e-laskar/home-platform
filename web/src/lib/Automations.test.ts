@@ -29,8 +29,8 @@ const devices = [
 const turnOnKitchen = {
 	id: 1,
 	name: 'Night light',
-	trigger: { type: 'press', device: 'hall-button', press: 'double' },
-	action: { device: 'kitchen', command: { type: 'turn_on' } },
+	triggers: [{ type: 'press', device: 'hall-button', press: 'double' }],
+	action: { devices: ['kitchen'], command: { type: 'turn_on' } },
 	conditions: []
 };
 
@@ -49,6 +49,14 @@ const check = (name: string) => section().getByRole<HTMLInputElement>('checkbox'
 const field = (label: string) => section().getByLabelText<HTMLInputElement>(label);
 const brightness = () => section().queryByRole<HTMLInputElement>('spinbutton', { name: 'Brightness' });
 const button = (name: string) => section().getByRole<HTMLButtonElement>('button', { name });
+const lights = () => within(section().getByRole('group', { name: 'Lights' }));
+const checkedLights = () =>
+	lights()
+		.getAllByRole<HTMLInputElement>('checkbox')
+		.filter((box) => box.checked)
+		.map((box) => box.parentElement!.textContent!.trim());
+const triggerGroups = () => section().getAllByRole('group', { name: /^Trigger/ });
+const inTrigger = (position: number) => within(section().getByRole('group', { name: `Trigger ${position}` }));
 const sentAutomation = () => JSON.parse(String(fetchMock.mock.lastCall![1]!.body));
 
 test('automations are listed as sentences', async () => {
@@ -61,50 +69,50 @@ test('automations are listed as sentences', async () => {
 		{
 			id: 2,
 			name: 'Leaving',
-			trigger: { type: 'press', device: 'porch-button', press: 'short' },
-			action: { device: 'kitchen', command: { type: 'turn_off' } }
+			triggers: [{ type: 'press', device: 'porch-button', press: 'short' }],
+			action: { devices: ['kitchen'], command: { type: 'turn_off' } }
 		},
 		{
 			id: 3,
 			name: 'Reading',
-			trigger: { type: 'press', device: 'hall-button', press: 'long' },
-			action: { device: 'living-room', command: { type: 'set_brightness', percent: 40 } }
+			triggers: [{ type: 'press', device: 'hall-button', press: 'long' }],
+			action: { devices: ['living-room'], command: { type: 'set_brightness', percent: 40 } }
 		},
 		{
 			id: 4,
 			name: 'Attic',
-			trigger: { type: 'press', device: 'cellar-button', press: 'short' },
-			action: { device: 'attic', command: { type: 'turn_on' } }
+			triggers: [{ type: 'press', device: 'cellar-button', press: 'short' }],
+			action: { devices: ['attic'], command: { type: 'turn_on' } }
 		},
 		{
 			id: 5,
 			name: 'Wake up',
-			trigger: { type: 'time', at: '07:30' },
-			action: { device: 'kitchen', command: { type: 'turn_on' } }
+			triggers: [{ type: 'time', at: '07:30' }],
+			action: { devices: ['kitchen'], command: { type: 'turn_on' } }
 		},
 		{
 			id: 6,
 			name: 'Dusk',
-			trigger: { type: 'sun', event: 'sunset', offsetMinutes: 15 },
-			action: { device: 'kitchen', command: { type: 'turn_on' } }
+			triggers: [{ type: 'sun', event: 'sunset', offsetMinutes: 15 }],
+			action: { devices: ['kitchen'], command: { type: 'turn_on' } }
 		},
 		{
 			id: 7,
 			name: 'Dawn',
-			trigger: { type: 'sun', event: 'sunrise', offsetMinutes: -30 },
-			action: { device: 'living-room', command: { type: 'set_brightness', percent: 40 } }
+			triggers: [{ type: 'sun', event: 'sunrise', offsetMinutes: -30 }],
+			action: { devices: ['living-room'], command: { type: 'set_brightness', percent: 40 } }
 		},
 		{
 			id: 8,
 			name: 'Night',
-			trigger: { type: 'sun', event: 'sunset', offsetMinutes: 0 },
-			action: { device: 'kitchen', command: { type: 'turn_off' } }
+			triggers: [{ type: 'sun', event: 'sunset', offsetMinutes: 0 }],
+			action: { devices: ['kitchen'], command: { type: 'turn_off' } }
 		},
 		{
 			id: 9,
 			name: 'Late',
-			trigger: { type: 'time', at: '23:30' },
-			action: { device: 'kitchen', command: { type: 'turn_on' } },
+			triggers: [{ type: 'time', at: '23:30' }],
+			action: { devices: ['kitchen'], command: { type: 'turn_on' } },
 			conditions: [
 				{ type: 'between', from: '22:00', to: '06:00' },
 				{ type: 'light', device: 'living-room', on: false },
@@ -146,24 +154,26 @@ test('a new automation is sent, and listed only once the server says so', async 
 	expect(choose('Trigger').value).toBe('press');
 	expect(choose('Button').value).toBe('hall-button');
 	expect(choose('Press').value).toBe('short');
-	expect(choose('Light').value).toBe('kitchen');
+	expect(checkedLights()).toEqual([]);
 	expect(choose('Command').value).toBe('turn_on');
 	const buttons = [...choose('Button').options].map((option) => option.textContent);
 	expect(buttons).toEqual(['Hall button', 'Porch button']);
-	const lights = [...choose('Light').options].map((option) => option.textContent);
-	expect(lights).toEqual(['Kitchen', 'Living room']);
+	const offered = lights().getAllByRole('checkbox').map((box) => box.parentElement!.textContent!.trim());
+	expect(offered).toEqual(['Kitchen', 'Living room']);
+	expect(section().queryByRole('button', { name: 'Remove trigger 1' })).toBeNull();
 	expect(brightness()).toBeNull();
 
 	await fireEvent.input(nameField(), { target: { value: 'Night light' } });
 	await fireEvent.change(choose('Press'), { target: { value: 'double' } });
+	await fireEvent.click(check('Kitchen'));
 	await fireEvent.click(button('Save automation'));
 
 	expect(fetchMock.mock.lastCall![0]).toBe('/api/automations');
 	expect(fetchMock.mock.lastCall![1]!.method).toBe('POST');
 	expect(sentAutomation()).toEqual({
 		name: 'Night light',
-		trigger: { type: 'press', device: 'hall-button', press: 'double' },
-		action: { device: 'kitchen', command: { type: 'turn_on' } },
+		triggers: [{ type: 'press', device: 'hall-button', press: 'double' }],
+		action: { devices: ['kitchen'], command: { type: 'turn_on' } },
 		conditions: []
 	});
 	await vi.waitFor(() => expect(section().queryByRole('combobox')).toBeNull());
@@ -179,14 +189,14 @@ test('an automation can dim a light to the brightness chosen', async () => {
 	await serverShows([]);
 	await fireEvent.click(button('Add an automation'));
 
-	await fireEvent.change(choose('Light'), { target: { value: 'living-room' } });
+	await fireEvent.click(check('Living room'));
 	await fireEvent.change(choose('Command'), { target: { value: 'set_brightness' } });
 	expect(brightness()!.value).toBe('100');
 	await fireEvent.input(brightness()!, { target: { value: '40' } });
 	await fireEvent.click(button('Save automation'));
 
 	expect(sentAutomation().action).toEqual({
-		device: 'living-room',
+		devices: ['living-room'],
 		command: { type: 'set_brightness', percent: 40 }
 	});
 });
@@ -204,7 +214,19 @@ test('an automation can start at a time of day', async () => {
 	await fireEvent.input(timeField(), { target: { value: '07:30' } });
 	await fireEvent.click(button('Save automation'));
 
-	expect(sentAutomation().trigger).toEqual({ type: 'time', at: '07:30' });
+	expect(sentAutomation().triggers).toEqual([{ type: 'time', at: '07:30' }]);
+});
+
+test('a time left empty is sent empty, for the server to refuse', async () => {
+	fetchMock.mockResolvedValue(new Response(null, { status: 422 }));
+	render(Dashboard);
+	await serverShows([]);
+	await fireEvent.click(button('Add an automation'));
+
+	await fireEvent.change(choose('Trigger'), { target: { value: 'time' } });
+	await fireEvent.click(button('Save automation'));
+
+	expect(sentAutomation().triggers).toEqual([{ type: 'time', at: '' }]);
 });
 
 test('an automation can start before or after sunrise or sunset', async () => {
@@ -222,14 +244,14 @@ test('an automation can start before or after sunrise or sunset', async () => {
 	await fireEvent.input(offset(), { target: { value: '-30' } });
 	await fireEvent.click(button('Save automation'));
 
-	expect(sentAutomation().trigger).toEqual({ type: 'sun', event: 'sunset', offsetMinutes: -30 });
+	expect(sentAutomation().triggers).toEqual([{ type: 'sun', event: 'sunset', offsetMinutes: -30 }]);
 });
 
 test('changing a timed automation starts from its time or sun', async () => {
 	render(Dashboard);
 	await serverShows([
-		{ ...turnOnKitchen, id: 5, name: 'Wake up', trigger: { type: 'time', at: '07:30' } },
-		{ ...turnOnKitchen, id: 6, name: 'Dusk', trigger: { type: 'sun', event: 'sunset', offsetMinutes: 15 } }
+		{ ...turnOnKitchen, id: 5, name: 'Wake up', triggers: [{ type: 'time', at: '07:30' }] },
+		{ ...turnOnKitchen, id: 6, name: 'Dusk', triggers: [{ type: 'sun', event: 'sunset', offsetMinutes: 15 }] }
 	]);
 
 	await fireEvent.click(button('Edit Wake up'));
@@ -250,7 +272,7 @@ test('changing an automation starts from it and puts it at its id', async () => 
 		{
 			...turnOnKitchen,
 			id: 7,
-			action: { device: 'living-room', command: { type: 'set_brightness', percent: 40 } }
+			action: { devices: ['living-room'], command: { type: 'set_brightness', percent: 40 } }
 		}
 	]);
 
@@ -258,7 +280,7 @@ test('changing an automation starts from it and puts it at its id', async () => 
 	expect(nameField().value).toBe('Night light');
 	expect(choose('Button').value).toBe('hall-button');
 	expect(choose('Press').value).toBe('double');
-	expect(choose('Light').value).toBe('living-room');
+	expect(checkedLights()).toEqual(['Living room']);
 	expect(choose('Command').value).toBe('set_brightness');
 	expect(brightness()!.value).toBe('40');
 	expect(button('Add an automation').disabled).toBe(true);
@@ -270,7 +292,7 @@ test('changing an automation starts from it and puts it at its id', async () => 
 	expect(fetchMock.mock.lastCall![0]).toBe('/api/automations/7');
 	expect(sentAutomation().name).toBe('Dark night');
 	expect(fetchMock.mock.lastCall![1]!.method).toBe('PUT');
-	expect(sentAutomation().action).toEqual({ device: 'living-room', command: { type: 'turn_off' } });
+	expect(sentAutomation().action).toEqual({ devices: ['living-room'], command: { type: 'turn_off' } });
 	await vi.waitFor(() => expect(section().queryByRole('combobox')).toBeNull());
 });
 
@@ -422,4 +444,86 @@ test('a light condition can expect the light off', async () => {
 	expect(choose('State').value).toBe('off');
 	expect(check('Only between').checked).toBe(false);
 	expect(check('Only on').checked).toBe(false);
+});
+
+const evening = {
+	id: 3,
+	name: 'Evening',
+	triggers: [
+		{ type: 'press', device: 'porch-button', press: 'long' },
+		{ type: 'time', at: '19:00' },
+		{ type: 'sun', event: 'sunset', offsetMinutes: -15 },
+		{ type: 'press', device: 'hall-button', press: 'short' }
+	],
+	action: { devices: ['kitchen', 'living-room'], command: { type: 'turn_on' } },
+	conditions: []
+};
+
+test('every trigger and every light of an automation is told', async () => {
+	render(Dashboard);
+	await serverShows([evening]);
+
+	expect(
+		section().getByText(
+			'When Porch button gets a long press or at 19:00 or 15 minutes before sunset ' +
+				'or when Hall button gets a short press, turn on Kitchen and Living room'
+		)
+	).toBeTruthy();
+});
+
+test('an automation can have several triggers and several lights', async () => {
+	fetchMock.mockResolvedValue(new Response(JSON.stringify(evening), { status: 201 }));
+	render(Dashboard);
+	await serverShows([]);
+	await fireEvent.click(button('Add an automation'));
+
+	await fireEvent.click(button('Add another trigger'));
+	expect(triggerGroups()).toHaveLength(2);
+	const second = inTrigger(2);
+	await fireEvent.change(second.getByRole('combobox', { name: 'Trigger' }), { target: { value: 'time' } });
+	await fireEvent.input(second.getByLabelText('Time'), { target: { value: '19:00' } });
+	expect(inTrigger(1).getByRole<HTMLSelectElement>('combobox', { name: 'Trigger' }).value).toBe('press');
+	await fireEvent.click(check('Kitchen'));
+	await fireEvent.click(check('Living room'));
+	await fireEvent.click(button('Save automation'));
+
+	expect(sentAutomation().triggers).toEqual([
+		{ type: 'press', device: 'hall-button', press: 'short' },
+		{ type: 'time', at: '19:00' }
+	]);
+	expect(sentAutomation().action.devices).toEqual(['kitchen', 'living-room']);
+});
+
+test('changing an automation starts from all its triggers and lights, which can be removed', async () => {
+	fetchMock.mockResolvedValue(new Response(JSON.stringify(evening)));
+	render(Dashboard);
+	await serverShows([evening]);
+
+	await fireEvent.click(button('Edit Evening'));
+	expect(triggerGroups()).toHaveLength(4);
+	expect(checkedLights()).toEqual(['Kitchen', 'Living room']);
+	expect(inTrigger(1).getByRole<HTMLSelectElement>('combobox', { name: 'Button' }).value).toBe('porch-button');
+	expect(inTrigger(2).getByLabelText<HTMLInputElement>('Time').value).toBe('19:00');
+	expect(inTrigger(3).getByRole<HTMLSelectElement>('combobox', { name: 'Sun' }).value).toBe('sunset');
+	expect(inTrigger(4).getByRole<HTMLSelectElement>('combobox', { name: 'Press' }).value).toBe('short');
+
+	await fireEvent.click(button('Remove trigger 2'));
+	await fireEvent.click(check('Kitchen'));
+	await fireEvent.click(button('Save automation'));
+
+	const [porch, , sunset, hall] = evening.triggers;
+	expect(sentAutomation().triggers).toEqual([porch, sunset, hall]);
+	expect(sentAutomation().action.devices).toEqual(['living-room']);
+});
+
+test('the last trigger cannot be removed', async () => {
+	render(Dashboard);
+	await serverShows([]);
+	await fireEvent.click(button('Add an automation'));
+	await fireEvent.click(button('Add another trigger'));
+
+	await fireEvent.click(button('Remove trigger 1'));
+
+	expect(triggerGroups()).toHaveLength(1);
+	expect(section().queryByRole('button', { name: 'Remove trigger 1' })).toBeNull();
 });

@@ -25,32 +25,35 @@ pub enum Trigger {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Action {
-    pub device: DeviceId,
+    pub devices: Vec<DeviceId>,
     pub command: CommandRequest,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Automation {
     name: String,
-    pub trigger: Trigger,
+    pub triggers: Vec<Trigger>,
     pub action: Action,
     pub conditions: Vec<Condition>,
 }
 
 const MINUTES_IN_A_DAY: i64 = 24 * 60;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AutomationRefusal {
-    NotAButton,
-    Command(Refusal),
+    NoTrigger,
+    NoLight,
+    Unknown(DeviceId),
+    NotAButton(DeviceId),
+    Command(DeviceId, Refusal),
 }
 
 impl Automation {
-    pub fn new(name: &str, trigger: Trigger, action: Action) -> Result<Self, InvalidName> {
+    pub fn new(name: &str, triggers: Vec<Trigger>, action: Action) -> Result<Self, InvalidName> {
         let name = checked_name(name)?.to_owned();
         Ok(Self {
             name,
-            trigger,
+            triggers,
             action,
             conditions: Vec::new(),
         })
@@ -75,18 +78,59 @@ impl Automation {
     }
 
     pub fn is_triggered_by(&self, button: &DeviceId, press: Press) -> bool {
-        self.trigger
-            == Trigger::Press {
-                button: button.clone(),
-                press,
-            }
+        self.triggers.contains(&Trigger::Press {
+            button: button.clone(),
+            press,
+        })
     }
 
     pub fn is_due_at(&self, moment: &LocalMoment, location: Option<Location>) -> bool {
-        let due_minute = match self.trigger {
-            Trigger::Press { .. } => return false,
-            Trigger::At(time) => i64::from(time.minutes_since_midnight()),
-            Trigger::Sun { event, offset } => {
+        self.triggers
+            .iter()
+            .any(|trigger| trigger.is_due_at(moment, location))
+    }
+
+    pub fn uses_the_sun(&self) -> bool {
+        self.triggers
+            .iter()
+            .any(|trigger| matches!(trigger, Trigger::Sun { .. }))
+    }
+
+    pub fn check(&self, devices: &[Device]) -> Result<(), AutomationRefusal> {
+        if self.triggers.is_empty() {
+            return Err(AutomationRefusal::NoTrigger);
+        }
+        if self.action.devices.is_empty() {
+            return Err(AutomationRefusal::NoLight);
+        }
+        let find = |id: &DeviceId| {
+            devices
+                .iter()
+                .find(|device| device.id() == id)
+                .ok_or_else(|| AutomationRefusal::Unknown(id.clone()))
+        };
+        for trigger in &self.triggers {
+            if let Trigger::Press { button, .. } = trigger
+                && !matches!(find(button)?.kind(), Kind::Button(_))
+            {
+                return Err(AutomationRefusal::NotAButton(button.clone()));
+            }
+        }
+        for light in &self.action.devices {
+            find(light)?
+                .command_for(self.action.command)
+                .map_err(|refusal| AutomationRefusal::Command(light.clone(), refusal))?;
+        }
+        Ok(())
+    }
+}
+
+impl Trigger {
+    fn is_due_at(&self, moment: &LocalMoment, location: Option<Location>) -> bool {
+        let due_minute = match *self {
+            Self::Press { .. } => return false,
+            Self::At(time) => i64::from(time.minutes_since_midnight()),
+            Self::Sun { event, offset } => {
                 let Some(utc) = location
                     .and_then(|location| sun_time_in_utc_minutes(event, moment.date, location))
                 else {
@@ -98,18 +142,6 @@ impl Automation {
             }
         };
         due_minute == i64::from(moment.time.minutes_since_midnight())
-    }
-
-    pub fn check(&self, button: Option<&Device>, light: &Device) -> Result<(), AutomationRefusal> {
-        let needs_a_button = matches!(self.trigger, Trigger::Press { .. });
-        let is_a_button = button.is_some_and(|button| matches!(button.kind(), Kind::Button(_)));
-        if needs_a_button && !is_a_button {
-            return Err(AutomationRefusal::NotAButton);
-        }
-        light
-            .command_for(self.action.command)
-            .map(|_| ())
-            .map_err(AutomationRefusal::Command)
     }
 }
 
@@ -135,31 +167,60 @@ mod tests {
         Device::light(DeviceId::new(id), id, State { value, reported_at })
     }
 
-    fn trigger(press: Press) -> Trigger {
+    fn id(id: &str) -> DeviceId {
+        DeviceId::new(id)
+    }
+
+    fn pressed(button: &str, press: Press) -> Trigger {
         Trigger::Press {
-            button: DeviceId::new("hall-button"),
+            button: id(button),
             press,
         }
     }
 
-    fn turn_on_kitchen() -> Action {
+    fn at(hour: u8, minute: u8) -> Trigger {
+        Trigger::At(TimeOfDay::new(hour, minute).unwrap())
+    }
+
+    fn on(lights: &[&str], command: CommandRequest) -> Action {
         Action {
-            device: DeviceId::new("kitchen"),
-            command: CommandRequest::TurnOn,
+            devices: lights.iter().map(|light| id(light)).collect(),
+            command,
         }
     }
 
+    fn turn_on_kitchen() -> Action {
+        on(&["kitchen"], CommandRequest::TurnOn)
+    }
+
+    fn when(triggers: Vec<Trigger>, action: Action) -> Automation {
+        Automation::new("Hall light", triggers, action).unwrap()
+    }
+
     fn automation(press: Press, command: CommandRequest) -> Automation {
-        let action = Action {
-            command,
-            ..turn_on_kitchen()
-        };
-        Automation::new("Hall light", trigger(press), action).unwrap()
+        when(
+            vec![pressed("hall-button", press)],
+            on(&["kitchen"], command),
+        )
+    }
+
+    fn home() -> Vec<Device> {
+        vec![
+            hall_button(),
+            light("kitchen", None),
+            light("living-room", Some(100)),
+        ]
     }
 
     #[test]
     fn its_name_has_between_1_and_40_characters_without_surrounding_spaces() {
-        let named = |name: &str| Automation::new(name, trigger(Press::Short), turn_on_kitchen());
+        let named = |name: &str| {
+            Automation::new(
+                name,
+                vec![pressed("hall-button", Press::Short)],
+                turn_on_kitchen(),
+            )
+        };
 
         assert_eq!(named("  Night light ").unwrap().name(), "Night light");
         let forty = "é".repeat(40);
@@ -170,69 +231,121 @@ mod tests {
     }
 
     #[test]
-    fn only_its_button_and_press_trigger_it() {
-        let automation = automation(Press::Double, CommandRequest::TurnOn);
-        let hall = DeviceId::new("hall-button");
+    fn only_its_buttons_and_presses_trigger_it() {
+        let automation = when(
+            vec![
+                pressed("hall-button", Press::Double),
+                pressed("gate-button", Press::Long),
+                at(7, 30),
+            ],
+            turn_on_kitchen(),
+        );
 
-        assert!(automation.is_triggered_by(&hall, Press::Double));
-        assert!(!automation.is_triggered_by(&hall, Press::Short));
-        assert!(!automation.is_triggered_by(&DeviceId::new("porch-button"), Press::Double));
+        assert!(automation.is_triggered_by(&id("hall-button"), Press::Double));
+        assert!(automation.is_triggered_by(&id("gate-button"), Press::Long));
+        assert!(!automation.is_triggered_by(&id("hall-button"), Press::Long));
+        assert!(!automation.is_triggered_by(&id("gate-button"), Press::Double));
+        assert!(!automation.is_triggered_by(&id("porch-button"), Press::Double));
     }
 
     #[test]
-    fn it_needs_a_button_and_a_light_that_takes_the_command() {
-        let turn_on = automation(Press::Short, CommandRequest::TurnOn);
-        let dim = |percent| automation(Press::Short, CommandRequest::SetBrightness { percent });
+    fn it_needs_a_trigger_and_a_light() {
+        let no_trigger = when(vec![], turn_on_kitchen());
+        let no_light = when(
+            vec![pressed("hall-button", Press::Short)],
+            on(&[], CommandRequest::TurnOn),
+        );
 
+        assert_eq!(no_trigger.check(&home()), Err(AutomationRefusal::NoTrigger));
+        assert_eq!(no_light.check(&home()), Err(AutomationRefusal::NoLight));
+    }
+
+    #[test]
+    fn each_press_needs_a_known_button() {
+        let automation = |button: &str| {
+            when(
+                vec![at(7, 30), pressed(button, Press::Short)],
+                turn_on_kitchen(),
+            )
+        };
+
+        assert_eq!(automation("hall-button").check(&home()), Ok(()));
         assert_eq!(
-            turn_on.check(Some(&hall_button()), &light("kitchen", None)),
-            Ok(())
+            automation("attic-button").check(&home()),
+            Err(AutomationRefusal::Unknown(id("attic-button")))
         );
         assert_eq!(
-            dim(40).check(Some(&hall_button()), &light("kitchen", Some(100))),
-            Ok(())
-        );
-        assert_eq!(
-            turn_on.check(Some(&light("attic", None)), &light("kitchen", None)),
-            Err(AutomationRefusal::NotAButton)
-        );
-        assert_eq!(
-            dim(40).check(Some(&hall_button()), &light("kitchen", None)),
-            Err(AutomationRefusal::Command(Refusal::NotSupported))
-        );
-        assert_eq!(
-            dim(150).check(Some(&hall_button()), &light("kitchen", Some(100))),
-            Err(AutomationRefusal::Command(Refusal::InvalidBrightness(
-                InvalidBrightness
-            )))
-        );
-        assert_eq!(
-            turn_on.check(Some(&hall_button()), &hall_button()),
-            Err(AutomationRefusal::Command(Refusal::NotSupported))
+            automation("kitchen").check(&home()),
+            Err(AutomationRefusal::NotAButton(id("kitchen")))
         );
     }
 
     #[test]
-    fn a_press_trigger_needs_its_button_but_a_time_trigger_needs_none() {
-        let kitchen = light("kitchen", None);
-        let press = automation(Press::Short, CommandRequest::TurnOn);
-        assert_eq!(
-            press.check(None, &kitchen),
-            Err(AutomationRefusal::NotAButton)
-        );
+    fn each_light_must_be_known_and_take_the_command() {
+        let press = vec![pressed("hall-button", Press::Short)];
+        let automation = |lights: &[&str], command| when(press.clone(), on(lights, command));
+        let dim = |percent| CommandRequest::SetBrightness { percent };
 
-        let at_half_past_seven = named(Trigger::At(TimeOfDay::new(7, 30).unwrap()));
-        assert_eq!(at_half_past_seven.check(None, &kitchen), Ok(()));
         assert_eq!(
-            at_half_past_seven.check(None, &hall_button()),
-            Err(AutomationRefusal::Command(Refusal::NotSupported))
+            automation(&["kitchen", "living-room"], CommandRequest::TurnOn).check(&home()),
+            Ok(())
+        );
+        assert_eq!(automation(&["living-room"], dim(40)).check(&home()), Ok(()));
+        assert_eq!(
+            automation(&["living-room", "kitchen"], dim(40)).check(&home()),
+            Err(AutomationRefusal::Command(
+                id("kitchen"),
+                Refusal::NotSupported
+            ))
+        );
+        assert_eq!(
+            automation(&["living-room"], dim(150)).check(&home()),
+            Err(AutomationRefusal::Command(
+                id("living-room"),
+                Refusal::InvalidBrightness(InvalidBrightness)
+            ))
+        );
+        assert_eq!(
+            automation(&["kitchen", "hall-button"], CommandRequest::TurnOn).check(&home()),
+            Err(AutomationRefusal::Command(
+                id("hall-button"),
+                Refusal::NotSupported
+            ))
+        );
+        assert_eq!(
+            automation(&["kitchen", "attic"], CommandRequest::TurnOn).check(&home()),
+            Err(AutomationRefusal::Unknown(id("attic")))
+        );
+    }
+
+    #[test]
+    fn a_time_trigger_needs_no_button() {
+        let at_half_past_seven = when(vec![at(7, 30)], turn_on_kitchen());
+
+        assert_eq!(at_half_past_seven.check(&[light("kitchen", None)]), Ok(()));
+    }
+
+    #[test]
+    fn only_a_sun_trigger_uses_the_sun() {
+        let offset = SunOffset::new(0).unwrap();
+        let sunset = Trigger::Sun {
+            event: SunEvent::Sunset,
+            offset,
+        };
+
+        assert!(when(vec![at(7, 30), sunset], turn_on_kitchen()).uses_the_sun());
+        assert!(
+            !when(
+                vec![at(7, 30), pressed("hall-button", Press::Short)],
+                turn_on_kitchen()
+            )
+            .uses_the_sun()
         );
     }
 
     fn named(trigger: Trigger) -> Automation {
-        Automation::new("Timed", trigger, turn_on_kitchen()).unwrap()
+        when(vec![trigger], turn_on_kitchen())
     }
-
     fn sun(event: SunEvent, offset: i16) -> Automation {
         let offset = SunOffset::new(offset).unwrap();
         named(Trigger::Sun { event, offset })
@@ -283,13 +396,12 @@ mod tests {
 
     #[test]
     fn a_time_trigger_is_due_at_its_minute_only() {
-        let at_half_past_seven = named(Trigger::At(TimeOfDay::new(7, 30).unwrap()));
+        let at_half_past_seven = named(at(7, 30));
 
         assert!(at_half_past_seven.is_due_at(&on_21_december_at(7, 30, 60), None));
         assert!(!at_half_past_seven.is_due_at(&on_21_december_at(7, 29, 60), None));
         assert!(!at_half_past_seven.is_due_at(&on_21_december_at(7, 31, 60), None));
-        let hall = DeviceId::new("hall-button");
-        assert!(!at_half_past_seven.is_triggered_by(&hall, Press::Short));
+        assert!(!at_half_past_seven.is_triggered_by(&id("hall-button"), Press::Short));
 
         let press = automation(Press::Short, CommandRequest::TurnOn);
         assert!(!press.is_due_at(&on_21_december_at(7, 30, 60), paris()));
@@ -322,5 +434,14 @@ mod tests {
             .any(|moment| at_sunrise.is_due_at(&moment, tromso));
 
         assert!(!due);
+    }
+
+    #[test]
+    fn it_is_due_when_any_of_its_times_is() {
+        let twice_a_day = when(vec![at(7, 30), at(19, 0)], turn_on_kitchen());
+
+        assert!(twice_a_day.is_due_at(&on_21_december_at(7, 30, 60), None));
+        assert!(twice_a_day.is_due_at(&on_21_december_at(19, 0, 60), None));
+        assert!(!twice_a_day.is_due_at(&on_21_december_at(12, 0, 60), None));
     }
 }

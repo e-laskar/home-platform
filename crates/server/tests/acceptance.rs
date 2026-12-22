@@ -221,9 +221,14 @@ impl World {
             let device = devices.iter().find(|device| &device["id"] == id).unwrap();
             device["name"].as_str().unwrap().to_owned()
         };
-        let trigger = &automation["trigger"];
         let action = &automation["action"];
-        let light = name_of(&action["device"]);
+        let lights: Vec<_> = action["devices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(name_of)
+            .collect();
+        let light = lights.join(" and ");
         let command = &action["command"];
         let then = match command["type"].as_str().unwrap() {
             "turn_on" => format!("turn on {light}"),
@@ -231,7 +236,7 @@ impl World {
             "set_brightness" => format!("set the brightness of {light} to {}%", command["percent"]),
             other => panic!("unexpected command {other}"),
         };
-        let when = match trigger["type"].as_str().unwrap() {
+        let when_one = |trigger: &Value| match trigger["type"].as_str().unwrap() {
             "press" => {
                 let button = name_of(&trigger["device"]);
                 let press = trigger["press"].as_str().unwrap();
@@ -248,6 +253,12 @@ impl World {
             }
             other => panic!("unexpected trigger {other}"),
         };
+        let triggers = automation["triggers"].as_array().unwrap();
+        let when = triggers
+            .iter()
+            .map(when_one)
+            .collect::<Vec<_>>()
+            .join(" or ");
         let mut sentence = format!("{when}, {then}");
         for condition in automation["conditions"].as_array().unwrap() {
             let only = match condition["type"].as_str().unwrap() {
@@ -440,6 +451,10 @@ fn id(name: &str) -> String {
     name.to_lowercase().replace(' ', "-")
 }
 
+fn triggers_from(when: &str) -> Value {
+    when.split(" or ").map(trigger_from).collect()
+}
+
 fn trigger_from(when: &str) -> Value {
     if let Some(rest) = when.strip_prefix("when ") {
         let (button, press) = rest.split_once(" gets a ").unwrap();
@@ -482,7 +497,7 @@ fn automation_from(name: &str, sentence: &str) -> Value {
     let when = parts.next().unwrap();
     let then = parts.next().unwrap();
     let conditions: Vec<_> = parts.map(condition_from).collect();
-    let (light, command) = if let Some(light) = then.strip_prefix("turn on ") {
+    let (lights, command) = if let Some(light) = then.strip_prefix("turn on ") {
         (light, json!({ "type": "turn_on" }))
     } else if let Some(light) = then.strip_prefix("turn off ") {
         (light, json!({ "type": "turn_off" }))
@@ -495,10 +510,11 @@ fn automation_from(name: &str, sentence: &str) -> Value {
             json!({ "type": "set_brightness", "percent": percent }),
         )
     };
+    let devices: Vec<_> = lights.split(" and ").map(id).collect();
     json!({
         "name": name,
-        "trigger": trigger_from(when),
-        "action": { "device": id(light), "command": command },
+        "triggers": triggers_from(when),
+        "action": { "devices": devices, "command": command },
         "conditions": conditions
     })
 }

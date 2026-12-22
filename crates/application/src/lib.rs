@@ -8,7 +8,7 @@ pub use access::{Access, AccessError, Token};
 use domain::{
     Automation, AutomationId, AutomationRefusal, Cause, CommandRequest, Condition, Device,
     DeviceId, Entry, Event, InvalidBrightness, InvalidName, Kind, LightValue, LocalMoment,
-    Location, Press, Pressed, Refusal, Retention, State, Trigger, checked_name,
+    Location, Press, Pressed, Refusal, Retention, State, checked_name,
 };
 use ports::{
     AutomationRepository, Calendar, Clock, DeviceGateway, DeviceRepository, EventPublisher,
@@ -64,6 +64,8 @@ pub enum Error {
     InvalidName(InvalidName),
     UnknownTimeZone(String),
     NoPlace,
+    NoTrigger,
+    NoLight,
     DidNotRespond { name: String },
     StorageFailed(StorageFailed),
 }
@@ -86,6 +88,8 @@ impl fmt::Display for Error {
             Self::InvalidName(invalid) => invalid.fmt(f),
             Self::UnknownTimeZone(name) => write!(f, "Unknown time zone {name}"),
             Self::NoPlace => f.write_str("Set where the home is to use sunrise or sunset"),
+            Self::NoTrigger => f.write_str("An automation needs a trigger"),
+            Self::NoLight => f.write_str("An automation needs a light"),
             Self::DidNotRespond { name } => write!(f, "{name} did not respond"),
             Self::StorageFailed(failure) => failure.fmt(f),
         }
@@ -347,9 +351,11 @@ impl Home {
                     name: automation.name().to_owned(),
                 };
                 let action = automation.action;
-                let sent = self.send_command(&action.device, action.command, cause);
-                if let Err(error) = sent.await {
-                    failures.push(error);
+                for light in &action.devices {
+                    let sent = self.send_command(light, action.command, cause.clone());
+                    if let Err(error) = sent.await {
+                        failures.push(error);
+                    }
                 }
             }
         }
@@ -374,11 +380,29 @@ impl Home {
     }
 
     fn check(&self, automation: &Automation) -> Result<(), Error> {
-        let button = match &automation.trigger {
-            Trigger::Press { button, .. } => Some(self.find(button)?),
-            Trigger::Sun { .. } if self.place.get()?.is_none() => return Err(Error::NoPlace),
-            Trigger::Sun { .. } | Trigger::At(_) => None,
+        let devices = self.devices.all()?;
+        let name_of = |id: &DeviceId| {
+            devices
+                .iter()
+                .find(|device| device.id() == id)
+                .map(|device| device.name().to_owned())
+                .unwrap_or_default()
         };
+        automation
+            .check(&devices)
+            .map_err(|refusal| match refusal {
+                AutomationRefusal::NoTrigger => Error::NoTrigger,
+                AutomationRefusal::NoLight => Error::NoLight,
+                AutomationRefusal::Unknown(id) => Error::UnknownDevice(id),
+                AutomationRefusal::NotAButton(id) => Error::NotAButton { name: name_of(&id) },
+                AutomationRefusal::Command(id, refusal) => match refusal {
+                    Refusal::NotSupported => Error::NotSupported { name: name_of(&id) },
+                    Refusal::InvalidBrightness(invalid) => Error::InvalidBrightness(invalid),
+                },
+            })?;
+        if automation.uses_the_sun() && self.place.get()?.is_none() {
+            return Err(Error::NoPlace);
+        }
         for checked in automation.conditions.iter().filter_map(Condition::light) {
             let device = self.find(checked)?;
             if !matches!(device.kind(), Kind::Light(_)) {
@@ -387,17 +411,7 @@ impl Home {
                 });
             }
         }
-        let light = self.find(&automation.action.device)?;
-        automation
-            .check(button.as_ref(), &light)
-            .map_err(|refusal| match refusal {
-                AutomationRefusal::NotAButton => Error::NotAButton {
-                    name: button
-                        .map(|button| button.name().to_owned())
-                        .unwrap_or_default(),
-                },
-                AutomationRefusal::Command(refusal) => refused(&light, refusal),
-            })
+        Ok(())
     }
 
     fn lock_recording(&self) -> MutexGuard<'_, ()> {

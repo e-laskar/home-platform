@@ -130,7 +130,7 @@ pub(crate) fn home_snapshot(home: &Home) -> Result<HomeDto, Error> {
 #[derive(Serialize, Deserialize)]
 pub(crate) struct AutomationDto {
     name: String,
-    trigger: TriggerDto,
+    triggers: Vec<TriggerDto>,
     action: ActionDto,
     #[serde(default)]
     conditions: Vec<ConditionDto>,
@@ -332,7 +332,7 @@ impl From<Place> for PlaceDto {
 
 #[derive(Serialize, Deserialize)]
 struct ActionDto {
-    device: String,
+    devices: Vec<String>,
     command: CommandDto,
 }
 
@@ -349,13 +349,16 @@ impl TryFrom<AutomationDto> for Automation {
     fn try_from(automation: AutomationDto) -> Result<Self, String> {
         let AutomationDto {
             name,
-            trigger,
+            triggers,
             action,
             conditions,
         } = automation;
-        let trigger = Trigger::try_from(trigger)?;
+        let triggers = triggers
+            .into_iter()
+            .map(Trigger::try_from)
+            .collect::<Result<_, _>>()?;
         let action = Action {
-            device: DeviceId::new(action.device),
+            devices: action.devices.into_iter().map(DeviceId::new).collect(),
             command: action.command.into(),
         };
         let conditions = conditions
@@ -363,7 +366,7 @@ impl TryFrom<AutomationDto> for Automation {
             .map(Condition::try_from)
             .collect::<Result<_, _>>()?;
         let automation =
-            Self::new(&name, trigger, action).map_err(|invalid| invalid.to_string())?;
+            Self::new(&name, triggers, action).map_err(|invalid| invalid.to_string())?;
         Ok(automation.only_when(conditions))
     }
 }
@@ -372,16 +375,20 @@ impl From<(AutomationId, Automation)> for SavedAutomationDto {
     fn from((id, automation): (AutomationId, Automation)) -> Self {
         let name = automation.name().to_owned();
         let Automation {
-            trigger,
+            triggers,
             action,
             conditions,
             ..
         } = automation;
         let automation = AutomationDto {
             name,
-            trigger: trigger.into(),
+            triggers: triggers.into_iter().map(TriggerDto::from).collect(),
             action: ActionDto {
-                device: action.device.as_str().to_owned(),
+                devices: action
+                    .devices
+                    .iter()
+                    .map(|light| light.as_str().to_owned())
+                    .collect(),
                 command: action.command.into(),
             },
             conditions: conditions.into_iter().map(ConditionDto::from).collect(),

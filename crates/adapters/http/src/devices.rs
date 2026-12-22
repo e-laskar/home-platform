@@ -58,7 +58,9 @@ pub(crate) fn status_of(error: &Error) -> StatusCode {
         | Error::InvalidBrightness(_)
         | Error::InvalidName(_)
         | Error::UnknownTimeZone(_)
-        | Error::NoPlace => StatusCode::UNPROCESSABLE_ENTITY,
+        | Error::NoPlace
+        | Error::NoTrigger
+        | Error::NoLight => StatusCode::UNPROCESSABLE_ENTITY,
         Error::DidNotRespond { .. } => StatusCode::GATEWAY_TIMEOUT,
         Error::StorageFailed(_) => StatusCode::INTERNAL_SERVER_ERROR,
     }
@@ -73,6 +75,13 @@ pub(crate) fn failure(status: StatusCode, message: &str) -> Response {
 mod tests {
     use super::*;
     use crate::testing::api_whose_storage_fails_with;
+
+    #[test]
+    fn an_automation_without_trigger_or_light_cannot_be_processed() {
+        for refused in [Error::NoTrigger, Error::NoLight] {
+            assert_eq!(status_of(&refused), StatusCode::UNPROCESSABLE_ENTITY);
+        }
+    }
     use axum::body::to_bytes;
     use serde_json::{Value, json};
 
