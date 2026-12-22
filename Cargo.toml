@@ -1,6 +1,12 @@
 [workspace]
 resolver = "3"
-members = ["crates/domain", "crates/application", "crates/adapters/*", "crates/server"]
+members = [
+    "crates/domain",
+    "crates/application",
+    "crates/adapters/*",
+    "crates/integrations/*",
+    "crates/server",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -13,7 +19,7 @@ domain = { path = "crates/domain" }
 application = { path = "crates/application" }
 adapter-http = { path = "crates/adapters/http" }
 adapter-integrations = { path = "crates/adapters/integrations" }
-adapter-simulated = { path = "crates/adapters/simulated" }
+simulated-integration = { path = "crates/integrations/simulated" }
 adapter-sqlite = { path = "crates/adapters/sqlite" }
 axum = { version = "0.8", features = ["ws"] }
 jiff = { version = "1", features = ["tzdb-bundle-always"] }

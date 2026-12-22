@@ -28,14 +28,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "adapter-simulated"
-version = "0.1.0"
-dependencies = [
- "application",
- "domain",
-]
-
-[[package]]
 name = "adapter-sqlite"
 version = "0.1.0"
 dependencies = [
@@ -2671,7 +2663,6 @@ version = "0.1.0"
 dependencies = [
  "adapter-http",
  "adapter-integrations",
- "adapter-simulated",
  "adapter-sqlite",
  "application",
  "axum",
@@ -2682,6 +2673,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "simulated-integration",
  "tempfile",
  "testcontainers",
  "tokio",
@@ -2751,6 +2743,15 @@ name = "simdutf8"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3a9fe34e3e7a50316060351f37187a3f546bce95496156754b601a5fa71b76e"
+
+[[package]]
+name = "simulated-integration"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+]
 
 [[package]]
 name = "slab"

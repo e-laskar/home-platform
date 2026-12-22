@@ -79,6 +79,7 @@ pub struct Integrations {
 impl Integrations {
     pub fn start(
         folder: &Path,
+        data: &Path,
         timing: Timing,
         report: impl Fn(Report) + Send + Sync + 'static,
     ) -> Self {
@@ -98,6 +99,7 @@ impl Integrations {
             let run = Run {
                 index,
                 name: names[index].clone(),
+                data: data.join(&names[index]),
                 shared: shared.clone(),
                 report: report.clone(),
             };
@@ -170,6 +172,7 @@ impl DeviceGateway for Integrations {
 struct Run<R> {
     index: usize,
     name: String,
+    data: PathBuf,
     shared: Arc<Shared>,
     report: Arc<R>,
 }
@@ -177,7 +180,11 @@ struct Run<R> {
 impl<R: Fn(Report) + Send + Sync + 'static> Run<R> {
     async fn again_and_again(self, program: PathBuf) {
         loop {
+            if let Err(error) = fs::create_dir_all(&self.data) {
+                eprintln!("integration {} has no data folder: {error}", self.name);
+            }
             match Process::new(&program)
+                .current_dir(&self.data)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::inherit())
@@ -286,7 +293,7 @@ fn executables_in(folder: &Path) -> Vec<PathBuf> {
     };
     let mut programs: Vec<_> = entries
         .filter_map(Result::ok)
-        .map(|entry| entry.path())
+        .filter_map(|entry| std::path::absolute(entry.path()).ok())
         .filter(|path| {
             fs::metadata(path).is_ok_and(|metadata| {
                 metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
