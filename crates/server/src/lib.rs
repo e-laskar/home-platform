@@ -51,6 +51,14 @@ pub fn own_names_from(names: Option<&str>) -> Vec<String> {
     listed(names).map(str::to_ascii_lowercase).collect()
 }
 
+/// Where nightly backups go, if anywhere: Docker Compose passes an unset variable as empty.
+pub fn backups_from(folder: Option<&str>) -> Option<PathBuf> {
+    folder
+        .map(str::trim)
+        .filter(|folder| !folder.is_empty())
+        .map(PathBuf::from)
+}
+
 pub fn folders_from(folders: Option<&str>) -> Vec<PathBuf> {
     listed(folders).map(PathBuf::from).collect()
 }
@@ -215,6 +223,29 @@ mod tests {
         assert_eq!(
             own_names_from(Some(" raspberrypi.local, Home.LAN ,,")),
             ["raspberrypi.local", "home.lan"]
+        );
+    }
+
+    #[test]
+    fn backups_go_to_a_folder_only_when_told_one() {
+        assert_eq!(backups_from(None), None);
+        assert_eq!(backups_from(Some("")), None);
+        assert_eq!(backups_from(Some("  ")), None);
+        assert_eq!(
+            backups_from(Some(" /backups/home-platform ")),
+            Some(PathBuf::from("/backups/home-platform"))
+        );
+    }
+
+    #[test]
+    fn more_folders_to_back_up_are_listed_between_commas() {
+        assert_eq!(folders_from(None), Vec::<PathBuf>::new());
+        assert_eq!(
+            folders_from(Some("/backed-up/zigbee2mqtt, ,/srv/Notes ")),
+            [
+                PathBuf::from("/backed-up/zigbee2mqtt"),
+                PathBuf::from("/srv/Notes")
+            ]
         );
     }
 

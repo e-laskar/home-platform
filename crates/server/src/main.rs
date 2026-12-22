@@ -54,7 +54,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         database: database.clone(),
         integrations: std::path::absolute(integrations)?,
         retention,
-        backups: env::var_os("HOME_PLATFORM_BACKUPS").map(PathBuf::from),
+        backups: server::backups_from(env::var("HOME_PLATFORM_BACKUPS").ok().as_deref()),
         backup_folders: server::folders_from(
             env::var("HOME_PLATFORM_BACKUP_FOLDERS").ok().as_deref(),
         ),
