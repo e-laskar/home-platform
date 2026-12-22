@@ -3,6 +3,7 @@
 	import { followHome, logOut, logOutEverywhere, type Device, type Home } from './api';
 	import Alerts from './Alerts.svelte';
 	import Automations from './Automations.svelte';
+	import Backups from './Backups.svelte';
 	import Button from './Button.svelte';
 	import Cover from './Cover.svelte';
 	import DeviceCard from './DeviceCard.svelte';
@@ -152,6 +153,7 @@
 			<div class="settings">
 				<Place place={home.place} {connected} onerror={(message) => (error = message)} />
 				<Alerts available={home.alerts} {connected} onerror={(message) => (error = message)} />
+				<Backups status={home.backups} />
 			</div>
 		</div>
 		{/if}
