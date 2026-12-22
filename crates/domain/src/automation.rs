@@ -264,8 +264,8 @@ mod tests {
     use super::*;
     use crate::{
         Condition, Date, Days, InvalidBrightness, InvalidName, LightValue, Location, Measure,
-        Measured, OnOff, Reading, Sense, Sensed, State, SunEvent, SunOffset, TimeOfDay, TimeWindow,
-        Weekday,
+        Measured, OnOff, Reading, Sense, Sensed, Setting, State, SunEvent, SunOffset, TimeOfDay,
+        TimeWindow, Weekday,
     };
     use std::time::Duration;
 
@@ -274,12 +274,12 @@ mod tests {
     }
 
     fn light(id: &str, brightness: Option<i64>) -> Device {
-        let value = LightValue {
+        let value = Setting::Light(LightValue {
             on_off: OnOff::Off,
             brightness: brightness.map(|percent| crate::Brightness::new(percent).unwrap()),
-        };
+        });
         let reported_at = SystemTime::UNIX_EPOCH;
-        Device::light(DeviceId::new(id), id, State { value, reported_at })
+        Device::controlled(DeviceId::new(id), id, State { value, reported_at })
     }
 
     fn id(id: &str) -> DeviceId {

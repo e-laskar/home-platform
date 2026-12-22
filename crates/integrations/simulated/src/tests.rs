@@ -20,9 +20,20 @@ fn said(folder: &TempDir, heard: &[Value]) -> Vec<Value> {
 }
 
 fn hello(kitchen: Value, living_room: Value) -> Value {
+    hello_with(kitchen, living_room, (false, 0, 19.0))
+}
+
+fn hello_with(kitchen: Value, living_room: Value, others: (bool, u8, f64)) -> Value {
+    let (coffee_machine, shutters, heating) = others;
     json!({ "type": "hello", "devices": [
         { "id": "kitchen", "name": "Kitchen", "kind": "light", "state": kitchen },
         { "id": "living-room", "name": "Living room", "kind": "light", "state": living_room },
+        { "id": "coffee-machine", "name": "Coffee machine", "kind": "plug",
+          "state": { "on": coffee_machine } },
+        { "id": "shutters", "name": "Shutters", "kind": "cover",
+          "state": { "open": shutters > 0, "position": shutters } },
+        { "id": "heating", "name": "Heating", "kind": "thermostat",
+          "state": { "target": heating }, "levels": { "temperature": null } },
         { "id": "front-door", "name": "Front door", "kind": "contact", "reading": null,
           "levels": { "battery": null } },
         { "id": "hallway", "name": "Hallway", "kind": "motion", "reading": null,
@@ -58,7 +69,7 @@ fn failed(id: u64, reason: &str) -> Value {
 }
 
 #[test]
-fn it_announces_two_lights_off_three_sensors_and_a_button_the_first_time() {
+fn it_announces_its_devices_the_first_time() {
     let folder = TempDir::new().unwrap();
 
     assert_eq!(
@@ -327,8 +338,8 @@ fn what_a_device_cannot_do_fails_and_what_is_not_understood_is_ignored() {
             failed(2, "hall-button cannot simulate switch_at_wall"),
             failed(3, "attic cannot simulate switch_at_wall"),
             failed(4, "kitchen cannot simulate fly"),
-            failed(5, "hall-button is not a light"),
-            failed(6, "attic is not a light"),
+            failed(5, "hall-button cannot do that"),
+            failed(6, "attic cannot do that"),
             failed(8, "kitchen cannot be dimmed"),
             confirmed(7, state(true, None)),
         ]
@@ -343,5 +354,70 @@ fn lights_that_cannot_be_read_back_start_off() {
     assert_eq!(
         said(&folder, &[]),
         [hello(state(false, None), state(false, Some(100)))]
+    );
+}
+
+#[test]
+fn the_plug_the_shutters_and_the_heating_are_controlled_and_kept() {
+    let folder = TempDir::new().unwrap();
+
+    let heard = said(
+        &folder,
+        &[
+            command(1, "coffee-machine", json!({ "type": "turn_on" })),
+            command(2, "shutters", json!({ "type": "open" })),
+            command(3, "shutters", json!({ "type": "close" })),
+            command(
+                4,
+                "shutters",
+                json!({ "type": "set_position", "percent": 40 }),
+            ),
+            command(5, "shutters", json!({ "type": "stop" })),
+            command(
+                6,
+                "heating",
+                json!({ "type": "set_target", "target": 21.5 }),
+            ),
+            command(7, "shutters", json!({ "type": "turn_on" })),
+            command(8, "heating", json!({ "type": "open" })),
+            command(9, "kitchen", json!({ "type": "open" })),
+        ],
+    );
+
+    let moved = |open, position| json!({ "open": open, "position": position });
+    assert_eq!(
+        heard[1..],
+        [
+            confirmed(1, state(true, None)),
+            confirmed(2, moved(true, 100)),
+            confirmed(3, moved(false, 0)),
+            confirmed(4, moved(true, 40)),
+            confirmed(5, moved(true, 40)),
+            confirmed(6, json!({ "target": 21.5 })),
+            failed(7, "shutters cannot do that"),
+            failed(8, "heating cannot do that"),
+            failed(9, "kitchen cannot do that"),
+        ]
+    );
+    let others = (true, 40, 21.5);
+    assert_eq!(
+        said(&folder, &[]),
+        [hello_with(
+            state(false, None),
+            state(false, Some(100)),
+            others
+        )]
+    );
+}
+
+#[test]
+fn lights_kept_before_there_were_other_devices_are_read_back() {
+    let folder = TempDir::new().unwrap();
+    let kept = json!({ "kitchen": state(true, None), "living_room": state(true, Some(40)) });
+    fs::write(folder.path().join("lights.json"), kept.to_string()).unwrap();
+
+    assert_eq!(
+        said(&folder, &[]),
+        [hello(state(true, None), state(true, Some(40)))]
     );
 }

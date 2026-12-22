@@ -2,7 +2,7 @@
 
 use crate::Place;
 use domain::{
-    Automation, AutomationId, Command, Device, DeviceId, Entry, Event, LightValue, LocalMoment,
+    Automation, AutomationId, Command, Device, DeviceId, Entry, Event, LocalMoment, Setting,
 };
 use std::{fmt, future::Future, pin::Pin, time::SystemTime};
 
@@ -20,7 +20,7 @@ pub trait DeviceGateway: Send + Sync {
         &'a self,
         device: &'a DeviceId,
         command: Command,
-    ) -> BoxFuture<'a, Result<LightValue, NoResponse>>;
+    ) -> BoxFuture<'a, Result<Setting, NoResponse>>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

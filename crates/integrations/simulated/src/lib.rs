@@ -1,4 +1,4 @@
-//! Simulated lights, sensors and a button, an integration for development and tests without hardware.
+//! Simulated lights, sensors, a button and other devices, an integration for development and tests without hardware.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -19,6 +19,20 @@ struct Light {
 struct Kept {
     kitchen: Light,
     living_room: Light,
+    #[serde(default = "off")]
+    coffee_machine: Light,
+    #[serde(default)]
+    shutters: u64,
+    #[serde(default = "mild")]
+    heating: f64,
+}
+
+fn off() -> Light {
+    Kept::FIRST.coffee_machine
+}
+
+fn mild() -> f64 {
+    Kept::FIRST.heating
 }
 
 impl Kept {
@@ -31,6 +45,12 @@ impl Kept {
             on: false,
             brightness: Some(100),
         },
+        coffee_machine: Light {
+            on: false,
+            brightness: None,
+        },
+        shutters: 0,
+        heating: 19.0,
     };
 
     fn read(path: &Path) -> Self {
@@ -45,6 +65,8 @@ struct Home<'a, W> {
     output: W,
     kept: &'a Path,
     lights: BTreeMap<&'static str, (&'static str, Light, bool)>,
+    shutters: u64,
+    heating: f64,
 }
 
 impl<W: Write> Home<'_, W> {
@@ -57,6 +79,9 @@ impl<W: Write> Home<'_, W> {
         let kept = Kept {
             kitchen: self.lights["kitchen"].1,
             living_room: self.lights["living-room"].1,
+            coffee_machine: self.lights["coffee-machine"].1,
+            shutters: self.shutters,
+            heating: self.heating,
         };
         fs::write(self.kept, serde_json::to_string(&kept)?)
     }
@@ -66,6 +91,17 @@ impl<W: Write> Home<'_, W> {
         let devices = [
             light("kitchen", &self.lights["kitchen"]),
             light("living-room", &self.lights["living-room"]),
+            json!({
+                "id": "coffee-machine", "name": "Coffee machine", "kind": "plug",
+                "state": { "on": self.lights["coffee-machine"].1.on }
+            }),
+            json!({
+                "id": "shutters", "name": "Shutters", "kind": "cover", "state": moved_to(self.shutters)
+            }),
+            json!({
+                "id": "heating", "name": "Heating", "kind": "thermostat",
+                "state": { "target": self.heating }, "levels": unknown(measured_by("heating"))
+            }),
             json!({
                 "id": "front-door", "name": "Front door", "kind": "contact", "reading": null,
                 "levels": unknown(measured_by("front-door"))
@@ -102,19 +138,35 @@ impl<W: Write> Home<'_, W> {
     }
 
     fn command(&mut self, device: &str, command: &Value) -> io::Result<Value> {
+        let kind = command["type"].as_str().unwrap_or_default();
+        let state = match (device, kind, command["percent"].as_u64()) {
+            ("shutters", "open", _) => self.move_shutters(100),
+            ("shutters", "close", _) => self.move_shutters(0),
+            ("shutters", "stop", _) => self.move_shutters(self.shutters),
+            ("shutters", "set_position", Some(percent)) => self.move_shutters(percent),
+            ("heating", "set_target", _) => command["target"].as_f64().map(|target| {
+                self.heating = target;
+                json!({ "target": target })
+            }),
+            _ => None,
+        };
+        if let Some(state) = state {
+            self.keep()?;
+            return Ok(json!({ "type": "confirmed", "state": state }));
+        }
         let Some((name, light, reachable)) = self.lights.get_mut(device) else {
-            return Ok(failed(&format!("{device} is not a light")));
+            return Ok(failed(&format!("{device} cannot do that")));
         };
         if !*reachable {
             return Ok(failed(&format!("{name} did not answer")));
         }
-        match (command["type"].as_str(), light.brightness) {
-            (Some("turn_on"), _) => light.on = true,
-            (Some("turn_off"), _) => light.on = false,
-            (Some("set_brightness"), None) => {
+        match (kind, light.brightness) {
+            ("turn_on", _) => light.on = true,
+            ("turn_off", _) => light.on = false,
+            ("set_brightness", None) => {
                 return Ok(failed(&format!("{device} cannot be dimmed")));
             }
-            (Some("set_brightness"), Some(_)) => {
+            ("set_brightness", Some(_)) => {
                 light.on = true;
                 light.brightness = command["percent"]
                     .as_u64()
@@ -125,6 +177,11 @@ impl<W: Write> Home<'_, W> {
         let light = *light;
         self.keep()?;
         Ok(json!({ "type": "confirmed", "state": light }))
+    }
+
+    fn move_shutters(&mut self, percent: u64) -> Option<Value> {
+        self.shutters = percent;
+        Some(moved_to(percent))
     }
 
     fn simulate(&mut self, device: &str, action: &Value) -> io::Result<(Value, Option<Value>)> {
@@ -188,6 +245,7 @@ fn measured_by(device: &str) -> &'static [&'static str] {
     match device {
         "bedroom" => &["temperature", "humidity"],
         "front-door" | "hallway" => &["battery"],
+        "heating" => &["temperature"],
         _ => &[],
     }
 }
@@ -197,6 +255,10 @@ fn unknown(measures: &[&str]) -> Value {
         .iter()
         .map(|measure| ((*measure).to_owned(), Value::Null))
         .collect()
+}
+
+fn moved_to(position: u64) -> Value {
+    json!({ "open": position > 0, "position": position })
 }
 
 fn failed(reason: &str) -> Value {
@@ -211,7 +273,13 @@ pub fn run(input: impl BufRead, output: impl Write, kept: &Path) -> io::Result<(
         lights: BTreeMap::from([
             ("kitchen", ("Kitchen", first.kitchen, true)),
             ("living-room", ("Living room", first.living_room, true)),
+            (
+                "coffee-machine",
+                ("Coffee machine", first.coffee_machine, true),
+            ),
         ]),
+        shutters: first.shutters,
+        heating: first.heating,
     };
     home.hello()?;
     for line in input.lines() {

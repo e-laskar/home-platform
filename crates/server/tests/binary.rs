@@ -164,9 +164,9 @@ async fn it_lists_devices_and_serves_the_dashboard() {
         .send()
         .await;
     let mut devices: Value = response.unwrap().json().await.unwrap();
-    let lights = devices.as_array_mut().unwrap().iter_mut();
-    for light in lights.filter(|device| device["kind"] == "light") {
-        assert!(light["reportedAt"].take().as_u64().unwrap() > 0);
+    let devices_shown = devices.as_array_mut().unwrap().iter_mut();
+    for controlled in devices_shown.filter(|device| device.get("reportedAt").is_some()) {
+        assert!(controlled["reportedAt"].take().as_u64().unwrap() > 0);
     }
     assert_eq!(
         devices,
@@ -175,6 +175,7 @@ async fn it_lists_devices_and_serves_the_dashboard() {
                 "id": "bedroom", "name": "Bedroom", "kind": "climate",
                 "levels": { "temperature": null, "humidity": null }
             },
+            { "id": "coffee-machine", "name": "Coffee machine", "kind": "plug", "on": false, "reportedAt": null },
             {
                 "id": "front-door", "name": "Front door", "kind": "contact", "lastReading": null,
                 "levels": { "battery": null }
@@ -184,8 +185,13 @@ async fn it_lists_devices_and_serves_the_dashboard() {
                 "id": "hallway", "name": "Hallway", "kind": "motion", "lastReading": null,
                 "levels": { "battery": null }
             },
+            {
+                "id": "heating", "name": "Heating", "kind": "thermostat", "target": 19.0, "reportedAt": null,
+                "levels": { "temperature": null }
+            },
             { "id": "kitchen", "name": "Kitchen", "kind": "light", "on": false, "brightness": null, "reportedAt": null },
-            { "id": "living-room", "name": "Living room", "kind": "light", "on": false, "brightness": 100, "reportedAt": null }
+            { "id": "living-room", "name": "Living room", "kind": "light", "on": false, "brightness": 100, "reportedAt": null },
+            { "id": "shutters", "name": "Shutters", "kind": "cover", "open": false, "position": 0, "reportedAt": null }
         ])
     );
 

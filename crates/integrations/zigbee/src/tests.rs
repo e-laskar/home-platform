@@ -162,7 +162,7 @@ fn a_device_removed_from_zigbee2mqtt_is_no_longer_controlled() {
         command(1, DESK, json!({ "type": "turn_on" })),
     );
 
-    let reason = format!("{DESK} is not a Zigbee light");
+    let reason = format!("{DESK} is not a Zigbee device that takes commands");
     assert_eq!(
         said,
         [home(json!({ "id": 1, "type": "failed", "reason": reason }))]
@@ -373,9 +373,18 @@ fn what_a_light_cannot_do_fails_at_once() {
     assert_eq!(dim_bulb, [failed(1, "Bulb cannot be dimmed")]);
     assert_eq!(
         remote,
-        [failed(2, "0x00158d0005d6e7f8 is not a Zigbee light")]
+        [failed(
+            2,
+            "0x00158d0005d6e7f8 is not a Zigbee device that takes commands"
+        )]
     );
-    assert_eq!(unknown, [failed(3, "0xdead is not a Zigbee light")]);
+    assert_eq!(
+        unknown,
+        [failed(
+            3,
+            "0xdead is not a Zigbee device that takes commands"
+        )]
+    );
     assert_eq!(strange, [failed(4, "Bulb does not know this command")]);
 }
 
@@ -666,5 +675,251 @@ fn each_level_told_is_reported_on_its_own_after_what_happened() {
     assert_eq!(
         lamp,
         [home(hello), measured("0x2", json!({ "temperature": 40 }))]
+    );
+}
+
+fn of_type(ieee: &str, kind: &str, features: &[&str]) -> Value {
+    let features: Vec<_> = features
+        .iter()
+        .map(|name| json!({ "name": name, "property": name }))
+        .collect();
+    device(ieee, kind, json!([{ "type": kind, "features": features }]))
+}
+
+fn hello_of(kind: &str, state: Value) -> Said {
+    home(json!({ "type": "hello", "devices": [
+        { "id": BULB, "name": kind, "kind": kind, "state": state }
+    ]}))
+}
+
+fn known(kind: &str, features: &[&str], first: Value) -> (Translator, Vec<Said>, Vec<Said>) {
+    let (mut translator, asked) = paired(json!([of_type(BULB, kind, features)]));
+    let said = heard(&mut translator, &format!("zigbee2mqtt/{kind}"), first);
+    (translator, asked, said)
+}
+
+#[test]
+fn a_plug_is_announced_and_switched() {
+    let exposes = json!([{ "type": "switch", "features": [
+        { "name": "state", "property": "state" }
+    ]}]);
+    let (mut translator, asked) = paired(json!([device(BULB, "plug", exposes)]));
+    let first = json!({ "state": "OFF" });
+    let said = heard(&mut translator, "zigbee2mqtt/plug", first);
+    assert_eq!(
+        asked,
+        [mqtt("zigbee2mqtt/plug/get", json!({ "state": "" }))]
+    );
+    assert_eq!(said, [hello_of("plug", json!({ "on": false }))]);
+
+    for (id, kind, state, on) in [(1, "turn_on", "ON", true), (2, "turn_off", "OFF", false)] {
+        assert_eq!(
+            told(&mut translator, command(id, BULB, json!({ "type": kind }))),
+            [mqtt("zigbee2mqtt/plug/set", json!({ "state": state }))]
+        );
+        assert_eq!(
+            heard(
+                &mut translator,
+                "zigbee2mqtt/plug",
+                json!({ "state": state })
+            ),
+            [home(
+                json!({ "id": id, "type": "confirmed", "state": { "on": on } })
+            )]
+        );
+    }
+    assert_eq!(
+        told(
+            &mut translator,
+            command(3, BULB, json!({ "type": "set_brightness", "percent": 4 }))
+        ),
+        [home(
+            json!({ "id": 3, "type": "failed", "reason": "plug does not know this command" })
+        )]
+    );
+}
+
+#[test]
+fn a_switch_with_several_ways_is_left_out() {
+    let exposes = json!([{ "type": "switch", "endpoint": "l1", "features": [
+        { "name": "state", "property": "state_l1", "endpoint": "l1" }
+    ]}]);
+
+    let (_, said) = paired(json!([device(BULB, "Two ways", exposes)]));
+
+    assert_eq!(said, []);
+}
+
+#[test]
+fn a_cover_is_announced_and_moved() {
+    let first = json!({ "state": "OPEN", "position": 40 });
+    let (mut translator, asked, said) = known("cover", &["state", "position"], first);
+    assert_eq!(
+        asked,
+        [mqtt("zigbee2mqtt/cover/get", json!({ "position": "" }))]
+    );
+    assert_eq!(
+        said,
+        [hello_of("cover", json!({ "open": true, "position": 40 }))]
+    );
+
+    for (sent, set) in [
+        (json!({ "type": "open" }), json!({ "state": "OPEN" })),
+        (json!({ "type": "close" }), json!({ "state": "CLOSE" })),
+        (json!({ "type": "stop" }), json!({ "state": "STOP" })),
+        (
+            json!({ "type": "set_position", "percent": 30 }),
+            json!({ "position": 30 }),
+        ),
+    ] {
+        assert_eq!(
+            told(&mut translator, command(1, BULB, sent)),
+            [mqtt("zigbee2mqtt/cover/set", set)]
+        );
+        heard(
+            &mut translator,
+            "zigbee2mqtt/cover",
+            json!({ "position": 0 }),
+        );
+    }
+    let report = |open, position| {
+        home(
+            json!({ "type": "state", "device": BULB, "state": { "open": open, "position": position } }),
+        )
+    };
+    for (position, expected) in [
+        (1, report(true, 1)),
+        (0, report(false, 0)),
+        (120, report(true, 100)),
+    ] {
+        assert_eq!(
+            heard(
+                &mut translator,
+                "zigbee2mqtt/cover",
+                json!({ "position": position })
+            ),
+            [expected]
+        );
+    }
+    assert_eq!(
+        heard(
+            &mut translator,
+            "zigbee2mqtt/cover",
+            json!({ "state": "STOP" })
+        ),
+        []
+    );
+}
+
+#[test]
+fn a_cover_without_positions_only_opens_closes_and_stops() {
+    let (mut translator, asked, said) = known("cover", &["state"], json!({ "state": "CLOSE" }));
+    assert_eq!(
+        asked,
+        [mqtt("zigbee2mqtt/cover/get", json!({ "state": "" }))]
+    );
+    let state = |open| json!({ "open": open, "position": null });
+    assert_eq!(said, [hello_of("cover", state(false))]);
+
+    assert_eq!(
+        told(
+            &mut translator,
+            command(1, BULB, json!({ "type": "set_position", "percent": 30 }))
+        ),
+        [home(
+            json!({ "id": 1, "type": "failed", "reason": "cover does not know this command" })
+        )]
+    );
+    let report = |open| json!({ "type": "state", "device": BULB, "state": state(open) });
+    let mut hear = |state: &str| {
+        heard(
+            &mut translator,
+            "zigbee2mqtt/cover",
+            json!({ "state": state }),
+        )
+    };
+    assert_eq!(hear("STOP"), [home(report(true))]);
+    assert_eq!(hear("CLOSE"), [home(report(false))]);
+    assert_eq!(hear("OPEN"), [home(report(true))]);
+    assert_eq!(hear("???"), []);
+}
+
+#[test]
+fn a_thermostat_is_announced_set_and_measures_the_temperature() {
+    for setpoint in ["current_heating_setpoint", "occupied_heating_setpoint"] {
+        let first = json!({ setpoint: 19.5, "local_temperature": 18.2 });
+        let features = [setpoint, "local_temperature"];
+        let (mut translator, asked, said) = known("climate", &features, first);
+        assert_eq!(
+            asked,
+            [mqtt("zigbee2mqtt/climate/get", json!({ setpoint: "" }))]
+        );
+        assert_eq!(
+            said,
+            [
+                home(json!({ "type": "hello", "devices": [{
+                    "id": BULB, "name": "climate", "kind": "thermostat",
+                    "state": { "target": 19.5 }, "levels": { "temperature": null }
+                }]})),
+                home(
+                    json!({ "type": "measured", "device": BULB, "levels": { "temperature": 18.2 } })
+                ),
+            ]
+        );
+
+        let set = command(1, BULB, json!({ "type": "set_target", "target": 21.5 }));
+        assert_eq!(
+            told(&mut translator, set),
+            [mqtt("zigbee2mqtt/climate/set", json!({ setpoint: 21.5 }))]
+        );
+        assert_eq!(
+            heard(
+                &mut translator,
+                "zigbee2mqtt/climate",
+                json!({ setpoint: 21.5 })
+            ),
+            [home(
+                json!({ "id": 1, "type": "confirmed", "state": { "target": 21.5 } })
+            )]
+        );
+        for (told, kept) in [(4.0, 5.0), (40.0, 35.0)] {
+            assert_eq!(
+                heard(
+                    &mut translator,
+                    "zigbee2mqtt/climate",
+                    json!({ setpoint: told })
+                ),
+                [home(
+                    json!({ "type": "state", "device": BULB, "state": { "target": kept } })
+                )]
+            );
+        }
+        let nowhere = command(2, BULB, json!({ "type": "set_target" }));
+        assert_eq!(
+            told(&mut translator, nowhere),
+            [home(
+                json!({ "id": 2, "type": "failed", "reason": "climate does not know this command" })
+            )]
+        );
+    }
+}
+
+#[test]
+fn a_thermostat_that_measures_the_temperature_by_itself_tells_it_once() {
+    let mut thermostat = of_type(
+        BULB,
+        "climate",
+        &["current_heating_setpoint", "local_temperature"],
+    );
+    let exposes = thermostat["definition"]["exposes"].as_array_mut().unwrap();
+    exposes.push(json!({ "type": "numeric", "name": "temperature", "property": "temperature" }));
+    let (mut translator, _) = paired(json!([thermostat]));
+
+    let told = json!({ "temperature": 18.2, "local_temperature": 18.0 });
+    assert_eq!(
+        heard(&mut translator, "zigbee2mqtt/climate", told),
+        [home(
+            json!({ "type": "measured", "device": BULB, "levels": { "temperature": 18.2 } })
+        )]
     );
 }

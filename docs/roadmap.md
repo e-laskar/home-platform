@@ -14,7 +14,7 @@ Each step ends with something a user can try from the dashboard. Steps are done 
 | 8 | Sensors | Done |
 | 9 | Finer automations | Done |
 | 10 | Alerts on the phone | Done |
-| 11 | More devices to control | Planned |
+| 11 | More devices to control | Done |
 | 12 | Rooms and scenes | Planned |
 
 ## 1. A simulated light
@@ -74,7 +74,7 @@ An automation can send a notification to the phones of the home, such as "Front 
 
 ## 11. More devices to control
 
-Plugs, covers such as shutters, and thermostats, simulated and through Zigbee2MQTT, controlled from the dashboard and by automations.
+Plugs, covers such as shutters, and thermostats, simulated and through Zigbee2MQTT, controlled from the dashboard and by automations. A thermostat is set to a temperature; its modes and schedules stay on the device. Done.
 
 ## 12. Rooms and scenes
 

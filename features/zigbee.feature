@@ -63,3 +63,16 @@ Feature: Zigbee devices through Zigbee2MQTT
     When "Remote" sends the action "double"
     Then the dashboard shows a battery of 90 for "Remote"
     And the dashboard shows the last press of "Remote" as double
+
+  Scenario: Zigbee plugs, covers and thermostats are controlled
+    Given Zigbee2MQTT has paired a dimmable light "Desk lamp" that is on at 60% and a button "Remote"
+    When Zigbee2MQTT pairs a plug "Kettle", a cover "Blind" and a thermostat "Radiator"
+    Then the dashboard shows "Kettle" as off
+    And the dashboard shows "Blind" as closed
+    And the dashboard shows "Radiator" set to 19 °C
+    When I turn on "Kettle"
+    Then the dashboard shows "Kettle" as on
+    When I move "Blind" to 40%
+    Then the dashboard shows "Blind" as open at 40%
+    When I set "Radiator" to 21.5 °C
+    Then the dashboard shows "Radiator" set to 21.5 °C

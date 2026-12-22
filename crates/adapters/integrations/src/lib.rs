@@ -7,7 +7,7 @@ use application::{
     Announcement,
     ports::{BoxFuture, DeviceGateway, NoResponse},
 };
-use domain::{Command, DeviceId, Level, LightValue, Press, Reading};
+use domain::{Command, DeviceId, Level, Press, Reading, Setting};
 use messages::{Answer, Incoming, command_json};
 use serde_json::{Value, json};
 use std::{
@@ -32,7 +32,7 @@ use tokio::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Report {
     Announced(Announcement),
-    Light(DeviceId, LightValue),
+    State(DeviceId, Setting),
     Pressed(DeviceId, Press),
     Sensed(DeviceId, Reading),
     Measured(DeviceId, Vec<Level>),
@@ -167,7 +167,7 @@ impl DeviceGateway for Integrations {
         &'a self,
         device: &'a DeviceId,
         command: Command,
-    ) -> BoxFuture<'a, Result<LightValue, NoResponse>> {
+    ) -> BoxFuture<'a, Result<Setting, NoResponse>> {
         Box::pin(async move {
             let asked = self
                 .ask(device, |id| command_json(id, device, command))
@@ -273,7 +273,7 @@ impl<R: Fn(Report) + Send + Sync + 'static> Run<R> {
             }
             Incoming::State(device, value) => {
                 if self.owns(&device) {
-                    (self.report)(Report::Light(device, value));
+                    (self.report)(Report::State(device, value));
                 }
             }
             Incoming::Pressed(device, press) => {

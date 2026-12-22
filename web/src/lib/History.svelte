@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { HISTORY_PAGE, loadHistory, type Device, type HistoryEntry, type Home } from './api';
+	import { HISTORY_PAGE, loadHistory, type Change, type Device, type HistoryEntry, type Home } from './api';
 	import { withUnit } from './levels';
 
 	type Props = {
@@ -46,25 +46,29 @@
 		return devices.find((known) => known.id === id)?.name ?? id;
 	}
 
+	function what(change: Exclude<Change, { type: 'level' | 'reading' }>) {
+		if (change.type === 'press') return `got ${PRESSES[change.press]}`;
+		if (change.type === 'thermostat') return `set to ${change.target} °C`;
+		if (change.type === 'cover') {
+			if (!change.open) return 'closed';
+			return change.position === null ? 'opened' : `opened at ${change.position}%`;
+		}
+		if (!change.on) return 'turned off';
+		if (change.type === 'plug' || change.brightness === null) return 'turned on';
+		return `turned on at ${change.brightness}%`;
+	}
+
 	function told({ device: id, change, cause }: HistoryEntry) {
 		const name = nameOf(id, home.devices);
 		if (change.type === 'level') return `${name} ${change.measure} at ${withUnit(change.measure, change.value)}`;
 		if (change.type === 'reading') return `${name} ${READINGS[change.reading]}`;
-		const what =
-			change.type === 'press'
-				? `got ${PRESSES[change.press]}`
-				: !change.on
-					? 'turned off'
-					: change.brightness === null
-						? 'turned on'
-						: `turned on at ${change.brightness}%`;
 		const why =
 			cause.type === 'automation'
 				? `by the automation ${cause.name}`
 				: cause.type === 'device'
 					? 'at the device'
 					: 'from the dashboard';
-		return `${name} ${what} ${why}`;
+		return `${name} ${what(change)} ${why}`;
 	}
 
 	function shown(at: number) {

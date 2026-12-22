@@ -18,6 +18,9 @@ The first message of an integration lists its devices, with their actual state:
 {"type":"hello","devices":[
   {"id":"porch","name":"Porch","kind":"light","state":{"on":false,"brightness":null}},
   {"id":"porch-dimmer","name":"Porch dimmer","kind":"light","state":{"on":true,"brightness":40}},
+  {"id":"coffee-machine","name":"Coffee machine","kind":"plug","state":{"on":false}},
+  {"id":"shutters","name":"Shutters","kind":"cover","state":{"open":true,"position":40}},
+  {"id":"heating","name":"Heating","kind":"thermostat","state":{"target":19.5},"levels":{"temperature":18.2}},
   {"id":"gate-button","name":"Gate button","kind":"button"},
   {"id":"front-door","name":"Front door","kind":"contact","reading":"closed"},
   {"id":"hallway","name":"Hallway","kind":"motion","reading":null,"levels":{"battery":80}},
@@ -28,6 +31,8 @@ The first message of an integration lists its devices, with their actual state:
 - `id` names the device for good. It is kept with its automations and history, so it must not change.
 - `name` is used only for a device the home does not know yet. Once known, the device keeps the name it has, which may have been changed from the dashboard.
 - `brightness` is between 1 and 100 for a light that can be dimmed, and `null` for one that cannot.
+- A `cover` is a shutter, a blind or a curtain. `position` goes from 0, closed, to 100, open, and is `null` for a cover that only opens, closes and stops.
+- `target` is the temperature a `thermostat` is set to, in °C, between 5 and 35.
 - `reading` is what a sensor last reported: `open` or `closed` for a `contact` sensor, `motion` or `no_motion` for a `motion` sensor. It is `null` when the integration does not know it yet, as with a battery sensor that sleeps between reports: the home then keeps the last reading it has. Announcing a reading runs no automation.
 - `levels` lists what a device of any kind measures: `temperature` in °C, between -100 and 100, and `humidity` and `battery` in %, between 0 and 100. A level is `null` when the integration does not know it yet: the home then keeps the last one it has. Levels are kept to the nearest tenth. A `climate` device only measures.
 - The state replaces the one the home kept: the integration knows what the device is doing now.
@@ -44,7 +49,11 @@ The server sends a command with an `id` it never reuses while it runs:
 {"id":7,"type":"command","device":"porch","command":{"type":"turn_on"}}
 {"id":8,"type":"command","device":"porch-dimmer","command":{"type":"set_brightness","percent":40}}
 {"id":9,"type":"command","device":"porch","command":{"type":"turn_off"}}
+{"id":10,"type":"command","device":"shutters","command":{"type":"set_position","percent":40}}
+{"id":11,"type":"command","device":"heating","command":{"type":"set_target","target":21.5}}
 ```
+
+A light and a plug take `turn_on` and `turn_off`, a light that can be dimmed `set_brightness`, a cover `open`, `close` and `stop`, a cover that has a position `set_position`, and a thermostat `set_target`.
 
 The integration answers with the same `id` and the state the device confirmed:
 
@@ -58,7 +67,7 @@ or says why it could not:
 {"id":7,"type":"failed","reason":"Porch did not answer"}
 ```
 
-The server waits 5 seconds for an answer. Without one, or with `failed`, the command failed and the state the home keeps does not change. An integration answers in any order, and may handle several commands at once.
+The server waits 5 seconds for an answer. Without one, or with `failed`, the command failed and the state the home keeps does not change. An integration answers in any order, and may handle several commands at once. A cover takes longer than that to move: its integration confirms once the cover has started, with the position it has by then, and reports the next ones.
 
 ## Reports: integration to server
 

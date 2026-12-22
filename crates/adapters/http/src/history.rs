@@ -10,7 +10,7 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use domain::{Cause, Change, DeviceId, Entry, OnOff};
+use domain::{Cause, Change, DeviceId, Entry, OnOff, Setting};
 use serde::{Deserialize, Serialize};
 
 const PAGE: usize = 50;
@@ -41,6 +41,9 @@ struct EntryDto {
 #[serde(tag = "type", rename_all = "snake_case")]
 enum ChangeDto {
     Light { on: bool, brightness: Option<u8> },
+    Plug { on: bool },
+    Cover { open: bool, position: Option<u8> },
+    Thermostat { target: f64 },
     Press { press: PressDto },
     Reading { reading: ReadingDto },
     Level { measure: &'static str, value: f64 },
@@ -96,9 +99,19 @@ impl From<Vec<(u64, Entry)>> for HistoryDto {
 impl From<(u64, Entry)> for EntryDto {
     fn from((id, entry): (u64, Entry)) -> Self {
         let change = match entry.change {
-            Change::Light(value) => ChangeDto::Light {
+            Change::Setting(Setting::Light(value)) => ChangeDto::Light {
                 on: value.on_off == OnOff::On,
                 brightness: value.brightness.map(|brightness| brightness.percent()),
+            },
+            Change::Setting(Setting::Plug(on_off)) => ChangeDto::Plug {
+                on: on_off == OnOff::On,
+            },
+            Change::Setting(Setting::Cover(value)) => ChangeDto::Cover {
+                open: value.open,
+                position: value.position.map(|position| position.percent()),
+            },
+            Change::Setting(Setting::Thermostat(target)) => ChangeDto::Thermostat {
+                target: target.degrees(),
             },
             Change::Press(press) => ChangeDto::Press {
                 press: press.into(),
@@ -134,7 +147,10 @@ mod tests {
     use super::*;
     use crate::testing::api_whose_storage_fails_with;
     use axum::body::to_bytes;
-    use domain::{AutomationId, Brightness, Level, LightValue, Measure, Press, Reading};
+    use domain::{
+        AutomationId, Brightness, CoverValue, Level, LightValue, Measure, Position, Press, Reading,
+        Target,
+    };
     use serde_json::{Value, json};
     use std::time::{Duration, SystemTime};
 
@@ -153,23 +169,54 @@ mod tests {
     }
 
     #[test]
+    fn what_plugs_covers_and_thermostats_did_is_shown() {
+        let position = Position::new(40).ok();
+        for (setting, expected) in [
+            (
+                Setting::Plug(OnOff::On),
+                json!({ "type": "plug", "on": true }),
+            ),
+            (
+                Setting::Cover(CoverValue {
+                    open: true,
+                    position,
+                }),
+                json!({ "type": "cover", "open": true, "position": 40 }),
+            ),
+            (
+                Setting::Thermostat(Target::from_tenths(195).unwrap()),
+                json!({ "type": "thermostat", "target": 19.5 }),
+            ),
+        ] {
+            let entry = Entry {
+                device: DeviceId::new("device"),
+                at: SystemTime::UNIX_EPOCH,
+                change: Change::Setting(setting),
+                cause: Cause::Device,
+            };
+            let shown = serde_json::to_value(EntryDto::from((1, entry))).unwrap();
+            assert_eq!(shown["change"], expected);
+        }
+    }
+
+    #[test]
     fn entries_are_shown_with_their_change_and_cause() {
         let at = |millis| SystemTime::UNIX_EPOCH + Duration::from_millis(millis);
-        let dimmed = LightValue {
+        let dimmed = Setting::Light(LightValue {
             on_off: OnOff::On,
             brightness: Some(Brightness::new(40).unwrap()),
-        };
-        let off = LightValue {
+        });
+        let off = Setting::Light(LightValue {
             on_off: OnOff::Off,
             brightness: None,
-        };
+        });
         let entries = vec![
             (
                 9,
                 Entry {
                     device: DeviceId::new("living-room"),
                     at: at(1_797_548_000_123),
-                    change: Change::Light(dimmed),
+                    change: Change::Setting(dimmed),
                     cause: Cause::Automation {
                         id: AutomationId::new(3),
                         name: "Hall light".into(),
@@ -208,7 +255,7 @@ mod tests {
                 Entry {
                     device: DeviceId::new("kitchen"),
                     at: at(1_797_548_000_000),
-                    change: Change::Light(off),
+                    change: Change::Setting(off),
                     cause: Cause::Dashboard,
                 },
             ),

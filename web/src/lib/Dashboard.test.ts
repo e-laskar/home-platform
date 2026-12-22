@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import Dashboard from './Dashboard.svelte';
-import { DIM_DELAY_MS } from './Light.svelte';
+import { SETTLE_MS } from './Slider.svelte';
 import { FakeSocket, fetchMock, installFakes, removeFakes } from './testing';
 
 beforeEach(installFakes);
@@ -169,7 +169,7 @@ test('dimming a light shows the new brightness only once the server confirms', a
 	expect(screen.getByText('On at 100%')).toBeTruthy();
 
 	await fireEvent.change(slider(), { target: { value: '40' } });
-	await vi.advanceTimersByTimeAsync(DIM_DELAY_MS);
+	await vi.advanceTimersByTimeAsync(SETTLE_MS);
 
 	expect(sentCommand()).toBe('{"type":"set_brightness","percent":40}');
 	expect(screen.getByText('On at 100%')).toBeTruthy();
@@ -206,9 +206,9 @@ test('quick slider moves send only the last brightness, once the slider settles'
 	await serverSays(true, 100);
 
 	await fireEvent.change(slider(), { target: { value: '30' } });
-	await vi.advanceTimersByTimeAsync(DIM_DELAY_MS - 1);
+	await vi.advanceTimersByTimeAsync(SETTLE_MS - 1);
 	await fireEvent.change(slider(), { target: { value: '70' } });
-	await vi.advanceTimersByTimeAsync(DIM_DELAY_MS - 1);
+	await vi.advanceTimersByTimeAsync(SETTLE_MS - 1);
 	expect(fetchMock).not.toHaveBeenCalled();
 
 	await vi.advanceTimersByTimeAsync(1);
@@ -224,7 +224,7 @@ test('the brightness sent is where the slider was released, not where a new drag
 
 	await fireEvent.change(slider(), { target: { value: '30' } });
 	await fireEvent.input(slider(), { target: { value: '59' } });
-	await vi.advanceTimersByTimeAsync(DIM_DELAY_MS);
+	await vi.advanceTimersByTimeAsync(SETTLE_MS);
 
 	expect(sentCommand()).toBe('{"type":"set_brightness","percent":30}');
 });
@@ -258,7 +258,7 @@ test.each([
 	await fireEvent.change(slider(), { target: { value: '40' } });
 
 	await change();
-	await vi.advanceTimersByTimeAsync(DIM_DELAY_MS);
+	await vi.advanceTimersByTimeAsync(SETTLE_MS);
 
 	expect(fetchMock).not.toHaveBeenCalled();
 });

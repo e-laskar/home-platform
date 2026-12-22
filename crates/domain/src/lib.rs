@@ -11,6 +11,7 @@ mod history;
 mod level;
 mod light;
 mod sensor;
+mod setting;
 mod sun;
 mod time;
 
@@ -27,6 +28,9 @@ pub use history::{Cause, Change, Entry, InvalidRetention, Retention};
 pub use level::{Crossing, InvalidLevel, Level, Measure, Measured, Moved};
 pub use light::{Brightness, InvalidBrightness, LightValue, OnOff};
 pub use sensor::{InvalidLasting, Lasting, Reading, Sense, Sensed};
+pub use setting::{
+    CoverValue, InvalidPosition, InvalidTarget, Position, Setting, Target, tenths_of,
+};
 pub use sun::{
     InvalidLocation, InvalidOffset, Location, SunEvent, SunOffset, sun_time_in_utc_minutes,
 };

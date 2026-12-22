@@ -298,3 +298,27 @@ test('the history tells the levels devices measured', async () => {
 		`${shownAt(4)} bedroom battery at 85%`
 	]);
 });
+
+test('the history tells what plugs, covers and thermostats did', async () => {
+	const cause = { type: 'dashboard' };
+	const did = (id: number, change: object) => ({ id, device: 'attic', at: at(id), change, cause });
+	historyAnswers([
+		did(6, { type: 'plug', on: true }),
+		did(5, { type: 'plug', on: false }),
+		did(4, { type: 'cover', open: true, position: 40 }),
+		did(3, { type: 'cover', open: true, position: null }),
+		did(2, { type: 'cover', open: false, position: 0 }),
+		did(1, { type: 'thermostat', target: 19.5 })
+	]);
+
+	await openHistory();
+
+	expect(lines()).toEqual([
+		`${shownAt(6)} attic turned on from the dashboard`,
+		`${shownAt(5)} attic turned off from the dashboard`,
+		`${shownAt(4)} attic opened at 40% from the dashboard`,
+		`${shownAt(3)} attic opened from the dashboard`,
+		`${shownAt(2)} attic closed from the dashboard`,
+		`${shownAt(1)} attic set to 19.5 °C from the dashboard`
+	]);
+});

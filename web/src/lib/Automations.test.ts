@@ -49,7 +49,7 @@ const check = (name: string) => section().getByRole<HTMLInputElement>('checkbox'
 const field = (label: string) => section().getByLabelText<HTMLInputElement>(label);
 const brightness = () => section().queryByRole<HTMLInputElement>('spinbutton', { name: 'Brightness' });
 const button = (name: string) => section().getByRole<HTMLButtonElement>('button', { name });
-const lights = () => within(section().getByRole('group', { name: 'Lights' }));
+const lights = () => within(section().getByRole('group', { name: 'Devices' }));
 const checkedLights = () =>
 	lights()
 		.getAllByRole<HTMLInputElement>('checkbox')
@@ -376,16 +376,16 @@ test('an automation can act only in a time window, when a light is on or off, an
 	await fireEvent.click(button('Add an automation'));
 	expect(check('Only between').checked).toBe(false);
 	expect(section().queryByLabelText('From')).toBeNull();
-	expect(section().queryByRole('combobox', { name: 'Checked light' })).toBeNull();
+	expect(section().queryByRole('combobox', { name: 'Checked light or plug' })).toBeNull();
 	expect(section().queryByRole('checkbox', { name: 'Monday' })).toBeNull();
 
 	await fireEvent.click(check('Only between'));
 	await fireEvent.input(field('From'), { target: { value: '22:00' } });
 	await fireEvent.input(field('To'), { target: { value: '06:00' } });
-	await fireEvent.click(check('Only if a light is'));
-	expect(choose('Checked light').value).toBe('kitchen');
+	await fireEvent.click(check('Only if a light or plug is'));
+	expect(choose('Checked light or plug').value).toBe('kitchen');
 	expect(choose('State').value).toBe('on');
-	await fireEvent.change(choose('Checked light'), { target: { value: 'living-room' } });
+	await fireEvent.change(choose('Checked light or plug'), { target: { value: 'living-room' } });
 	await fireEvent.change(choose('State'), { target: { value: 'off' } });
 	await fireEvent.click(check('Only on'));
 	expect(check('Monday').checked).toBe(false);
@@ -418,8 +418,8 @@ test('changing an automation starts from its conditions, which can be dropped', 
 	expect(check('Only between').checked).toBe(true);
 	expect(field('From').value).toBe('21:15');
 	expect(field('To').value).toBe('23:45');
-	expect(check('Only if a light is').checked).toBe(true);
-	expect(choose('Checked light').value).toBe('living-room');
+	expect(check('Only if a light or plug is').checked).toBe(true);
+	expect(choose('Checked light or plug').value).toBe('living-room');
 	expect(choose('State').value).toBe('on');
 	expect(check('Only on').checked).toBe(true);
 	const checkedDays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].filter(
@@ -440,7 +440,7 @@ test('a light condition can expect the light off', async () => {
 
 	await fireEvent.click(button('Edit Night light'));
 
-	expect(choose('Checked light').value).toBe('kitchen');
+	expect(choose('Checked light or plug').value).toBe('kitchen');
 	expect(choose('State').value).toBe('off');
 	expect(check('Only between').checked).toBe(false);
 	expect(check('Only on').checked).toBe(false);
@@ -872,4 +872,144 @@ test('the minutes of a sensor are forgotten once a button is chosen instead', as
 	await fireEvent.change(choose('Trigger'), { target: { value: 'press' } });
 	await fireEvent.click(button('Save automation'));
 	expect(sentAutomation().triggers).toEqual([{ type: 'press', device: 'hall-button', press: 'short' }]);
+});
+
+const house = [
+	...devices,
+	{ id: 'kettle', name: 'Kettle', kind: 'plug', on: false, reportedAt: 0 },
+	{ id: 'shutters', name: 'Shutters', kind: 'cover', open: true, position: 40, reportedAt: 0 },
+	{ id: 'heating', name: 'Heating', kind: 'thermostat', target: 19, reportedAt: 0 }
+];
+
+async function houseShows(automations: object[]) {
+	FakeSocket.latest.onmessage!({ data: JSON.stringify({ devices: house, automations, alerts: true }) });
+	await tick();
+}
+
+const doing = (device: string, command: object, id = 1) => ({
+	...turnOnKitchen,
+	id,
+	action: { devices: [device], command }
+});
+
+const sharedNumber = (name: string) => section().getByRole<HTMLInputElement>('spinbutton', { name });
+
+test('commands to plugs, covers and thermostats are told as sentences', async () => {
+	render(Dashboard);
+	await houseShows([
+		doing('kettle', { type: 'turn_on' }, 1),
+		doing('shutters', { type: 'open' }, 2),
+		doing('shutters', { type: 'close' }, 3),
+		doing('shutters', { type: 'stop' }, 4),
+		doing('shutters', { type: 'set_position', percent: 30 }, 5),
+		doing('heating', { type: 'set_target', target: 19.5 }, 6)
+	]);
+	for (const told of [
+		'turn on Kettle',
+		'open Shutters',
+		'close Shutters',
+		'stop Shutters',
+		'move Shutters to 30%',
+		'set Heating to 19.5 °C'
+	]) {
+		expect(section().getByText(`When Hall button gets a double press, ${told}`)).toBeTruthy();
+	}
+});
+
+test('each command offers the devices that take it', async () => {
+	fetchMock.mockImplementation(async () => new Response(JSON.stringify(turnOnKitchen)));
+	render(Dashboard);
+	await houseShows([]);
+	await fireEvent.click(button('Add an automation'));
+	const names = () => lights().getAllByRole('checkbox').map((box) => box.parentElement!.textContent!.trim());
+	expect([...choose('Command').options].map((option) => option.textContent)).toEqual([
+		'Turn on',
+		'Turn off',
+		'Set the brightness',
+		'Open',
+		'Close',
+		'Stop',
+		'Move to a position',
+		'Set the temperature'
+	]);
+	for (const [type, expected] of [
+		['turn_on', ['Kitchen', 'Living room', 'Kettle']],
+		['turn_off', ['Kitchen', 'Living room', 'Kettle']],
+		['set_brightness', ['Kitchen', 'Living room']],
+		['open', ['Shutters']],
+		['close', ['Shutters']],
+		['stop', ['Shutters']],
+		['set_position', ['Shutters']],
+		['set_target', ['Heating']]
+	] as const) {
+		await fireEvent.change(choose('Command'), { target: { value: type } });
+		expect(names()).toEqual(expected);
+	}
+
+	expect(sharedNumber('Temperature').value).toBe('20');
+	expect([sharedNumber('Temperature').min, sharedNumber('Temperature').max]).toEqual(['5', '35']);
+	await fireEvent.input(sharedNumber('Temperature'), { target: { value: '16.5' } });
+	await fireEvent.click(check('Heating'));
+	await fireEvent.click(button('Save automation'));
+	expect(sentAutomation().action).toEqual({ devices: ['heating'], command: { type: 'set_target', target: 16.5 } });
+});
+
+test('commands of a home with only lights are the ones lights take', async () => {
+	render(Dashboard);
+	await serverShows([]);
+	await fireEvent.click(button('Add an automation'));
+	expect([...choose('Command').options].map((option) => option.value)).toEqual([
+		'turn_on',
+		'turn_off',
+		'set_brightness'
+	]);
+	expect(section().queryByRole('spinbutton')).toBeNull();
+});
+
+test('a home without lights still offers their commands, so an automation can only send an alert', async () => {
+	render(Dashboard);
+	const data = JSON.stringify({ devices: [devices[0]], automations: [], alerts: true });
+	FakeSocket.latest.onmessage!({ data });
+	await tick();
+	await fireEvent.click(button('Add an automation'));
+	expect([...choose('Command').options].map((option) => option.value)).toEqual([
+		'turn_on',
+		'turn_off',
+		'set_brightness'
+	]);
+});
+
+test('a condition can check a plug, but no other kind of device', async () => {
+	render(Dashboard);
+	await houseShows([]);
+	await fireEvent.click(button('Add an automation'));
+	await fireEvent.click(check('Only if a light or plug is'));
+	expect([...choose('Checked light or plug').options].map((option) => option.value)).toEqual([
+		'kitchen',
+		'living-room',
+		'kettle'
+	]);
+});
+
+test('changing an automation starts from the position or temperature it sets', async () => {
+	fetchMock.mockImplementation(async () => new Response(JSON.stringify(turnOnKitchen)));
+	render(Dashboard);
+	const move = { type: 'set_position', percent: 30 };
+	await houseShows([doing('shutters', move)]);
+	await fireEvent.click(button('Edit Night light'));
+	expect(sharedNumber('Position').value).toBe('30');
+	expect(sharedNumber('Position').min).toBe('0');
+	expect(checkedLights()).toEqual(['Shutters']);
+	await fireEvent.click(button('Save automation'));
+	expect(sentAutomation().action).toEqual({ devices: ['shutters'], command: move });
+
+	const warm = { type: 'set_target', target: 21.5 };
+	await houseShows([doing('heating', warm)]);
+	await fireEvent.click(button('Edit Night light'));
+	expect(sharedNumber('Temperature').value).toBe('21.5');
+	await fireEvent.change(choose('Command'), { target: { value: 'set_brightness' } });
+	expect(sharedNumber('Brightness').value).toBe('100');
+	expect(sharedNumber('Brightness').min).toBe('1');
+	await fireEvent.change(choose('Command'), { target: { value: 'set_position' } });
+	expect(sharedNumber('Position').value).toBe('100');
 });

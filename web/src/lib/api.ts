@@ -1,5 +1,5 @@
 /** Mirrors `DeviceDto` in crates/adapters/http. */
-export type Device = (Light | Button | Sensor | Climate) & { levels?: Partial<Record<Measure, number | null>> };
+export type Device = (Light | Plug | Cover | Thermostat | Button | Sensor | Climate) & { levels?: Partial<Record<Measure, number | null>> };
 
 export type Measure = 'temperature' | 'humidity' | 'battery';
 export type Crossing = 'above' | 'below';
@@ -18,6 +18,31 @@ export type Light = {
 	/** Percentage, or null if the light cannot be dimmed. */
 	brightness: number | null;
 	/** Milliseconds since the Unix epoch. */
+	reportedAt: number;
+};
+
+export type Plug = {
+	id: string;
+	name: string;
+	kind: 'plug';
+	on: boolean;
+	reportedAt: number;
+};
+
+export type Cover = {
+	id: string;
+	name: string;
+	kind: 'cover';
+	open: boolean;
+	position: number | null;
+	reportedAt: number;
+};
+
+export type Thermostat = {
+	id: string;
+	name: string;
+	kind: 'thermostat';
+	target: number;
 	reportedAt: number;
 };
 
@@ -68,6 +93,9 @@ export type Home = { devices: Device[]; automations: SavedAutomation[]; place: P
 
 export type Change =
 	| { type: 'light'; on: boolean; brightness: number | null }
+	| { type: 'plug'; on: boolean }
+	| { type: 'cover'; open: boolean; position: number | null }
+	| { type: 'thermostat'; target: number }
 	| { type: 'press'; press: Press }
 	| { type: 'reading'; reading: Reading }
 	| { type: 'level'; measure: Measure; value: number };
@@ -79,7 +107,12 @@ export const HISTORY_PAGE = 50;
 export type Command =
 	| { type: 'turn_on' }
 	| { type: 'turn_off' }
-	| { type: 'set_brightness'; percent: number };
+	| { type: 'set_brightness'; percent: number }
+	| { type: 'open' }
+	| { type: 'close' }
+	| { type: 'stop' }
+	| { type: 'set_position'; percent: number }
+	| { type: 'set_target'; target: number };
 
 const RETRY_MS = 1000;
 
@@ -107,7 +140,7 @@ export async function logOutEverywhere(): Promise<void> {
 }
 
 /** Returns the state the device confirmed. Throws an Error with a readable message if it failed. */
-export async function sendCommand(id: string, command: Command): Promise<Light> {
+export async function sendCommand<T extends Device>(id: string, command: Command): Promise<T> {
 	const path = `/api/devices/${encodeURIComponent(id)}/commands`;
 	const response = await send('POST', path, command, 'The command failed');
 	return response.json();

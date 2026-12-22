@@ -7,9 +7,9 @@ pub use access::{Access, AccessError, Token};
 
 use domain::{
     Automation, AutomationId, AutomationRefusal, Cause, CommandRequest, Condition, Device,
-    DeviceId, Entry, Event, InvalidBrightness, InvalidName, Kind, Level, LightValue, LocalMoment,
-    Location, Measure, Moved, Press, Pressed, Reading, Refusal, Retention, Sense, Sensed, State,
-    Trigger, checked_name,
+    DeviceId, Entry, Event, InvalidBrightness, InvalidName, InvalidPosition, InvalidTarget, Kind,
+    Level, LocalMoment, Location, Measure, Moved, Press, Pressed, Reading, Refusal, Retention,
+    Sense, Sensed, Setting, State, Trigger, checked_name,
 };
 use ports::{
     AlertFailed, Alerts, AutomationRepository, Calendar, Clock, DeviceGateway, DeviceRepository,
@@ -32,7 +32,7 @@ pub struct Announcement {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Announced {
-    Light(LightValue),
+    Controlled(Setting),
     Button,
     Sensor {
         sense: Sense,
@@ -66,10 +66,12 @@ pub enum Error {
     UnknownDevice(DeviceId),
     UnknownAutomation(AutomationId),
     NotAButton { name: String },
-    NotALight { name: String },
+    NeitherOnNorOff { name: String },
     NeverReports { name: String },
     NotSupported { name: String },
     InvalidBrightness(InvalidBrightness),
+    InvalidPosition(InvalidPosition),
+    InvalidTarget(InvalidTarget),
     InvalidName(InvalidName),
     UnknownTimeZone(String),
     NoPlace,
@@ -94,14 +96,16 @@ impl fmt::Display for Error {
             Self::UnknownAutomation(id) => write!(f, "Unknown automation {}", id.value()),
             Self::NotAButton { name } => write!(f, "{name} is not a button"),
             Self::NeverReports { name } => write!(f, "{name} does not report this"),
-            Self::NotALight { name } => write!(f, "{name} is not a light"),
+            Self::NeitherOnNorOff { name } => write!(f, "{name} is neither a light nor a plug"),
             Self::NotSupported { name } => write!(f, "{name} does not support this command"),
             Self::InvalidBrightness(invalid) => invalid.fmt(f),
+            Self::InvalidPosition(invalid) => invalid.fmt(f),
+            Self::InvalidTarget(invalid) => invalid.fmt(f),
             Self::InvalidName(invalid) => invalid.fmt(f),
             Self::UnknownTimeZone(name) => write!(f, "Unknown time zone {name}"),
             Self::NoPlace => f.write_str("Set where the home is to use sunrise or sunset"),
             Self::NoTrigger => f.write_str("An automation needs a trigger"),
-            Self::NoAction => f.write_str("An automation needs a light or an alert"),
+            Self::NoAction => f.write_str("An automation needs a device or an alert"),
             Self::NoAlerts => f.write_str("Set HOME_PLATFORM_ALERTS to send alerts"),
             Self::AlertFailed(reason) => write!(f, "The alert was not sent: {reason}"),
             Self::DidNotRespond { name } => write!(f, "{name} did not respond"),
@@ -200,16 +204,11 @@ impl Home {
     }
 
     /// Records a value reported by a device, whatever caused the change.
-    pub fn record_state(&self, id: &DeviceId, value: LightValue) -> Result<Device, Error> {
+    pub fn record_state(&self, id: &DeviceId, value: Setting) -> Result<Device, Error> {
         self.record_value(id, value, Cause::Device)
     }
 
-    fn record_value(
-        &self,
-        id: &DeviceId,
-        value: LightValue,
-        cause: Cause,
-    ) -> Result<Device, Error> {
+    fn record_value(&self, id: &DeviceId, value: Setting, cause: Cause) -> Result<Device, Error> {
         let _guard = self.lock_recording();
         let mut device = self.find(id)?;
         let reported = State {
@@ -240,9 +239,9 @@ impl Home {
         let known = stored.filter(|device| announced_as(device.kind(), kind));
         let is_new = known.is_none();
         let mut device = known.unwrap_or_else(|| match kind {
-            Announced::Light(value) => {
+            Announced::Controlled(value) => {
                 let reported_at = now;
-                Device::light(id.clone(), name, State { value, reported_at })
+                Device::controlled(id.clone(), name, State { value, reported_at })
             }
             Announced::Button => Device::button(id.clone(), name, None),
             Announced::Sensor { sense, reading } => {
@@ -252,7 +251,7 @@ impl Home {
             Announced::Climate => Device::climate(id.clone(), name),
         });
         let recorded = match kind {
-            Announced::Light(value) => device.record(State {
+            Announced::Controlled(value) => device.record(State {
                 value,
                 reported_at: now,
             }),
@@ -493,6 +492,8 @@ impl Home {
                 AutomationRefusal::Command(id, refusal) => match refusal {
                     Refusal::NotSupported => Error::NotSupported { name: name_of(&id) },
                     Refusal::InvalidBrightness(invalid) => Error::InvalidBrightness(invalid),
+                    Refusal::InvalidPosition(invalid) => Error::InvalidPosition(invalid),
+                    Refusal::InvalidTarget(invalid) => Error::InvalidTarget(invalid),
                 },
             })?;
         if automation.action.alert.is_some() && !self.can_send_alerts() {
@@ -503,8 +504,8 @@ impl Home {
         }
         for checked in automation.conditions.iter().filter_map(Condition::light) {
             let device = self.find(checked)?;
-            if !matches!(device.kind(), Kind::Light(_)) {
-                return Err(Error::NotALight {
+            if device.on_off().is_none() {
+                return Err(Error::NeitherOnNorOff {
                     name: device.name().to_owned(),
                 });
             }
@@ -543,9 +544,8 @@ impl Home {
 
 fn announced_as(known: Kind, announced: Announced) -> bool {
     match (known, announced) {
-        (Kind::Light(_), Announced::Light(_))
-        | (Kind::Button(_), Announced::Button)
-        | (Kind::Climate, Announced::Climate) => true,
+        (Kind::Controlled(state), Announced::Controlled(value)) => state.value.same_kind(value),
+        (Kind::Button(_), Announced::Button) | (Kind::Climate, Announced::Climate) => true,
         (Kind::Sensor { sense: known, .. }, Announced::Sensor { sense, .. }) => known == sense,
         _ => false,
     }
@@ -557,6 +557,8 @@ fn refused(device: &Device, refusal: Refusal) -> Error {
             name: device.name().to_owned(),
         },
         Refusal::InvalidBrightness(invalid) => Error::InvalidBrightness(invalid),
+        Refusal::InvalidPosition(invalid) => Error::InvalidPosition(invalid),
+        Refusal::InvalidTarget(invalid) => Error::InvalidTarget(invalid),
     }
 }
 

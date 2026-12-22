@@ -1,6 +1,6 @@
 use crate::{
-    Brightness, Command, CommandRequest, Event, Level, LightValue, Measure, Measured, Pressed,
-    Reading, Refusal, Sense, Sensed,
+    Command, CommandRequest, Event, Level, Measure, Measured, OnOff, Pressed, Reading, Refusal,
+    Sense, Sensed, Setting,
 };
 use std::{collections::BTreeMap, fmt, time::SystemTime};
 
@@ -20,7 +20,7 @@ impl DeviceId {
 /// Last known value of a device, and when the device reported it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct State {
-    pub value: LightValue,
+    pub value: Setting,
     pub reported_at: SystemTime,
 }
 
@@ -51,7 +51,7 @@ pub fn checked_name(name: &str) -> Result<&str, InvalidName> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    Light(State),
+    Controlled(State),
     Button(Option<Pressed>),
     Sensor { sense: Sense, last: Option<Sensed> },
     Climate,
@@ -68,8 +68,8 @@ pub struct Device {
 }
 
 impl Device {
-    pub fn light(id: DeviceId, name: impl Into<String>, state: State) -> Self {
-        Self::of_kind(id, name, Kind::Light(state))
+    pub fn controlled(id: DeviceId, name: impl Into<String>, state: State) -> Self {
+        Self::of_kind(id, name, Kind::Controlled(state))
     }
 
     pub fn button(id: DeviceId, name: impl Into<String>, last_press: Option<Pressed>) -> Self {
@@ -172,36 +172,34 @@ impl Device {
     }
 
     pub fn command_for(&self, request: CommandRequest) -> Result<Command, Refusal> {
-        let Kind::Light(state) = self.kind else {
-            return Err(Refusal::NotSupported);
-        };
-        let dimmable = state.value.brightness.is_some();
-        match request {
-            CommandRequest::TurnOn => Ok(Command::TurnOn),
-            CommandRequest::TurnOff => Ok(Command::TurnOff),
-            CommandRequest::SetBrightness { .. } if !dimmable => Err(Refusal::NotSupported),
-            CommandRequest::SetBrightness { percent } => Brightness::new(percent)
-                .map(Command::SetBrightness)
-                .map_err(Refusal::InvalidBrightness),
+        match self.kind {
+            Kind::Controlled(state) => state.value.command_for(request),
+            _ => Err(Refusal::NotSupported),
         }
     }
 
-    /// Records what a light reported. Returns an event only if the value changed.
-    pub fn record(&mut self, mut reported: State) -> Result<Option<Event>, Refusal> {
-        let Kind::Light(state) = &mut self.kind else {
+    pub fn on_off(&self) -> Option<OnOff> {
+        match self.kind {
+            Kind::Controlled(state) => state.value.on_off(),
+            _ => None,
+        }
+    }
+
+    /// Records what a device reported. Returns an event only if the value changed.
+    pub fn record(&mut self, told: State) -> Result<Option<Event>, Refusal> {
+        let Kind::Controlled(state) = &mut self.kind else {
             return Err(Refusal::NotSupported);
         };
-        let dimmable = state.value.brightness.is_some();
-        reported.value.brightness = if dimmable {
-            reported.value.brightness.or(state.value.brightness)
-        } else {
-            None
-        };
-        let changed = state.value != reported.value;
-        *state = reported;
+        let value = state
+            .value
+            .once_told(told.value)
+            .ok_or(Refusal::NotSupported)?;
+        let changed = state.value != value;
+        *state = State { value, ..told };
+        let state = *state;
         Ok(changed.then(|| Event::StateChanged {
             device: self.id.clone(),
-            state: reported,
+            state,
         }))
     }
 
@@ -241,21 +239,21 @@ impl Device {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{InvalidBrightness, InvalidName, OnOff, Press, Pressed};
+    use crate::{Brightness, InvalidBrightness, LightValue, Press};
     use std::time::Duration;
 
     fn at(seconds: u64, on_off: OnOff) -> State {
         State {
-            value: LightValue {
+            value: Setting::Light(LightValue {
                 on_off,
                 brightness: None,
-            },
+            }),
             reported_at: SystemTime::UNIX_EPOCH + Duration::from_secs(seconds),
         }
     }
 
     fn kitchen() -> Device {
-        Device::light(DeviceId::new("kitchen"), "Kitchen", at(0, OnOff::Off))
+        Device::controlled(DeviceId::new("kitchen"), "Kitchen", at(0, OnOff::Off))
     }
 
     #[test]
@@ -264,7 +262,7 @@ mod tests {
 
         let event = light.record(at(1, OnOff::On));
 
-        assert_eq!(light.kind(), Kind::Light(at(1, OnOff::On)));
+        assert_eq!(light.kind(), Kind::Controlled(at(1, OnOff::On)));
         assert_eq!(
             event,
             Ok(Some(Event::StateChanged {
@@ -279,17 +277,19 @@ mod tests {
         let mut light = kitchen();
 
         assert_eq!(light.record(at(5, OnOff::Off)), Ok(None));
-        assert_eq!(light.kind(), Kind::Light(at(5, OnOff::Off)));
+        assert_eq!(light.kind(), Kind::Controlled(at(5, OnOff::Off)));
     }
 
-    fn dimmed(mut state: State, percent: i64) -> State {
-        state.value.brightness = Some(Brightness::new(percent).unwrap());
-        state
+    fn dimmed(state: State, percent: i64) -> State {
+        let brightness = Some(Brightness::new(percent).unwrap());
+        let on_off = state.value.on_off().unwrap();
+        let value = Setting::Light(LightValue { on_off, brightness });
+        State { value, ..state }
     }
 
     fn living_room() -> Device {
         let state = dimmed(at(0, OnOff::Off), 100);
-        Device::light(DeviceId::new("living-room"), "Living room", state)
+        Device::controlled(DeviceId::new("living-room"), "Living room", state)
     }
 
     fn dim_to(percent: i64) -> CommandRequest {
@@ -330,7 +330,10 @@ mod tests {
         light.record(dimmed(at(1, OnOff::On), 40)).unwrap();
         light.record(at(2, OnOff::Off)).unwrap();
 
-        assert_eq!(light.kind(), Kind::Light(dimmed(at(2, OnOff::Off), 40)));
+        assert_eq!(
+            light.kind(),
+            Kind::Controlled(dimmed(at(2, OnOff::Off), 40))
+        );
         assert!(light.command_for(dim_to(100)).is_ok());
     }
 
@@ -340,7 +343,7 @@ mod tests {
 
         let event = light.record(dimmed(at(1, OnOff::Off), 40));
 
-        assert_eq!(light.kind(), Kind::Light(at(1, OnOff::Off)));
+        assert_eq!(light.kind(), Kind::Controlled(at(1, OnOff::Off)));
         assert_eq!(event, Ok(None));
         assert_eq!(light.command_for(dim_to(100)), Err(Refusal::NotSupported));
     }
@@ -431,7 +434,7 @@ mod tests {
         let refused = light.record_press(pressed(Press::Short, 1));
 
         assert_eq!(refused, Err(Refusal::NotSupported));
-        assert_eq!(light.kind(), Kind::Light(at(0, OnOff::Off)));
+        assert_eq!(light.kind(), Kind::Controlled(at(0, OnOff::Off)));
     }
 
     fn sensed(reading: Reading, seconds: u64) -> Sensed {

@@ -1,9 +1,9 @@
 use application::{Error, Home, Place};
 use domain::{
-    Action, AlertText, Automation, AutomationId, Brightness, CommandRequest, Condition, Crossing,
-    Days, Device, DeviceId, InvalidOffset, InvalidTime, Kind, Lasting, Level, Location, Measure,
-    OnOff, Press, Pressed, Reading, Sense, Sensed, SunEvent, SunOffset, TimeOfDay, TimeWindow,
-    Trigger, Weekday,
+    Action, AlertText, Automation, AutomationId, Brightness, CommandRequest, Condition, CoverValue,
+    Crossing, Days, Device, DeviceId, InvalidOffset, InvalidTime, Kind, Lasting, Level, LightValue,
+    Location, Measure, OnOff, Position, Press, Pressed, Reading, Sense, Sensed, Setting, SunEvent,
+    SunOffset, TimeOfDay, TimeWindow, Trigger, Weekday, tenths_of,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -33,6 +33,19 @@ enum KindDto {
         /// Percentage, or null if the light cannot be dimmed.
         brightness: Option<u8>,
         /// Milliseconds since the Unix epoch.
+        reported_at: u64,
+    },
+    Plug {
+        on: bool,
+        reported_at: u64,
+    },
+    Cover {
+        open: bool,
+        position: Option<u8>,
+        reported_at: u64,
+    },
+    Thermostat {
+        target: f64,
         reported_at: u64,
     },
     Button {
@@ -110,11 +123,29 @@ impl From<Sensed> for SensedDto {
 impl From<Device> for DeviceDto {
     fn from(device: Device) -> Self {
         let kind = match device.kind() {
-            Kind::Light(domain::State { value, reported_at }) => KindDto::Light {
-                on: value.on_off == OnOff::On,
-                brightness: value.brightness.map(Brightness::percent),
-                reported_at: millis_since_epoch(reported_at),
-            },
+            Kind::Controlled(domain::State { value, reported_at }) => {
+                let reported_at = millis_since_epoch(reported_at);
+                match value {
+                    Setting::Light(LightValue { on_off, brightness }) => KindDto::Light {
+                        on: on_off == OnOff::On,
+                        brightness: brightness.map(Brightness::percent),
+                        reported_at,
+                    },
+                    Setting::Plug(on_off) => KindDto::Plug {
+                        on: on_off == OnOff::On,
+                        reported_at,
+                    },
+                    Setting::Cover(CoverValue { open, position }) => KindDto::Cover {
+                        open,
+                        position: position.map(Position::percent),
+                        reported_at,
+                    },
+                    Setting::Thermostat(target) => KindDto::Thermostat {
+                        target: target.degrees(),
+                        reported_at,
+                    },
+                }
+            }
             Kind::Button(last_press) => KindDto::Button {
                 last_press: last_press.map(PressedDto::from),
             },
@@ -631,6 +662,11 @@ pub(crate) enum CommandDto {
     TurnOn,
     TurnOff,
     SetBrightness { percent: i64 },
+    Open,
+    Close,
+    Stop,
+    SetPosition { percent: i64 },
+    SetTarget { target: f64 },
 }
 
 impl From<CommandDto> for CommandRequest {
@@ -639,6 +675,13 @@ impl From<CommandDto> for CommandRequest {
             CommandDto::TurnOn => Self::TurnOn,
             CommandDto::TurnOff => Self::TurnOff,
             CommandDto::SetBrightness { percent } => Self::SetBrightness { percent },
+            CommandDto::Open => Self::Open,
+            CommandDto::Close => Self::Close,
+            CommandDto::Stop => Self::Stop,
+            CommandDto::SetPosition { percent } => Self::SetPosition { percent },
+            CommandDto::SetTarget { target } => Self::SetTarget {
+                tenths: tenths_of(target),
+            },
         }
     }
 }
@@ -649,6 +692,13 @@ impl From<CommandRequest> for CommandDto {
             CommandRequest::TurnOn => Self::TurnOn,
             CommandRequest::TurnOff => Self::TurnOff,
             CommandRequest::SetBrightness { percent } => Self::SetBrightness { percent },
+            CommandRequest::Open => Self::Open,
+            CommandRequest::Close => Self::Close,
+            CommandRequest::Stop => Self::Stop,
+            CommandRequest::SetPosition { percent } => Self::SetPosition { percent },
+            CommandRequest::SetTarget { tenths } => Self::SetTarget {
+                target: tenths as f64 / 10.0,
+            },
         }
     }
 }
@@ -661,7 +711,7 @@ pub(crate) struct NameDto {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use domain::{DeviceId, LightValue, Press, Pressed, State};
+    use domain::{DeviceId, Press, Pressed, State, Target};
     use serde_json::json;
     use std::time::{Duration, SystemTime};
 
@@ -675,13 +725,13 @@ mod tests {
 
     #[test]
     fn a_light_shows_its_state_and_when_it_reported_it() {
-        let value = LightValue {
+        let value = Setting::Light(LightValue {
             on_off: OnOff::On,
             brightness: Some(Brightness::new(40).unwrap()),
-        };
+        });
         let reported_at = at_millis(1_797_548_000_123);
         let id = DeviceId::new("living-room");
-        let light = Device::light(id, "Living room", State { value, reported_at });
+        let light = Device::controlled(id, "Living room", State { value, reported_at });
 
         let expected = json!({
             "id": "living-room",
@@ -692,6 +742,61 @@ mod tests {
             "reportedAt": 1_797_548_000_123_u64
         });
         assert_eq!(json_of(light), expected);
+    }
+
+    #[test]
+    fn plugs_covers_and_thermostats_show_their_state() {
+        let reported_at = at_millis(1_797_548_000_123);
+        let position = Position::new(40).ok();
+        for (value, expected) in [
+            (
+                Setting::Plug(OnOff::On),
+                json!({ "kind": "plug", "on": true }),
+            ),
+            (
+                Setting::Cover(CoverValue {
+                    open: true,
+                    position,
+                }),
+                json!({ "kind": "cover", "open": true, "position": 40 }),
+            ),
+            (
+                Setting::Thermostat(Target::from_tenths(195).unwrap()),
+                json!({ "kind": "thermostat", "target": 19.5 }),
+            ),
+        ] {
+            let mut expected = expected;
+            expected["id"] = json!("device");
+            expected["name"] = json!("Device");
+            expected["reportedAt"] = json!(1_797_548_000_123_u64);
+            let state = State { value, reported_at };
+            let device = Device::controlled(DeviceId::new("device"), "Device", state);
+            assert_eq!(json_of(device), expected);
+        }
+    }
+
+    #[test]
+    fn commands_are_read_from_and_shown_as_json() {
+        for (json, request) in [
+            (json!({ "type": "turn_on" }), CommandRequest::TurnOn),
+            (json!({ "type": "turn_off" }), CommandRequest::TurnOff),
+            (json!({ "type": "open" }), CommandRequest::Open),
+            (json!({ "type": "close" }), CommandRequest::Close),
+            (json!({ "type": "stop" }), CommandRequest::Stop),
+            (
+                json!({ "type": "set_position", "percent": 40 }),
+                CommandRequest::SetPosition { percent: 40 },
+            ),
+            (
+                json!({ "type": "set_target", "target": 19.5 }),
+                CommandRequest::SetTarget { tenths: 195 },
+            ),
+        ] {
+            let read: CommandDto = serde_json::from_value(json.clone()).unwrap();
+            assert_eq!(CommandRequest::from(read), request);
+            let shown = serde_json::to_value(CommandDto::from(request)).unwrap();
+            assert_eq!(shown, json);
+        }
     }
 
     #[test]

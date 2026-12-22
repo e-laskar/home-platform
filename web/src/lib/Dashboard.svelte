@@ -4,11 +4,13 @@
 	import Alerts from './Alerts.svelte';
 	import Automations from './Automations.svelte';
 	import Button from './Button.svelte';
+	import Cover from './Cover.svelte';
 	import DeviceCard from './DeviceCard.svelte';
 	import History from './History.svelte';
 	import Light from './Light.svelte';
 	import Place from './Place.svelte';
 	import Sensor from './Sensor.svelte';
+	import Thermostat from './Thermostat.svelte';
 
 	let { onloggedout }: { onloggedout: () => void } = $props();
 
@@ -92,8 +94,12 @@
 		{:else}
 		<ul class="devices">
 			{#each home.devices as device (device.id)}
-				{#if device.kind === 'light'}
+				{#if device.kind === 'light' || device.kind === 'plug'}
 					<Light light={device} {connected} onerror={(message) => (error = message)} />
+				{:else if device.kind === 'cover'}
+					<Cover cover={device} {connected} onerror={(message) => (error = message)} />
+				{:else if device.kind === 'thermostat'}
+					<Thermostat thermostat={device} {connected} onerror={(message) => (error = message)} />
 				{:else if device.kind === 'button'}
 					<Button button={device} {connected} onerror={(message) => (error = message)} />
 				{:else if device.kind === 'climate'}

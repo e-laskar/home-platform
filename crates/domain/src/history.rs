@@ -1,4 +1,4 @@
-use crate::{AutomationId, DeviceId, Event, Level, LightValue, Press, Reading};
+use crate::{AutomationId, DeviceId, Event, Level, Press, Reading, Setting};
 use std::{
     fmt,
     time::{Duration, SystemTime},
@@ -13,7 +13,7 @@ pub enum Cause {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Change {
-    Light(LightValue),
+    Setting(Setting),
     Press(Press),
     Reading(Reading),
     Level(Level),
@@ -31,7 +31,7 @@ impl Entry {
     pub fn of(event: &Event, cause: Cause) -> Option<Self> {
         let (device, at, change) = match event {
             Event::StateChanged { device, state } => {
-                (device, state.reported_at, Change::Light(state.value))
+                (device, state.reported_at, Change::Setting(state.value))
             }
             Event::Pressed { device, pressed } => {
                 (device, pressed.at, Change::Press(pressed.press))
@@ -94,7 +94,7 @@ impl Retention {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Brightness, Measure, OnOff, Pressed, Reading, Sensed, State};
+    use crate::{Brightness, LightValue, Measure, OnOff, Pressed, Reading, Sensed, State};
 
     const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -153,10 +153,10 @@ mod tests {
 
     #[test]
     fn a_light_that_changed_and_a_press_make_entries_with_their_cause() {
-        let value = LightValue {
+        let value = Setting::Light(LightValue {
             on_off: OnOff::On,
             brightness: Some(Brightness::new(40).unwrap()),
-        };
+        });
         let kitchen = DeviceId::new("kitchen");
         let changed = Event::StateChanged {
             device: kitchen.clone(),
@@ -174,7 +174,7 @@ mod tests {
             Some(Entry {
                 device: kitchen,
                 at: at(100),
-                change: Change::Light(value),
+                change: Change::Setting(value),
                 cause: by_automation,
             })
         );

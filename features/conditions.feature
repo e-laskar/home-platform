@@ -82,7 +82,7 @@ Feature: Conditions
   Scenario: Only a light can be checked
     Given the dashboard shows "Kitchen" as off
     When I add the automation "at 07:30, turn on Kitchen, only if Hall button is on"
-    Then I am told "Hall button is not a light"
+    Then I am told "Hall button is neither a light nor a plug"
 
   Scenario: A time window ends at another time than it starts
     Given the dashboard shows "Kitchen" as off
