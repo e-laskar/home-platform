@@ -127,6 +127,7 @@ test('cancelling a move sends nothing, and a device cannot be moved while discon
 	render(Dashboard);
 	await serverShows(plug('Fan'));
 	await fireEvent.click(button('Move Fan to a room'));
+	expect(roomField('Fan')!.value).toBe('');
 	await fireEvent.click(button('Cancel'));
 	expect(roomField('Fan')).toBeNull();
 	expect(fetchMock).not.toHaveBeenCalled();
@@ -135,4 +136,12 @@ test('cancelling a move sends nothing, and a device cannot be moved while discon
 	FakeSocket.latest.onclose!({ reason: '' });
 	await tick();
 	expect(button('Move Fan to a room').disabled).toBe(true);
+});
+
+test('saving a room does not reload the page', async () => {
+	fetchMock.mockImplementation(async () => new Response(JSON.stringify(plug('Fan', 'Attic'))));
+	render(Dashboard);
+	await serverShows(plug('Fan', 'Attic'));
+	await fireEvent.click(button('Move Fan to a room'));
+	expect(await fireEvent.submit(roomField('Fan')!.form!)).toBe(false);
 });
