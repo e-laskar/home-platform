@@ -539,7 +539,7 @@
 	}
 	form {
 		display: grid;
-		grid-template-columns: auto 1fr;
+		grid-template-columns: fit-content(45%) minmax(0, 1fr);
 		gap: 0.625rem 1rem;
 		align-items: center;
 		padding: 1rem;
