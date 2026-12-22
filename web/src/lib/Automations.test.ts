@@ -859,6 +859,7 @@ test('an automation can send an alert, changed or removed later', async () => {
 	await fireEvent.input(alertField(), { target: { value: '' } });
 	await fireEvent.click(button('Save automation'));
 	expect(sentAutomation().action).toEqual(turnOnKitchen.action);
+});
 
 test('the minutes of a sensor are forgotten once a button is chosen instead', async () => {
 	fetchMock.mockResolvedValue(new Response(JSON.stringify(turnOnKitchen), { status: 201 }));
