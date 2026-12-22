@@ -242,6 +242,22 @@ async fn it_says_how_long_it_keeps_the_history() {
 }
 
 #[tokio::test]
+async fn it_explains_a_simulated_action_it_does_not_understand() {
+    let server = Server::start().await;
+
+    let response = reqwest::Client::new()
+        .post(format!("{}/api/simulator/kitchen", server.url))
+        .json(&json!({ "type": "fly" }))
+        .send()
+        .await
+        .unwrap();
+
+    assert_eq!(response.status().as_u16(), 422);
+    let expected = json!({ "message": "This action is not understood" });
+    assert_eq!(response.json::<Value>().await.unwrap(), expected);
+}
+
+#[tokio::test]
 async fn it_says_when_it_has_no_integrations_to_run() {
     let server = Server::start().await;
 

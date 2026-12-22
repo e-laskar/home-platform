@@ -202,8 +202,8 @@ impl<R: Fn(Report) + Send + Sync + 'static> Run<R> {
         *lock(&self.shared.connections[self.index]) = Some(connection);
         let writing = tokio::spawn(async move {
             while let Some(line) = outgoing.recv().await {
-                let written = stdin.write_all(format!("{line}\n").as_bytes()).await;
-                if written.is_err() || stdin.flush().await.is_err() {
+                let line = format!("{line}\n");
+                if stdin.write_all(line.as_bytes()).await.is_err() {
                     break;
                 }
             }
