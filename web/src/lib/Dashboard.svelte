@@ -22,9 +22,11 @@
 	let error = $state('');
 	let page = $state(pageOf(window.location.hash));
 
-	let rooms = $derived([...new Set(home?.devices.flatMap((device) => device.room ?? []))].sort());
+	function roomsOf(devices: Device[]) {
+		return [...new Set(devices.flatMap((device) => device.room ?? []))].sort();
+	}
 
-	function groupsOf(devices: Device[]) {
+	function groupsOf(rooms: string[], devices: Device[]) {
 		const roomless = devices.filter((device) => !device.room);
 		const groups = rooms.map((room) => ({ room, devices: devices.filter((device) => device.room === room) }));
 		return roomless.length ? [...groups, { room: undefined, devices: roomless }] : groups;
@@ -101,12 +103,13 @@
 		{#if page === 'history'}
 			<History {home} onerror={(message) => (error = message)} />
 		{:else}
+		{@const rooms = roomsOf(home.devices)}
 		<datalist id="rooms">
 			{#each rooms as room (room)}
 				<option value={room}></option>
 			{/each}
 		</datalist>
-		{#each groupsOf(home.devices) as { room, devices } (room)}
+		{#each groupsOf(rooms, home.devices) as { room, devices } (room)}
 			<section class="room" aria-label={room ?? (rooms.length ? 'Other devices' : 'Devices')}>
 				{#if rooms.length}
 					<h2>{room ?? 'Other devices'}</h2>
