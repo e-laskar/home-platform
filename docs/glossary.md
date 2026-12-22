@@ -8,6 +8,7 @@ Code, scenarios and the dashboard use these words with exactly these meanings.
 | **Plug** | A device that is on or off, such as a smart plug or a relay |
 | **Cover** | A shutter, a blind or a curtain: open or closed, some of them at a position from 0%, closed, to 100%, open |
 | **Thermostat** | A device set to a temperature to reach, its target, between 5 °C and 35 °C |
+| **Room** | Where a device is, such as "Ground floor". A device is in one room at most, and a room exists as long as a device is in it |
 | **Capability** | What it can do or report, such as being on or off, or its brightness |
 | **State** | Last known value of a capability, with its timestamp |
 | **Command** | A request to change something; it may fail |
