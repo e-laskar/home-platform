@@ -133,6 +133,24 @@ Backups are not encrypted: whoever has the drive or a downloaded backup can read
 
 Caddy's certificate is not in backups. After a restore on a new SD card, install the new root certificate on phones and computers again, as above.
 
+## Restore a backup
+
+To restore the home on a new SD card, install it first as above, with the USB drive. Then, or to go back to an earlier backup, stop the home and Zigbee2MQTT, and restore the backup of your choice:
+
+```bash
+cd ~/home-platform
+ls /mnt/backups/home-platform
+docker compose stop home-platform zigbee2mqtt
+docker compose run --rm --no-deps home-platform restore /backups/home-platform/home-2026-12-21.tar.gz
+docker compose up -d
+```
+
+For a backup downloaded from the dashboard, copy it into `~/home-platform/data` and restore `/data/home-2026-12-21.tar.gz` instead.
+
+The devices come back with their names and rooms, and so do the automations, scenes, history and the household password. Zigbee2MQTT gets its folder back, with its network key and devices, so Zigbee devices need no pairing again.
+
+The home as it was is saved first, as `before-restore-` followed by the date and time, on the USB drive or in `data`: restore it to undo. A backup that is damaged or made by a newer version is refused, and nothing changes: update the home with `docker compose pull` to restore a newer one.
+
 ## Forgot the password
 
 ```bash
