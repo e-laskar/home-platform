@@ -18,6 +18,8 @@ Code, scenarios and the dashboard use these words with exactly these meanings.
 | **Cause** | What made a device change: the dashboard, an automation (kept with its name at that time), or the device itself, such as a switch on the wall |
 | **Integration** | A program of its own that brings devices to the home and translates for them, such as simulated lights or a Zigbee stick. It speaks [the integration protocol](integration-protocol.md) |
 | **Zigbee2MQTT** | The program that drives a Zigbee USB stick and talks about its devices over MQTT. The Zigbee integration speaks with it |
+| **Household password** | The one password of the home, which every member logs in with, once per device |
+| **Session** | What keeps a device logged in, for a year or until logging out |
 | **Announce** | What an integration does when it starts: list its devices with their actual state, which replaces the stored one |
 
 State is always *confirmed* by the device. Sending a command never changes state by itself.

@@ -13,3 +13,4 @@ node_modules/
 /integration-data/
 /deploy/.env
 /deploy/data/
+/deploy/caddy/

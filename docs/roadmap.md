@@ -10,7 +10,7 @@ Each step ends with something a user can try from the dashboard. Steps are done 
 | 4 | History | Done |
 | 5 | Integrations as separate programs | Done |
 | 6 | A first real integration, on a Raspberry Pi | Done |
-| 7 | Login and sandboxed integrations | Planned |
+| 7 | Login and sandboxed integrations | In progress |
 | 8 | Sensors | Planned |
 
 ## 1. A simulated light
@@ -48,6 +48,9 @@ One integration with real hardware, such as Zigbee or MQTT, built on the protoco
 ## 7. Login and sandboxed integrations
 
 The dashboard and the API ask for a login, so the server can listen on the local network. Integrations are sandboxed by the operating system, so they cannot reach the internet unless allowed ([ADR 0004](adr/0004-integrations-as-processes.md)).
+
+1. A household password, chosen in the dashboard, and HTTPS through Caddy on the Raspberry Pi ([ADR 0011](adr/0011-household-password.md)). Done.
+2. Integrations sandboxed with Landlock.
 
 ## 8. Sensors
 

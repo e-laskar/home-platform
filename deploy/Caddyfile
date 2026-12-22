@@ -1,0 +1,11 @@
+{
+	local_certs
+}
+
+{$HOME_PLATFORM_NAME:raspberrypi.local} {
+	reverse_proxy home-platform:8080
+}
+
+{$HOME_PLATFORM_NAME:raspberrypi.local}:8443 {
+	reverse_proxy zigbee2mqtt:8080
+}
