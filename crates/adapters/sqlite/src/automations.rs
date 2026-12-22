@@ -5,6 +5,7 @@ use domain::{
     SunEvent, SunOffset, TimeOfDay, Trigger,
 };
 use rusqlite::{Connection, Row, params, types::Type};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 pub struct SqliteAutomations(Arc<Mutex<Connection>>);
@@ -19,83 +20,61 @@ impl AutomationRepository for SqliteAutomations {
     fn all(&self) -> Result<Vec<(AutomationId, Automation)>, StorageFailed> {
         let connection = lock(&self.0);
         let mut conditions = conditions::load(&connection).map_err(failed)?;
+        let mut triggers = load_triggers(&connection).map_err(failed)?;
+        let mut lights = load_lights(&connection).map_err(failed)?;
         let mut statement = connection
-            .prepare(
-                "SELECT id, name, trigger, button, press, at_minute, sun_event, offset_minutes,
-                        device, command, percent
-                 FROM automations ORDER BY id",
-            )
+            .prepare("SELECT id, name, command, percent FROM automations ORDER BY id")
             .map_err(failed)?;
-        let automations = statement.query_map([], automation_from).map_err(failed)?;
-        automations
-            .map(|row| {
-                let (id, automation) = row.map_err(failed)?;
-                let only_when = conditions.remove(&(id.value() as i64)).unwrap_or_default();
-                Ok((id, automation.only_when(only_when)))
+        let rows = statement
+            .query_map([], |row| {
+                let id: i64 = row.get(0)?;
+                let action = Action {
+                    devices: lights.remove(&id).unwrap_or_default(),
+                    command: command_from(row)?,
+                };
+                let triggers = triggers.remove(&id).unwrap_or_default();
+                let automation = Automation::new(&row.get::<_, String>(1)?, triggers, action)
+                    .map_err(|invalid| {
+                        rusqlite::Error::FromSqlConversionFailure(1, Type::Text, Box::new(invalid))
+                    })?;
+                let only_when = conditions.remove(&id).unwrap_or_default();
+                Ok((
+                    AutomationId::new(id as u64),
+                    automation.only_when(only_when),
+                ))
             })
-            .collect()
+            .map_err(failed)?;
+        rows.map(|row| row.map_err(failed)).collect()
     }
 
     fn add(&self, automation: Automation) -> Result<AutomationId, StorageFailed> {
         let mut connection = lock(&self.0);
         let connection = connection.transaction().map_err(failed)?;
         let (command, percent) = command_columns(automation.action.command);
-        let trigger = TriggerColumns::of(&automation.trigger);
         connection
             .execute(
-                "INSERT INTO automations (name, trigger, button, press, at_minute, sun_event,
-                                          offset_minutes, device, command, percent)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-                params![
-                    automation.name(),
-                    trigger.kind,
-                    trigger.button,
-                    trigger.press,
-                    trigger.at_minute,
-                    trigger.sun_event,
-                    trigger.offset_minutes,
-                    automation.action.device.as_str(),
-                    command,
-                    percent
-                ],
+                "INSERT INTO automations (name, command, percent) VALUES (?1, ?2, ?3)",
+                params![automation.name(), command, percent],
             )
             .map_err(failed)?;
         let id = connection.last_insert_rowid();
-        conditions::save(&connection, id, &automation.conditions).map_err(failed)?;
+        save_parts(&connection, id, &automation).map_err(failed)?;
         connection.commit().map_err(failed)?;
         Ok(AutomationId::new(id as u64))
     }
 
     fn replace(&self, id: AutomationId, automation: Automation) -> Result<bool, StorageFailed> {
         let (command, percent) = command_columns(automation.action.command);
-        let trigger = TriggerColumns::of(&automation.trigger);
         let mut connection = lock(&self.0);
         let connection = connection.transaction().map_err(failed)?;
         let changed = connection
             .execute(
-                "UPDATE automations
-                 SET name = ?2, trigger = ?3, button = ?4, press = ?5, at_minute = ?6,
-                     sun_event = ?7, offset_minutes = ?8, device = ?9, command = ?10,
-                     percent = ?11
-                 WHERE id = ?1",
-                params![
-                    id.value() as i64,
-                    automation.name(),
-                    trigger.kind,
-                    trigger.button,
-                    trigger.press,
-                    trigger.at_minute,
-                    trigger.sun_event,
-                    trigger.offset_minutes,
-                    automation.action.device.as_str(),
-                    command,
-                    percent
-                ],
+                "UPDATE automations SET name = ?2, command = ?3, percent = ?4 WHERE id = ?1",
+                params![id.value() as i64, automation.name(), command, percent],
             )
             .map_err(failed)?;
         if changed == 1 {
-            conditions::save(&connection, id.value() as i64, &automation.conditions)
-                .map_err(failed)?;
+            save_parts(&connection, id.value() as i64, &automation).map_err(failed)?;
         }
         connection.commit().map_err(failed)?;
         Ok(changed == 1)
@@ -104,13 +83,86 @@ impl AutomationRepository for SqliteAutomations {
     fn remove(&self, id: AutomationId) -> Result<bool, StorageFailed> {
         let mut connection = lock(&self.0);
         let connection = connection.transaction().map_err(failed)?;
+        let id = id.value() as i64;
         let removed = connection
-            .execute("DELETE FROM automations WHERE id = ?1", [id.value() as i64])
+            .execute("DELETE FROM automations WHERE id = ?1", [id])
             .map_err(failed)?;
-        conditions::save(&connection, id.value() as i64, &[]).map_err(failed)?;
+        forget_parts(&connection, id).map_err(failed)?;
         connection.commit().map_err(failed)?;
         Ok(removed == 1)
     }
+}
+
+fn forget_parts(connection: &Connection, automation: i64) -> rusqlite::Result<()> {
+    connection.execute(
+        "DELETE FROM automation_triggers WHERE automation = ?1",
+        [automation],
+    )?;
+    connection.execute(
+        "DELETE FROM automation_lights WHERE automation = ?1",
+        [automation],
+    )?;
+    conditions::save(connection, automation, &[])
+}
+
+fn save_parts(
+    connection: &Connection,
+    automation: i64,
+    saved: &Automation,
+) -> rusqlite::Result<()> {
+    forget_parts(connection, automation)?;
+    for (position, trigger) in saved.triggers.iter().enumerate() {
+        let columns = TriggerColumns::of(trigger);
+        connection.execute(
+            "INSERT INTO automation_triggers (automation, position, kind, button, press,
+                                              at_minute, sun_event, offset_minutes)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                automation,
+                position as i64,
+                columns.kind,
+                columns.button,
+                columns.press,
+                columns.at_minute,
+                columns.sun_event,
+                columns.offset_minutes
+            ],
+        )?;
+    }
+    for (position, light) in saved.action.devices.iter().enumerate() {
+        connection.execute(
+            "INSERT INTO automation_lights (automation, position, device) VALUES (?1, ?2, ?3)",
+            params![automation, position as i64, light.as_str()],
+        )?;
+    }
+    conditions::save(connection, automation, &saved.conditions)
+}
+
+fn load_triggers(connection: &Connection) -> rusqlite::Result<HashMap<i64, Vec<Trigger>>> {
+    let mut statement = connection.prepare(
+        "SELECT automation, kind, button, press, at_minute, sun_event, offset_minutes
+         FROM automation_triggers ORDER BY automation, position",
+    )?;
+    let mut triggers: HashMap<i64, Vec<Trigger>> = HashMap::new();
+    for row in statement.query_map([], |row| Ok((row.get(0)?, trigger_from(row)?)))? {
+        let (automation, trigger) = row?;
+        triggers.entry(automation).or_default().push(trigger);
+    }
+    Ok(triggers)
+}
+
+fn load_lights(connection: &Connection) -> rusqlite::Result<HashMap<i64, Vec<DeviceId>>> {
+    let mut statement = connection.prepare(
+        "SELECT automation, device FROM automation_lights ORDER BY automation, position",
+    )?;
+    let mut lights: HashMap<i64, Vec<DeviceId>> = HashMap::new();
+    for row in statement.query_map([], |row| {
+        Ok((row.get(0)?, DeviceId::new(row.get::<_, String>(1)?)))
+    })? {
+        let (automation, light) = row?;
+        lights.entry(automation).or_default().push(light);
+    }
+    Ok(lights)
 }
 
 #[derive(Default)]
@@ -156,26 +208,26 @@ pub(crate) fn time_from_minute(column: usize, minute: i64) -> rusqlite::Result<T
 }
 
 fn trigger_from(row: &Row) -> rusqlite::Result<Trigger> {
-    match row.get::<_, String>(2)?.as_str() {
+    match row.get::<_, String>(1)?.as_str() {
         "press" => Ok(Trigger::Press {
-            button: DeviceId::new(row.get::<_, String>(3)?),
-            press: press_from(4, &row.get::<_, String>(4)?)?,
+            button: DeviceId::new(row.get::<_, String>(2)?),
+            press: press_from(3, &row.get::<_, String>(3)?)?,
         }),
-        "time" => Ok(Trigger::At(time_from_minute(5, row.get(5)?)?)),
+        "time" => Ok(Trigger::At(time_from_minute(4, row.get(4)?)?)),
         "sun" => {
-            let event = match row.get::<_, String>(6)?.as_str() {
+            let event = match row.get::<_, String>(5)?.as_str() {
                 "sunrise" => SunEvent::Sunrise,
                 "sunset" => SunEvent::Sunset,
-                event => return Err(unknown(6, "sun event", event)),
+                event => return Err(unknown(5, "sun event", event)),
             };
-            let minutes: i64 = row.get(7)?;
+            let minutes: i64 = row.get(6)?;
             let offset = i16::try_from(minutes)
                 .map_err(|_| InvalidOffset)
                 .and_then(SunOffset::new)
-                .map_err(|invalid| unreadable(7, invalid))?;
+                .map_err(|invalid| unreadable(6, invalid))?;
             Ok(Trigger::Sun { event, offset })
         }
-        trigger => Err(unknown(2, "trigger", trigger)),
+        trigger => Err(unknown(1, "trigger", trigger)),
     }
 }
 
@@ -187,24 +239,13 @@ fn command_columns(command: CommandRequest) -> (&'static str, Option<i64>) {
     }
 }
 
-fn automation_from(row: &Row) -> rusqlite::Result<(AutomationId, Automation)> {
-    let id = AutomationId::new(row.get::<_, i64>(0)? as u64);
-    let trigger = trigger_from(row)?;
-    let command = match row.get::<_, String>(9)?.as_str() {
-        "turn_on" => CommandRequest::TurnOn,
-        "turn_off" => CommandRequest::TurnOff,
-        "set_brightness" => CommandRequest::SetBrightness {
-            percent: row.get(10)?,
-        },
-        command => return Err(unknown(9, "command", command)),
-    };
-    let action = Action {
-        device: DeviceId::new(row.get::<_, String>(8)?),
-        command,
-    };
-    let automation =
-        Automation::new(&row.get::<_, String>(1)?, trigger, action).map_err(|invalid| {
-            rusqlite::Error::FromSqlConversionFailure(1, Type::Text, Box::new(invalid))
-        })?;
-    Ok((id, automation))
+fn command_from(row: &Row) -> rusqlite::Result<CommandRequest> {
+    match row.get::<_, String>(2)?.as_str() {
+        "turn_on" => Ok(CommandRequest::TurnOn),
+        "turn_off" => Ok(CommandRequest::TurnOff),
+        "set_brightness" => Ok(CommandRequest::SetBrightness {
+            percent: row.get(3)?,
+        }),
+        command => Err(unknown(2, "command", command)),
+    }
 }

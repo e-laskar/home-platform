@@ -75,7 +75,7 @@ Feature: Automations
     And the dashboard shows "Living room" as on without a refresh
 
   Scenario: Any of its triggers runs an automation
-    Given the automation "when Hall button gets a short press or Hall button gets a long press, turn on Kitchen"
+    Given the automation "when Hall button gets a short press or when Hall button gets a long press, turn on Kitchen"
     When "Hall button" gets a long press
     Then the dashboard shows "Kitchen" as on without a refresh
 

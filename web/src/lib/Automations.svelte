@@ -28,33 +28,32 @@
 	let lights = $derived(devices.filter((device) => device.kind === 'light'));
 
 	type Only = { between: boolean; light: boolean; days: boolean };
-	type Editing = { id?: number; automation?: Automation; only: Only };
-	let editing = $state<Editing>();
-	let command = $state<Command['type']>();
-	let triggerType = $state<Trigger['type']>();
-
-	type TriggerFields = Partial<{
-		device: string;
+	type TriggerDraft = {
+		type: Trigger['type'];
+		device?: string;
 		press: Press;
 		at: string;
 		event: SunEvent;
-		offsetMinutes: number;
-	}>;
+		offsetMinutes: number | null;
+	};
+	type Editing = { id?: number; automation?: Automation; only: Only; triggers: TriggerDraft[] };
+	let editing = $state<Editing>();
+	let command = $state<Command['type']>();
 
 	function nameOf(id: string) {
 		return devices.find((device) => device.id === id)?.name ?? id;
 	}
 
 	function when(trigger: Trigger) {
-		if (trigger.type === 'press') return `When ${nameOf(trigger.device)} gets a ${trigger.press} press`;
-		if (trigger.type === 'time') return `At ${trigger.at}`;
+		if (trigger.type === 'press') return `when ${nameOf(trigger.device)} gets a ${trigger.press} press`;
+		if (trigger.type === 'time') return `at ${trigger.at}`;
 		const minutes = trigger.offsetMinutes;
-		const offset = minutes < 0 ? `${-minutes} minutes before ` : minutes > 0 ? `${minutes} minutes after ` : 'At ';
+		const offset = minutes < 0 ? `${-minutes} minutes before ` : minutes > 0 ? `${minutes} minutes after ` : 'at ';
 		return `${offset}${trigger.event}`;
 	}
 
-	function capitalized(day: Weekday) {
-		return day[0].toUpperCase() + day.slice(1);
+	function capitalized(text: string) {
+		return text[0].toUpperCase() + text.slice(1);
 	}
 
 	function only(condition: Condition) {
@@ -63,13 +62,13 @@
 		return `only on ${condition.days.map(capitalized).join(' and ')}`;
 	}
 
-	function describe({ trigger, action, conditions }: Automation) {
-		const light = nameOf(action.device);
+	function describe({ triggers, action, conditions }: Automation) {
+		const chosen = action.devices.map(nameOf).join(' and ');
 		const then =
 			action.command.type === 'set_brightness'
-				? `set ${light} to ${action.command.percent}%`
-				: `${action.command.type === 'turn_on' ? 'turn on' : 'turn off'} ${light}`;
-		return [when(trigger), then, ...conditions.map(only)].join(', ');
+				? `set ${chosen} to ${action.command.percent}%`
+				: `${action.command.type === 'turn_on' ? 'turn on' : 'turn off'} ${chosen}`;
+		return capitalized([triggers.map(when).join(' or '), then, ...conditions.map(only)].join(', '));
 	}
 
 	function conditionOf<T extends Condition['type']>(automation: Automation | undefined, type: T) {
@@ -80,13 +79,22 @@
 
 	function edit(next: { id?: number; automation?: Automation }) {
 		const has = (type: Condition['type']) => conditionOf(next.automation, type) !== undefined;
-		editing = { ...next, only: { between: has('between'), light: has('light'), days: has('days') } };
+		editing = {
+			...next,
+			only: { between: has('between'), light: has('light'), days: has('days') },
+			triggers: next.automation?.triggers.map(draftOf) ?? [draftOf()]
+		};
 		command = next.automation?.action.command.type;
-		triggerType = next.automation?.trigger.type;
 	}
 
-	function fieldsOf(trigger?: Trigger): TriggerFields | undefined {
-		return trigger;
+	function draftOf(trigger?: Trigger): TriggerDraft {
+		return { type: 'press', press: 'short', at: '', event: 'sunrise', offsetMinutes: 0, ...trigger };
+	}
+
+	function triggerFrom({ type, device, press, at, event, offsetMinutes }: TriggerDraft): Trigger {
+		if (type === 'time') return { type, at };
+		if (type === 'sun') return { type, event, offsetMinutes: Number(offsetMinutes) };
+		return { type, device: String(device), press };
 	}
 
 	function percentOf(initial?: Command) {
@@ -99,21 +107,15 @@
 		const type = field('command') as Command['type'];
 		const chosen: Command =
 			type === 'set_brightness' ? { type, percent: Number(field('percent')) } : { type };
-		const trigger: Trigger =
-			triggerType === 'time'
-				? { type: 'time', at: field('at') }
-				: triggerType === 'sun'
-					? { type: 'sun', event: field('event') as SunEvent, offsetMinutes: Number(field('offset')) }
-					: { type: 'press', device: field('button'), press: field('press') as Press };
-		const { only } = editing!;
+		const { only, triggers } = editing!;
 		const conditions: Condition[] = [];
 		if (only.between) conditions.push({ type: 'between', from: field('from'), to: field('to') });
 		if (only.light) conditions.push({ type: 'light', device: field('checked-light'), on: field('state') === 'on' });
 		if (only.days) conditions.push({ type: 'days', days: fields.getAll('day') as Weekday[] });
 		return {
 			name: field('name'),
-			trigger,
-			action: { device: field('light'), command: chosen },
+			triggers: triggers.map(triggerFrom),
+			action: { devices: fields.getAll('light') as string[], command: chosen },
 			conditions
 		};
 	}
@@ -169,57 +171,77 @@
 		{/each}
 	</ul>
 	{#if editing}
-		{@const trigger = fieldsOf(editing.automation?.trigger)}
 		{@const between = conditionOf(editing.automation, 'between')}
 		{@const checkedLight = conditionOf(editing.automation, 'light')}
 		{@const days = conditionOf(editing.automation, 'days')}
 		<form onsubmit={save}>
 			<label for="automation-name">Name</label>
 			<input id="automation-name" type="text" name="name" value={editing.automation?.name} />
-			<label for="automation-trigger">Trigger</label>
-			<select id="automation-trigger" bind:value={triggerType}>
-				<option value="press">A button press</option>
-				<option value="time">A time of day</option>
-				<option value="sun">Sunrise or sunset</option>
-			</select>
-			{#if triggerType === 'time'}
-				<label for="automation-time">Time</label>
-				<input id="automation-time" type="time" name="at" value={trigger?.at} />
-			{:else if triggerType === 'sun'}
-				<label for="automation-sun">Sun</label>
-				<select id="automation-sun" name="event" value={trigger?.event}>
-					<option value="sunrise">Sunrise</option>
-					<option value="sunset">Sunset</option>
-				</select>
-				<label for="automation-offset">Minutes after (negative: before)</label>
-				<input
-					id="automation-offset"
-					type="number"
-					name="offset"
-					min="-720"
-					max="720"
-					value={trigger?.offsetMinutes ?? 0}
-				/>
-			{:else}
-				<label for="automation-button">Button</label>
-				<select id="automation-button" name="button" value={trigger?.device}>
-					{#each buttons as button (button.id)}
-						<option value={button.id}>{button.name}</option>
-					{/each}
-				</select>
-				<label for="automation-press">Press</label>
-				<select id="automation-press" name="press" value={trigger?.press}>
-					<option value="short">Short press</option>
-					<option value="double">Double press</option>
-					<option value="long">Long press</option>
-				</select>
-			{/if}
-			<label for="automation-light">Light</label>
-			<select id="automation-light" name="light" value={editing.automation?.action.device}>
+			{#each editing.triggers as trigger, index (trigger)}
+				{@const id = `trigger-${index + 1}`}
+				<div class="trigger" role="group" aria-label="Trigger {index + 1}">
+					<label for="{id}-type">Trigger</label>
+					<div class="trigger-type">
+						<select id="{id}-type" bind:value={trigger.type}>
+							<option value="press">A button press</option>
+							<option value="time">A time of day</option>
+							<option value="sun">Sunrise or sunset</option>
+						</select>
+						{#if editing.triggers.length > 1}
+							<button
+								type="button"
+								class="small quiet"
+								aria-label="Remove trigger {index + 1}"
+								onclick={() => editing!.triggers.splice(index, 1)}
+							>
+								Remove
+							</button>
+						{/if}
+					</div>
+					{#if trigger.type === 'time'}
+						<label for="{id}-time">Time</label>
+						<input id="{id}-time" type="time" bind:value={trigger.at} />
+					{:else if trigger.type === 'sun'}
+						<label for="{id}-sun">Sun</label>
+						<select id="{id}-sun" bind:value={trigger.event}>
+							<option value="sunrise">Sunrise</option>
+							<option value="sunset">Sunset</option>
+						</select>
+						<label for="{id}-offset">Minutes after (negative: before)</label>
+						<input id="{id}-offset" type="number" min="-720" max="720" bind:value={trigger.offsetMinutes} />
+					{:else}
+						<label for="{id}-button">Button</label>
+						<select id="{id}-button" bind:value={trigger.device}>
+							{#each buttons as button (button.id)}
+								<option value={button.id}>{button.name}</option>
+							{/each}
+						</select>
+						<label for="{id}-press">Press</label>
+						<select id="{id}-press" bind:value={trigger.press}>
+							<option value="short">Short press</option>
+							<option value="double">Double press</option>
+							<option value="long">Long press</option>
+						</select>
+					{/if}
+				</div>
+			{/each}
+			<button type="button" class="small another" onclick={() => editing!.triggers.push(draftOf())}>
+				Add another trigger
+			</button>
+			<fieldset class="choices">
+				<legend>Lights</legend>
 				{#each lights as light (light.id)}
-					<option value={light.id}>{light.name}</option>
+					<label>
+						<input
+							type="checkbox"
+							name="light"
+							value={light.id}
+							checked={editing.automation?.action.devices.includes(light.id)}
+						/>
+						{light.name}
+					</label>
 				{/each}
-			</select>
+			</fieldset>
 			<label for="automation-command">Command</label>
 			<select id="automation-command" name="command" bind:value={command}>
 				<option value="turn_on">Turn on</option>
@@ -260,7 +282,7 @@
 			{/if}
 			<label class="condition"><input type="checkbox" bind:checked={editing.only.days} /> Only on</label>
 			{#if editing.only.days}
-				<fieldset class="days">
+				<fieldset class="choices">
 					<legend>Days</legend>
 					{#each WEEKDAYS as day (day)}
 						<label>
@@ -332,6 +354,29 @@
 	form select {
 		background: var(--surface);
 	}
+	.trigger {
+		grid-column: 1 / -1;
+		display: grid;
+		grid-template-columns: subgrid;
+		gap: inherit;
+		align-items: center;
+		padding-bottom: 0.625rem;
+		border-bottom: 1px solid var(--line);
+	}
+	.trigger-type {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.5rem;
+	}
+	.trigger-type select {
+		flex: 1 10rem;
+		min-width: 0;
+	}
+	.another {
+		grid-column: 1 / -1;
+		justify-self: start;
+	}
 	.condition {
 		grid-column: 1 / -1;
 		display: flex;
@@ -340,14 +385,14 @@
 		margin-top: 0.25rem;
 		color: var(--text);
 	}
-	.days {
+	.choices {
 		grid-column: 1 / -1;
 		display: flex;
 		flex-wrap: wrap;
 		gap: 0.5rem 1rem;
 		margin: 0;
 	}
-	.days label {
+	.choices label {
 		display: flex;
 		align-items: center;
 		gap: 0.375rem;

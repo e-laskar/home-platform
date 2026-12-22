@@ -94,18 +94,18 @@ mod tests {
             press: Press::Long,
         };
         let action = Action {
-            device: DeviceId::new("living-room"),
+            devices: vec![DeviceId::new("living-room")],
             command: CommandRequest::SetBrightness { percent: 40 },
         };
-        Automation::new("Reading light", trigger, action).unwrap()
+        Automation::new("Reading light", vec![trigger], action).unwrap()
     }
 
     fn dim_living_room_json() -> Value {
         json!({
             "name": "Reading light",
-            "trigger": { "type": "press", "device": "hall-button", "press": "long" },
+            "triggers": [{ "type": "press", "device": "hall-button", "press": "long" }],
             "action": {
-                "device": "living-room",
+                "devices": ["living-room"],
                 "command": { "type": "set_brightness", "percent": 40 }
             },
             "conditions": []
@@ -132,14 +132,14 @@ mod tests {
                 (CommandRequest::TurnOff, json!({ "type": "turn_off" })),
             ] {
                 let mut automation = dim_living_room_on_long_press();
-                automation.trigger = Trigger::Press {
+                automation.triggers = vec![Trigger::Press {
                     button: DeviceId::new("hall-button"),
                     press,
-                };
+                }];
                 automation.action.command = command;
                 let shown = serde_json::to_value(SavedAutomationDto::from((id, automation)));
                 let shown = shown.unwrap();
-                assert_eq!(shown["trigger"]["press"], name);
+                assert_eq!(shown["triggers"][0]["press"], name);
                 assert_eq!(shown["action"]["command"], json);
             }
         }
@@ -172,14 +172,38 @@ mod tests {
 
         for (trigger, json) in triggers {
             let mut automation = dim_living_room_on_long_press();
-            automation.trigger = trigger;
+            automation.triggers = vec![trigger];
             let mut read = dim_living_room_json();
-            read["trigger"] = json.clone();
+            read["triggers"] = json!([json]);
             let read: AutomationDto = serde_json::from_value(read).unwrap();
             assert_eq!(Automation::try_from(read), Ok(automation.clone()));
             let shown = SavedAutomationDto::from((AutomationId::new(7), automation));
-            assert_eq!(serde_json::to_value(shown).unwrap()["trigger"], json);
+            assert_eq!(
+                serde_json::to_value(shown).unwrap()["triggers"],
+                json!([json])
+            );
         }
+    }
+
+    #[test]
+    fn every_trigger_and_light_is_read_from_and_shown_as_json_in_their_order() {
+        let mut automation = dim_living_room_on_long_press();
+        automation
+            .triggers
+            .push(Trigger::At(TimeOfDay::new(19, 0).unwrap()));
+        automation.action.devices.push(DeviceId::new("attic"));
+        let mut json = dim_living_room_json();
+        json["triggers"] = json!([
+            { "type": "press", "device": "hall-button", "press": "long" },
+            { "type": "time", "at": "19:00" }
+        ]);
+        json["action"]["devices"] = json!(["living-room", "attic"]);
+
+        let read: AutomationDto = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(Automation::try_from(read), Ok(automation.clone()));
+        let shown = SavedAutomationDto::from((AutomationId::new(7), automation));
+        json["id"] = json!(7);
+        assert_eq!(serde_json::to_value(shown).unwrap(), json);
     }
 
     #[test]
@@ -299,7 +323,7 @@ mod tests {
         for (trigger, message) in out_of_range {
             let read = || {
                 let mut automation = dim_living_room_json();
-                automation["trigger"] = trigger.clone();
+                automation["triggers"] = json!([trigger]);
                 Ok(Json(serde_json::from_value(automation).unwrap()))
             };
             let expected = (

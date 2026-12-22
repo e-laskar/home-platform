@@ -452,13 +452,13 @@ fn id(name: &str) -> String {
 }
 
 fn triggers_from(when: &str) -> Value {
-    let when = when.strip_prefix("when ").unwrap_or(when);
     when.split(" or ").map(trigger_from).collect()
 }
 
 fn trigger_from(when: &str) -> Value {
-    if let Some(rest) = when.strip_suffix(" press") {
+    if let Some(rest) = when.strip_prefix("when ") {
         let (button, press) = rest.split_once(" gets a ").unwrap();
+        let press = press.strip_suffix(" press").unwrap();
         return json!({ "type": "press", "device": id(button), "press": press });
     }
     if let Some(event) = when.strip_prefix("at sun") {

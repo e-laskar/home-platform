@@ -480,8 +480,8 @@ async fn it_explains_an_automation_it_does_not_understand_or_does_not_know() {
 
     let not_understood = Some(json!({ "message": "This automation is not understood" }));
     let triple_press = r#"{"name":"Hall light",
-        "trigger":{"type":"press","device":"hall-button","press":"triple"},
-        "action":{"device":"kitchen","command":{"type":"turn_on"}}}"#;
+        "triggers":[{"type":"press","device":"hall-button","press":"triple"}],
+        "action":{"devices":["kitchen"],"command":{"type":"turn_on"}}}"#;
     assert_eq!(post(triple_press).await, (422, not_understood.clone()));
     assert_eq!(post("not json").await, (400, not_understood));
 

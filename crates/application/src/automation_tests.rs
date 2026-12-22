@@ -263,11 +263,15 @@ fn when(button: &str, press: Press, light: &str, command: CommandRequest) -> Aut
 }
 
 fn timed(trigger: Trigger, light: &str, command: CommandRequest) -> Automation {
+    on_all(vec![trigger], &[light], command)
+}
+
+fn on_all(triggers: Vec<Trigger>, lights: &[&str], command: CommandRequest) -> Automation {
     let action = Action {
-        device: DeviceId::new(light),
+        devices: lights.iter().map(|light| DeviceId::new(*light)).collect(),
         command,
     };
-    Automation::new("Hall light", trigger, action).unwrap()
+    Automation::new("Hall light", triggers, action).unwrap()
 }
 
 fn at(hour: u8, minute: u8) -> Trigger {
@@ -443,6 +447,60 @@ fn a_removed_automation_is_gone_and_published() {
 }
 
 #[test]
+fn a_press_sends_the_command_to_every_light_of_its_automation_even_when_one_fails() {
+    let fixture = fixture();
+    let press = Trigger::Press {
+        button: DeviceId::new("hall-button"),
+        press: Press::Long,
+    };
+    let everything_on = on_all(
+        vec![at(7, 30), press],
+        &["attic", "kitchen", "living-room"],
+        CommandRequest::TurnOn,
+    );
+    fixture.home.add_automation(everything_on).unwrap();
+
+    let failures = run(fixture
+        .home
+        .run_automations(&DeviceId::new("hall-button"), Press::Long));
+
+    let attic = Error::DidNotRespond {
+        name: "Attic".into(),
+    };
+    assert_eq!(failures, [attic]);
+    let sent = [
+        (DeviceId::new("attic"), Command::TurnOn),
+        (DeviceId::new("kitchen"), Command::TurnOn),
+        (DeviceId::new("living-room"), Command::TurnOn),
+    ];
+    assert_eq!(*fixture.lights.sent.lock().unwrap(), sent);
+}
+
+#[test]
+fn an_automation_needs_a_trigger_and_a_light() {
+    let fixture = fixture();
+    let no_trigger = on_all(vec![], &["kitchen"], CommandRequest::TurnOn);
+    let no_light = on_all(vec![at(7, 30)], &[], CommandRequest::TurnOn);
+
+    let refused = [no_trigger, no_light].map(|automation| {
+        fixture
+            .home
+            .add_automation(automation)
+            .unwrap_err()
+            .to_string()
+    });
+
+    assert_eq!(
+        refused,
+        [
+            "An automation needs a trigger",
+            "An automation needs a light"
+        ]
+    );
+    assert_eq!(fixture.home.automations(), Ok(vec![]));
+}
+
+#[test]
 fn a_press_sends_the_commands_of_its_automations_even_when_one_fails() {
     let fixture = fixture();
     let dim_to_40 = CommandRequest::SetBrightness { percent: 40 };
@@ -550,6 +608,15 @@ fn sunrise_and_sunset_need_the_place_of_the_home_but_a_time_of_day_does_not() {
         "Set where the home is to use sunrise or sunset"
     );
     assert!(fixture.home.add_automation(at_half_past_seven).is_ok());
+    let also_at_sunset = on_all(
+        vec![at(7, 30), after_sunset(0)],
+        &["kitchen"],
+        CommandRequest::TurnOn,
+    );
+    assert_eq!(
+        fixture.home.add_automation(also_at_sunset),
+        Err(Error::NoPlace)
+    );
     fixture.home.set_place(paris()).unwrap();
     assert!(fixture.home.add_automation(at_sunset).is_ok());
     let not_a_light = timed(at(7, 30), "hall-button", CommandRequest::TurnOn);
