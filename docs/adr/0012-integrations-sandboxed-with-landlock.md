@@ -22,4 +22,4 @@ Integrations run inside [Landlock](https://landlock.io), the sandbox Linux offer
 
 - A broken or hostile integration cannot take the home's data, nor reach the internet over TCP except on its allowed ports, to any address: Landlock knows ports, not addresses.
 - Landlock does not restrict UDP yet. An integration can still send UDP, which DNS needs. Restricting it would take a seccomp filter, and DNS over TCP, if it turns out to matter.
-- Docker allows Landlock by default, so the image needs no change of profile.
+- Docker allows Landlock by default, so the image needs no change of profile, as long as its libseccomp knows Landlock: 2.5.2 or later. Ubuntu 20.04's does not, and hides Landlock from containers.

@@ -70,6 +70,8 @@ When something changes without a command, the integration says so:
 
 Each integration starts in a folder of its own, `integration-data/<its name>` next to the database, created for it and kept across restarts. The simulated integration keeps the state of its lights there.
 
+It runs in a sandbox: it can write only in that folder, and connect only to the TCP ports that `<its name>.permissions.json` allows. [The README](../README.md#sandbox) says how.
+
 ## Simulating
 
 For tests and development, `POST /api/simulator/{device}` asks the integration of the device to act as if something happened at the device:

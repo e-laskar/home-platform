@@ -19,6 +19,7 @@ Code, scenarios and the dashboard use these words with exactly these meanings.
 | **Integration** | A program of its own that brings devices to the home and translates for them, such as simulated lights or a Zigbee stick. It speaks [the integration protocol](integration-protocol.md) |
 | **Zigbee2MQTT** | The program that drives a Zigbee USB stick and talks about its devices over MQTT. The Zigbee integration speaks with it |
 | **Household password** | The one password of the home, which every member logs in with, once per device |
+| **Permissions** | What an integration's sandbox allows besides its own folder: TCP ports to connect to and paths to read |
 | **Session** | What keeps a device logged in, for a year or until logging out |
 | **Announce** | What an integration does when it starts: list its devices with their actual state, which replaces the stored one |
 

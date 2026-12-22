@@ -89,6 +89,12 @@ impl World {
             .unwrap();
             fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))
                 .unwrap();
+            let permissions = json!({ "connect": [port], "read": [program] });
+            fs::write(
+                integrations.join("zigbee.permissions.json"),
+                permissions.to_string(),
+            )
+            .unwrap();
         }
         let settings = server::Settings {
             dashboard: PathBuf::from("no-dashboard-files"),
@@ -97,6 +103,9 @@ impl World {
             retention: domain::Retention::DEFAULT,
             own_names: self.own_names.clone(),
             behind_https: false,
+            launch: adapter_integrations::Launch::Sandboxed {
+                launcher: PathBuf::from(env!("CARGO_BIN_EXE_server")),
+            },
         };
         let app = server::app(&settings).unwrap().router;
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
