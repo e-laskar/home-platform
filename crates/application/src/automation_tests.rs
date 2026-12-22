@@ -3,8 +3,9 @@ use crate::history_fake::{FailingHistory, MemoryHistory};
 use crate::{Announced, Announcement};
 use domain::{
     Action, Automation, AutomationId, Brightness, Command, CommandRequest, Condition, Crossing,
-    Date, Days, Kind, Level, LocalMoment, Location, Measure, Moved, OnOff, Press, Reading, Sense,
-    SunEvent, SunOffset, TimeOfDay, TimeWindow, Trigger, Weekday, sun_time_in_utc_minutes,
+    Date, Days, Kind, Lasting, Level, LocalMoment, Location, Measure, Measured, Moved, OnOff,
+    Press, Reading, Sense, SunEvent, SunOffset, TimeOfDay, TimeWindow, Trigger, Weekday,
+    sun_time_in_utc_minutes,
 };
 use domain::{Cause, Change, Entry, Retention};
 use ports::{AutomationRepository, BoxFuture, Calendar, History, HistoryQuery, PlaceRepository};
@@ -1384,10 +1385,13 @@ fn recording_levels_tells_which_ones_moved() {
     let known = [(Measure::Temperature, None), (Measure::Battery, None)];
     fixture.home.announce(bedroom(&known)).unwrap();
     let told = |levels| fixture.home.record_levels(&id, levels);
-    let moved = |from, to| Moved {
-        device: id.clone(),
-        from,
-        to,
+    let moves = |levels| -> Vec<_> {
+        let moves = told(levels).unwrap();
+        assert!(moves.iter().all(|moved| moved.device == id));
+        moves
+            .iter()
+            .map(|moved| (moved.from.last, moved.to.last))
+            .collect()
     };
 
     assert_eq!(told(vec![degrees(20.0), battery(90.0)]), Ok(vec![]));
@@ -1395,15 +1399,15 @@ fn recording_levels_tells_which_ones_moved() {
     assert_eq!(told(vec![degrees(20.0), battery(90.0)]), Ok(vec![]));
     assert_eq!(events_of(&fixture).len(), before);
     assert_eq!(
-        told(vec![degrees(20.5), battery(90.0)]),
-        Ok(vec![moved(degrees(20.0), degrees(20.5))])
+        moves(vec![degrees(20.5), battery(90.0)]),
+        [(degrees(20.0), degrees(20.5))]
     );
     assert_eq!(
-        told(vec![degrees(22.0), battery(80.0)]),
-        Ok(vec![
-            moved(degrees(20.5), degrees(22.0)),
-            moved(battery(90.0), battery(80.0))
-        ])
+        moves(vec![degrees(22.0), battery(80.0)]),
+        [
+            (degrees(20.5), degrees(22.0)),
+            (battery(90.0), battery(80.0))
+        ]
     );
     let humidity = Level::new(Measure::Humidity, 50.0).unwrap();
     let refused = told(vec![humidity]);
@@ -1433,8 +1437,8 @@ fn an_automation_runs_when_a_level_crosses_its_threshold() {
     fixture.home.add_automation(automation).unwrap();
     let moved = |from, to| Moved {
         device: device.clone(),
-        from: degrees(from),
-        to: degrees(to),
+        from: Measured::first(degrees(from)),
+        to: Measured::first(degrees(to)),
     };
 
     assert_eq!(
@@ -1446,6 +1450,39 @@ fn an_automation_runs_when_a_level_crosses_its_threshold() {
         run(fixture.home.run_crossed_automations(&moved(25.0, 26.0))),
         []
     );
+    let kitchen_on = (DeviceId::new("kitchen"), Command::TurnOn);
+    assert_eq!(sent_by(&fixture), [kitchen_on]);
+}
+
+#[test]
+fn an_automation_runs_once_a_reading_has_lasted() {
+    let fixture = fixture();
+    fixture
+        .home
+        .announce(front_door(Some(Reading::Open)))
+        .unwrap();
+    let door = DeviceId::new("front-door");
+    let Kind::Sensor {
+        last: Some(last), ..
+    } = fixture.home.devices.find(&door).unwrap().unwrap().kind()
+    else {
+        panic!("the door is open");
+    };
+    let trigger = Trigger::Lasting {
+        sensor: door,
+        reading: Reading::Open,
+        lasting: Lasting::new(5).unwrap(),
+    };
+    let automation = timed(trigger, "kitchen", CommandRequest::TurnOn);
+    fixture.home.add_automation(automation).unwrap();
+    let after = |minutes: u64| last.at + Duration::from_secs(minutes * 60);
+
+    run(fixture.home.run_due_automations(after(3)));
+    assert!(sent_by(&fixture).is_empty());
+    for minutes in 4..9 {
+        run(fixture.home.run_due_automations(after(minutes)));
+    }
+
     let kitchen_on = (DeviceId::new("kitchen"), Command::TurnOn);
     assert_eq!(sent_by(&fixture), [kitchen_on]);
 }

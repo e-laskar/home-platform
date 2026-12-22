@@ -1,4 +1,7 @@
-use crate::{automations::time_from_minute, unknown, unreadable};
+use crate::{
+    automations::{crossing_from, crossing_name, time_from_minute},
+    level_from, measure_from, reading_from, reading_name, unknown, unreadable,
+};
 use domain::{Condition, Days, DeviceId, OnOff, TimeWindow, Weekday};
 use rusqlite::{Connection, Row, params};
 use std::collections::HashMap;
@@ -13,8 +16,9 @@ pub(crate) fn save(
         let columns = Columns::of(condition);
         connection.execute(
             "INSERT INTO conditions
-                 (automation, position, kind, from_minute, to_minute, device, is_on, days)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                 (automation, position, kind, from_minute, to_minute, device, is_on, days,
+                  reading, measure, side, threshold)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 automation,
                 position as i64,
@@ -23,7 +27,11 @@ pub(crate) fn save(
                 columns.to_minute,
                 columns.device,
                 columns.is_on,
-                columns.days
+                columns.days,
+                columns.reading,
+                columns.measure,
+                columns.side,
+                columns.threshold
             ],
         )?;
     }
@@ -32,7 +40,8 @@ pub(crate) fn save(
 
 pub(crate) fn load(connection: &Connection) -> rusqlite::Result<HashMap<i64, Vec<Condition>>> {
     let mut statement = connection.prepare(
-        "SELECT automation, kind, from_minute, to_minute, device, is_on, days
+        "SELECT automation, kind, from_minute, to_minute, device, is_on, days,
+                reading, measure, side, threshold
          FROM conditions ORDER BY automation, position",
     )?;
     let mut conditions: HashMap<i64, Vec<Condition>> = HashMap::new();
@@ -51,6 +60,10 @@ struct Columns<'a> {
     device: Option<&'a str>,
     is_on: Option<bool>,
     days: Option<u8>,
+    reading: Option<&'static str>,
+    measure: Option<&'static str>,
+    side: Option<&'static str>,
+    threshold: Option<i16>,
 }
 
 impl<'a> Columns<'a> {
@@ -66,6 +79,24 @@ impl<'a> Columns<'a> {
                 kind: "light",
                 device: Some(device.as_str()),
                 is_on: Some(*on_off == OnOff::On),
+                ..Self::default()
+            },
+            Condition::Sensor { sensor, reading } => Self {
+                kind: "sensor",
+                device: Some(sensor.as_str()),
+                reading: Some(reading_name(*reading)),
+                ..Self::default()
+            },
+            Condition::Level {
+                device,
+                side,
+                threshold,
+            } => Self {
+                kind: "level",
+                device: Some(device.as_str()),
+                measure: Some(threshold.measure().name()),
+                side: Some(crossing_name(*side)),
+                threshold: Some(threshold.tenths()),
                 ..Self::default()
             },
             Condition::Days(days) => Self {
@@ -89,6 +120,18 @@ fn condition_from(row: &Row) -> rusqlite::Result<Condition> {
             device: DeviceId::new(row.get::<_, String>(4)?),
             on_off: if row.get(5)? { OnOff::On } else { OnOff::Off },
         }),
+        "sensor" => Ok(Condition::Sensor {
+            sensor: DeviceId::new(row.get::<_, String>(4)?),
+            reading: reading_from(7, &row.get::<_, String>(7)?)?,
+        }),
+        "level" => {
+            let measure = measure_from(8, &row.get::<_, String>(8)?)?;
+            Ok(Condition::Level {
+                device: DeviceId::new(row.get::<_, String>(4)?),
+                side: crossing_from(9, &row.get::<_, String>(9)?)?,
+                threshold: level_from(10, measure, row.get(10)?)?,
+            })
+        }
         "days" => {
             let bits: i64 = row.get(6)?;
             let days: Vec<_> = Weekday::ALL

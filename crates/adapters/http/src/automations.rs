@@ -84,8 +84,8 @@ mod tests {
     use axum::body::to_bytes;
     use domain::{
         Action, Automation, AutomationId, CommandRequest, Condition, Crossing, Days, DeviceId,
-        Level, Measure, OnOff, Press, Reading, SunEvent, SunOffset, TimeOfDay, TimeWindow, Trigger,
-        Weekday,
+        Lasting, Level, Measure, OnOff, Press, Reading, SunEvent, SunOffset, TimeOfDay, TimeWindow,
+        Trigger, Weekday,
     };
     use serde_json::{Value, json};
 
@@ -187,6 +187,29 @@ mod tests {
     }
 
     #[test]
+    fn a_duration_is_read_from_and_shown_as_json() {
+        let json = json!({
+            "type": "lasting", "device": "front-door", "reading": "open", "minutes": 10
+        });
+        let mut automation = dim_living_room_on_long_press();
+        automation.triggers = vec![Trigger::Lasting {
+            sensor: DeviceId::new("front-door"),
+            reading: Reading::Open,
+            lasting: Lasting::new(10).unwrap(),
+        }];
+        let mut read = dim_living_room_json();
+        read["triggers"] = json!([json]);
+
+        let read: AutomationDto = serde_json::from_value(read).unwrap();
+        assert_eq!(Automation::try_from(read), Ok(automation.clone()));
+        let shown = SavedAutomationDto::from((AutomationId::new(7), automation));
+        assert_eq!(
+            serde_json::to_value(shown).unwrap()["triggers"],
+            json!([json])
+        );
+    }
+
+    #[test]
     fn a_level_trigger_is_read_from_and_shown_as_json() {
         for (crossing, name) in [(Crossing::Above, "above"), (Crossing::Below, "below")] {
             let json = json!({
@@ -272,6 +295,15 @@ mod tests {
                 on_off: OnOff::On,
             },
             Condition::Days(Days::new(&Weekday::ALL).unwrap()),
+            Condition::Sensor {
+                sensor: DeviceId::new("front-door"),
+                reading: Reading::Closed,
+            },
+            Condition::Level {
+                device: DeviceId::new("bedroom"),
+                side: Crossing::Below,
+                threshold: Level::new(Measure::Temperature, 18.5).unwrap(),
+            },
         ];
         let json = json!([
             { "type": "between", "from": "22:00", "to": "06:05" },
@@ -280,6 +312,11 @@ mod tests {
             {
                 "type": "days",
                 "days": ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+            },
+            { "type": "sensor", "device": "front-door", "reading": "closed" },
+            {
+                "type": "level", "device": "bedroom", "measure": "temperature",
+                "side": "below", "threshold": 18.5
             }
         ]);
         let automation = dim_living_room_on_long_press().only_when(conditions);

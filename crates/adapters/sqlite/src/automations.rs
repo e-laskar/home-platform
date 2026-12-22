@@ -5,7 +5,7 @@ use crate::{
 use application::ports::{AutomationRepository, StorageFailed};
 use domain::{
     Action, Automation, AutomationId, CommandRequest, Crossing, DeviceId, InvalidOffset,
-    InvalidTime, SunEvent, SunOffset, TimeOfDay, Trigger,
+    InvalidTime, Lasting, SunEvent, SunOffset, TimeOfDay, Trigger,
 };
 use rusqlite::{Connection, Row, params, types::Type};
 use std::collections::HashMap;
@@ -119,8 +119,9 @@ fn save_parts(
         connection.execute(
             "INSERT INTO automation_triggers (automation, position, kind, button, press,
                                               at_minute, sun_event, offset_minutes,
-                                              sensor, reading, measure, crossing, threshold)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                                              sensor, reading, measure, crossing, threshold,
+                                              minutes)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             params![
                 automation,
                 position as i64,
@@ -134,7 +135,8 @@ fn save_parts(
                 columns.reading,
                 columns.measure,
                 columns.crossing,
-                columns.threshold
+                columns.threshold,
+                columns.minutes
             ],
         )?;
     }
@@ -150,7 +152,7 @@ fn save_parts(
 fn load_triggers(connection: &Connection) -> rusqlite::Result<HashMap<i64, Vec<Trigger>>> {
     let mut statement = connection.prepare(
         "SELECT automation, kind, button, press, at_minute, sun_event, offset_minutes,
-                sensor, reading, measure, crossing, threshold
+                sensor, reading, measure, crossing, threshold, minutes
          FROM automation_triggers ORDER BY automation, position",
     )?;
     let mut triggers: HashMap<i64, Vec<Trigger>> = HashMap::new();
@@ -188,6 +190,7 @@ struct TriggerColumns<'a> {
     measure: Option<&'static str>,
     crossing: Option<&'static str>,
     threshold: Option<i16>,
+    minutes: Option<u16>,
 }
 
 impl<'a> TriggerColumns<'a> {
@@ -205,6 +208,17 @@ impl<'a> TriggerColumns<'a> {
                 reading: Some(reading_name(*reading)),
                 ..Self::default()
             },
+            Trigger::Lasting {
+                sensor,
+                reading,
+                lasting,
+            } => Self {
+                kind: "lasting",
+                sensor: Some(sensor.as_str()),
+                reading: Some(reading_name(*reading)),
+                minutes: Some(lasting.minutes()),
+                ..Self::default()
+            },
             Trigger::Level {
                 device,
                 crossing,
@@ -213,10 +227,7 @@ impl<'a> TriggerColumns<'a> {
                 kind: "level",
                 sensor: Some(device.as_str()),
                 measure: Some(threshold.measure().name()),
-                crossing: Some(match crossing {
-                    Crossing::Above => "above",
-                    Crossing::Below => "below",
-                }),
+                crossing: Some(crossing_name(*crossing)),
                 threshold: Some(threshold.tenths()),
                 ..Self::default()
             },
@@ -243,6 +254,21 @@ pub(crate) fn time_from_minute(column: usize, minute: i64) -> rusqlite::Result<T
     TimeOfDay::new(hour, (minute % 60) as u8).map_err(|invalid| unreadable(column, invalid))
 }
 
+pub(crate) fn crossing_name(crossing: Crossing) -> &'static str {
+    match crossing {
+        Crossing::Above => "above",
+        Crossing::Below => "below",
+    }
+}
+
+pub(crate) fn crossing_from(column: usize, name: &str) -> rusqlite::Result<Crossing> {
+    match name {
+        "above" => Ok(Crossing::Above),
+        "below" => Ok(Crossing::Below),
+        crossing => Err(unknown(column, "crossing", crossing)),
+    }
+}
+
 fn trigger_from(row: &Row) -> rusqlite::Result<Trigger> {
     match row.get::<_, String>(1)?.as_str() {
         "press" => Ok(Trigger::Press {
@@ -253,15 +279,16 @@ fn trigger_from(row: &Row) -> rusqlite::Result<Trigger> {
             sensor: DeviceId::new(row.get::<_, String>(7)?),
             reading: reading_from(8, &row.get::<_, String>(8)?)?,
         }),
+        "lasting" => Ok(Trigger::Lasting {
+            sensor: DeviceId::new(row.get::<_, String>(7)?),
+            reading: reading_from(8, &row.get::<_, String>(8)?)?,
+            lasting: Lasting::new(row.get(12)?).map_err(|invalid| unreadable(12, invalid))?,
+        }),
         "level" => {
             let measure = measure_from(9, &row.get::<_, String>(9)?)?;
             Ok(Trigger::Level {
                 device: DeviceId::new(row.get::<_, String>(7)?),
-                crossing: match row.get::<_, String>(10)?.as_str() {
-                    "above" => Crossing::Above,
-                    "below" => Crossing::Below,
-                    crossing => return Err(unknown(10, "crossing", crossing)),
-                },
+                crossing: crossing_from(10, &row.get::<_, String>(10)?)?,
                 threshold: level_from(11, measure, row.get(11)?)?,
             })
         }

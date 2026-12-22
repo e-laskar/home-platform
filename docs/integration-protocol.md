@@ -71,7 +71,7 @@ When something changes without a command, the integration says so:
 {"type":"measured","device":"bedroom","levels":{"temperature":22.5}}
 ```
 
-`press` is `short`, `double` or `long`. A press runs the automations it triggers. So does a reading, but only when it is not the one the home already has. A level runs an automation when it crosses its threshold, so the first level ever told runs none.
+`press` is `short`, `double` or `long`. A press runs the automations it triggers. So does a reading, but only when it is not the one the home already has. A level runs an automation when it crosses its threshold, so the first level ever told runs none. It then runs none again until the level has moved back past the threshold by 1 °C, or 2%.
 
 `measured` tells one or more of the levels the device was announced with. If one of them is out of range, the whole message is ignored. The history keeps a level once it is 1 °C, or 5%, away from the last one it kept.
 

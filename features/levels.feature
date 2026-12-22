@@ -39,6 +39,21 @@ Feature: Temperature, humidity and battery levels
     Then the dashboard shows a temperature of 20 for "Bedroom"
     And the dashboard still shows "Kitchen" as off
 
+  Scenario: A level that wavers around its threshold starts nothing again
+    Given the automation "when Bedroom temperature rises above 25, turn on Kitchen"
+    When "Bedroom" measures a temperature of 24
+    And "Bedroom" measures a temperature of 25.1
+    Then the dashboard shows "Kitchen" as on
+    When I turn off "Kitchen"
+    And "Bedroom" measures a temperature of 24.9
+    And the server restarts
+    And "Bedroom" measures a temperature of 25.2
+    Then the dashboard shows a temperature of 25.2 for "Bedroom"
+    And the dashboard still shows "Kitchen" as off
+    When "Bedroom" measures a temperature of 24
+    And "Bedroom" measures a temperature of 25.1
+    Then the dashboard shows "Kitchen" as on
+
   Scenario: Levels are kept after a restart
     Given the dashboard shows "Kitchen" as off
     When "Bedroom" measures a temperature of -3.5

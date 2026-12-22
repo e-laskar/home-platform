@@ -43,6 +43,7 @@ export type SunEvent = 'sunrise' | 'sunset';
 export type Trigger =
 	| { type: 'press'; device: string; press: Press }
 	| { type: 'sensor'; device: string; reading: Reading }
+	| { type: 'lasting'; device: string; reading: Reading; minutes: number }
 	| { type: 'level'; device: string; measure: Measure; crossing: Crossing; threshold: number }
 	| { type: 'time'; at: string }
 	| { type: 'sun'; event: SunEvent; offsetMinutes: number };
@@ -50,6 +51,8 @@ export type Weekday = 'monday' | 'tuesday' | 'wednesday' | 'thursday' | 'friday'
 export type Condition =
 	| { type: 'between'; from: string; to: string }
 	| { type: 'light'; device: string; on: boolean }
+	| { type: 'sensor'; device: string; reading: Reading }
+	| { type: 'level'; device: string; measure: Measure; side: Crossing; threshold: number }
 	| { type: 'days'; days: Weekday[] };
 export type Automation = {
 	name: string;
