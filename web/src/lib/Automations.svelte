@@ -105,7 +105,7 @@
 	};
 	type Editing = { id?: number; automation?: Automation; only: Only; triggers: TriggerDraft[] };
 	let editing = $state<Editing>();
-	let command = $state<Command['type']>('turn_on');
+	let command = $state() as Command['type'];
 
 	function nameOf(id: string) {
 		return devices.find((device) => device.id === id)?.name ?? id;

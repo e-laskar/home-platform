@@ -180,6 +180,21 @@ mod tests {
     }
 
     #[test]
+    fn settings_are_of_the_same_kind_whatever_their_values() {
+        let kinds = [
+            [light(OnOff::On, None), light(OnOff::Off, Some(40))],
+            [Setting::Plug(OnOff::On), Setting::Plug(OnOff::Off)],
+            [cover(true, Some(40)), cover(false, None)],
+            [thermostat(190), thermostat(215)],
+        ];
+        for (row, [setting, _]) in kinds.into_iter().enumerate() {
+            for (other_row, [_, other]) in kinds.into_iter().enumerate() {
+                assert_eq!(setting.same_kind(other), row == other_row);
+            }
+        }
+    }
+
+    #[test]
     fn a_position_goes_from_0_to_100_percent() {
         for percent in [0, 100] {
             assert_eq!(
