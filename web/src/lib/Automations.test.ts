@@ -963,6 +963,32 @@ test('commands of a home with only lights are the ones lights take', async () =>
 		'turn_off',
 		'set_brightness'
 	]);
+	expect(section().queryByRole('spinbutton')).toBeNull();
+});
+
+test('a home without lights still offers their commands, so an automation can only send an alert', async () => {
+	render(Dashboard);
+	const data = JSON.stringify({ devices: [devices[0]], automations: [], alerts: true });
+	FakeSocket.latest.onmessage!({ data });
+	await tick();
+	await fireEvent.click(button('Add an automation'));
+	expect([...choose('Command').options].map((option) => option.value)).toEqual([
+		'turn_on',
+		'turn_off',
+		'set_brightness'
+	]);
+});
+
+test('a condition can check a plug, but no other kind of device', async () => {
+	render(Dashboard);
+	await houseShows([]);
+	await fireEvent.click(button('Add an automation'));
+	await fireEvent.click(check('Only if a light or plug is'));
+	expect([...choose('Checked light or plug').options].map((option) => option.value)).toEqual([
+		'kitchen',
+		'living-room',
+		'kettle'
+	]);
 });
 
 test('changing an automation starts from the position or temperature it sets', async () => {
