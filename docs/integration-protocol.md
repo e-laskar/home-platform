@@ -20,7 +20,8 @@ The first message of an integration lists its devices, with their actual state:
   {"id":"porch-dimmer","name":"Porch dimmer","kind":"light","state":{"on":true,"brightness":40}},
   {"id":"gate-button","name":"Gate button","kind":"button"},
   {"id":"front-door","name":"Front door","kind":"contact","reading":"closed"},
-  {"id":"hallway","name":"Hallway","kind":"motion","reading":null}
+  {"id":"hallway","name":"Hallway","kind":"motion","reading":null,"levels":{"battery":80}},
+  {"id":"bedroom","name":"Bedroom","kind":"climate","levels":{"temperature":21.5,"humidity":null}}
 ]}
 ```
 
@@ -28,6 +29,7 @@ The first message of an integration lists its devices, with their actual state:
 - `name` is used only for a device the home does not know yet. Once known, the device keeps the name it has, which may have been changed from the dashboard.
 - `brightness` is between 1 and 100 for a light that can be dimmed, and `null` for one that cannot.
 - `reading` is what a sensor last reported: `open` or `closed` for a `contact` sensor, `motion` or `no_motion` for a `motion` sensor. It is `null` when the integration does not know it yet, as with a battery sensor that sleeps between reports: the home then keeps the last reading it has. Announcing a reading runs no automation.
+- `levels` lists what a device of any kind measures: `temperature` in °C, between -100 and 100, and `humidity` and `battery` in %, between 0 and 100. A level is `null` when the integration does not know it yet: the home then keeps the last one it has. Levels are kept to the nearest tenth. A `climate` device only measures.
 - The state replaces the one the home kept: the integration knows what the device is doing now.
 
 An integration may send `hello` again at any time, listing only the devices it has to announce, for example a light it has just paired. The home takes in each of them the same way.
@@ -66,9 +68,12 @@ When something changes without a command, the integration says so:
 {"type":"state","device":"porch","state":{"on":true,"brightness":null}}
 {"type":"pressed","device":"gate-button","press":"short"}
 {"type":"sensed","device":"front-door","reading":"open"}
+{"type":"measured","device":"bedroom","levels":{"temperature":22.5}}
 ```
 
-`press` is `short`, `double` or `long`. A press runs the automations it triggers. So does a reading, but only when it is not the one the home already has.
+`press` is `short`, `double` or `long`. A press runs the automations it triggers. So does a reading, but only when it is not the one the home already has. A level runs an automation when it crosses its threshold, so the first level ever told runs none.
+
+`measured` tells one or more of the levels the device was announced with. If one of them is out of range, the whole message is ignored. The history keeps a level once it is 1 °C, or 5%, away from the last one it kept.
 
 ## Data
 

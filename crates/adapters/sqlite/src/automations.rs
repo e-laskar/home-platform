@@ -1,11 +1,11 @@
 use crate::{
-    conditions, failed, lock, press_from, press_name, reading_from, reading_name, unknown,
-    unreadable,
+    conditions, failed, level_from, lock, measure_from, press_from, press_name, reading_from,
+    reading_name, unknown, unreadable,
 };
 use application::ports::{AutomationRepository, StorageFailed};
 use domain::{
-    Action, Automation, AutomationId, CommandRequest, DeviceId, InvalidOffset, InvalidTime,
-    SunEvent, SunOffset, TimeOfDay, Trigger,
+    Action, Automation, AutomationId, CommandRequest, Crossing, DeviceId, InvalidOffset,
+    InvalidTime, SunEvent, SunOffset, TimeOfDay, Trigger,
 };
 use rusqlite::{Connection, Row, params, types::Type};
 use std::collections::HashMap;
@@ -119,8 +119,8 @@ fn save_parts(
         connection.execute(
             "INSERT INTO automation_triggers (automation, position, kind, button, press,
                                               at_minute, sun_event, offset_minutes,
-                                              sensor, reading)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                                              sensor, reading, measure, crossing, threshold)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 automation,
                 position as i64,
@@ -131,7 +131,10 @@ fn save_parts(
                 columns.sun_event,
                 columns.offset_minutes,
                 columns.sensor,
-                columns.reading
+                columns.reading,
+                columns.measure,
+                columns.crossing,
+                columns.threshold
             ],
         )?;
     }
@@ -147,7 +150,7 @@ fn save_parts(
 fn load_triggers(connection: &Connection) -> rusqlite::Result<HashMap<i64, Vec<Trigger>>> {
     let mut statement = connection.prepare(
         "SELECT automation, kind, button, press, at_minute, sun_event, offset_minutes,
-                sensor, reading
+                sensor, reading, measure, crossing, threshold
          FROM automation_triggers ORDER BY automation, position",
     )?;
     let mut triggers: HashMap<i64, Vec<Trigger>> = HashMap::new();
@@ -182,6 +185,9 @@ struct TriggerColumns<'a> {
     offset_minutes: Option<i16>,
     sensor: Option<&'a str>,
     reading: Option<&'static str>,
+    measure: Option<&'static str>,
+    crossing: Option<&'static str>,
+    threshold: Option<i16>,
 }
 
 impl<'a> TriggerColumns<'a> {
@@ -197,6 +203,21 @@ impl<'a> TriggerColumns<'a> {
                 kind: "sensor",
                 sensor: Some(sensor.as_str()),
                 reading: Some(reading_name(*reading)),
+                ..Self::default()
+            },
+            Trigger::Level {
+                device,
+                crossing,
+                threshold,
+            } => Self {
+                kind: "level",
+                sensor: Some(device.as_str()),
+                measure: Some(threshold.measure().name()),
+                crossing: Some(match crossing {
+                    Crossing::Above => "above",
+                    Crossing::Below => "below",
+                }),
+                threshold: Some(threshold.tenths()),
                 ..Self::default()
             },
             Trigger::At(time) => Self {
@@ -232,6 +253,18 @@ fn trigger_from(row: &Row) -> rusqlite::Result<Trigger> {
             sensor: DeviceId::new(row.get::<_, String>(7)?),
             reading: reading_from(8, &row.get::<_, String>(8)?)?,
         }),
+        "level" => {
+            let measure = measure_from(9, &row.get::<_, String>(9)?)?;
+            Ok(Trigger::Level {
+                device: DeviceId::new(row.get::<_, String>(7)?),
+                crossing: match row.get::<_, String>(10)?.as_str() {
+                    "above" => Crossing::Above,
+                    "below" => Crossing::Below,
+                    crossing => return Err(unknown(10, "crossing", crossing)),
+                },
+                threshold: level_from(11, measure, row.get(11)?)?,
+            })
+        }
         "time" => Ok(Trigger::At(time_from_minute(4, row.get(4)?)?)),
         "sun" => {
             let event = match row.get::<_, String>(5)?.as_str() {

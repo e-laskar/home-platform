@@ -1,5 +1,14 @@
 /** Mirrors `DeviceDto` in crates/adapters/http. */
-export type Device = Light | Button | Sensor;
+export type Device = (Light | Button | Sensor | Climate) & { levels?: Partial<Record<Measure, number | null>> };
+
+export type Measure = 'temperature' | 'humidity' | 'battery';
+export type Crossing = 'above' | 'below';
+
+export type Climate = {
+	id: string;
+	name: string;
+	kind: 'climate';
+};
 
 export type Light = {
 	id: string;
@@ -34,6 +43,7 @@ export type SunEvent = 'sunrise' | 'sunset';
 export type Trigger =
 	| { type: 'press'; device: string; press: Press }
 	| { type: 'sensor'; device: string; reading: Reading }
+	| { type: 'level'; device: string; measure: Measure; crossing: Crossing; threshold: number }
 	| { type: 'time'; at: string }
 	| { type: 'sun'; event: SunEvent; offsetMinutes: number };
 export type Weekday = 'monday' | 'tuesday' | 'wednesday' | 'thursday' | 'friday' | 'saturday' | 'sunday';
@@ -56,7 +66,8 @@ export type Home = { devices: Device[]; automations: SavedAutomation[]; place: P
 export type Change =
 	| { type: 'light'; on: boolean; brightness: number | null }
 	| { type: 'press'; press: Press }
-	| { type: 'reading'; reading: Reading };
+	| { type: 'reading'; reading: Reading }
+	| { type: 'level'; measure: Measure; value: number };
 export type Cause = { type: 'dashboard' } | { type: 'device' } | { type: 'automation'; id: number; name: string };
 export type HistoryEntry = { id: number; device: string; at: number; change: Change; cause: Cause };
 

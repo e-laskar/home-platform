@@ -7,7 +7,7 @@ use application::{
     Announcement,
     ports::{BoxFuture, DeviceGateway, NoResponse},
 };
-use domain::{Command, DeviceId, LightValue, Press, Reading};
+use domain::{Command, DeviceId, Level, LightValue, Press, Reading};
 use messages::{Answer, Incoming, command_json};
 use serde_json::{Value, json};
 use std::{
@@ -35,6 +35,7 @@ pub enum Report {
     Light(DeviceId, LightValue),
     Pressed(DeviceId, Press),
     Sensed(DeviceId, Reading),
+    Measured(DeviceId, Vec<Level>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -283,6 +284,11 @@ impl<R: Fn(Report) + Send + Sync + 'static> Run<R> {
             Incoming::Sensed(device, reading) => {
                 if self.owns(&device) {
                     (self.report)(Report::Sensed(device, reading));
+                }
+            }
+            Incoming::Measured(device, levels) => {
+                if self.owns(&device) {
+                    (self.report)(Report::Measured(device, levels));
                 }
             }
             Incoming::Answer(id, answer) => {

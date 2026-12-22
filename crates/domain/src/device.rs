@@ -1,8 +1,8 @@
 use crate::{
-    Brightness, Command, CommandRequest, Event, LightValue, Pressed, Reading, Refusal, Sense,
-    Sensed,
+    Brightness, Command, CommandRequest, Event, Level, LightValue, Measure, Pressed, Reading,
+    Refusal, Sense, Sensed,
 };
-use std::{fmt, time::SystemTime};
+use std::{collections::BTreeMap, fmt, time::SystemTime};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct DeviceId(String);
@@ -54,13 +54,23 @@ pub enum Kind {
     Light(State),
     Button(Option<Pressed>),
     Sensor { sense: Sense, last: Option<Sensed> },
+    Climate,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Measured {
+    pub last: Level,
+    pub noted: Level,
+}
+
+pub type Levels = BTreeMap<Measure, Option<Measured>>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Device {
     id: DeviceId,
     name: String,
     kind: Kind,
+    levels: Levels,
 }
 
 impl Device {
@@ -81,11 +91,20 @@ impl Device {
         Self::of_kind(id, name, Kind::Sensor { sense, last })
     }
 
+    pub fn climate(id: DeviceId, name: impl Into<String>) -> Self {
+        Self::of_kind(id, name, Kind::Climate)
+    }
+
+    pub fn with_levels(self, levels: Levels) -> Self {
+        Self { levels, ..self }
+    }
+
     fn of_kind(id: DeviceId, name: impl Into<String>, kind: Kind) -> Self {
         Self {
             id,
             name: name.into(),
             kind,
+            levels: Levels::new(),
         }
     }
 
@@ -99,6 +118,52 @@ impl Device {
 
     pub fn kind(&self) -> Kind {
         self.kind
+    }
+
+    pub fn levels(&self) -> &Levels {
+        &self.levels
+    }
+
+    pub fn measures(&self, measure: Measure) -> bool {
+        self.levels.contains_key(&measure)
+    }
+
+    pub fn level(&self, measure: Measure) -> Option<Level> {
+        let measured = self.levels.get(&measure).copied().flatten()?;
+        Some(measured.last)
+    }
+
+    pub fn declare(&mut self, measures: impl IntoIterator<Item = Measure>) -> bool {
+        let declared: Levels = measures
+            .into_iter()
+            .map(|measure| (measure, self.levels.get(&measure).copied().flatten()))
+            .collect();
+        let changed = declared != self.levels;
+        self.levels = declared;
+        changed
+    }
+
+    pub fn record_level(&mut self, level: Level, at: SystemTime) -> Result<Option<Event>, Refusal> {
+        let measured = self
+            .levels
+            .get_mut(&level.measure())
+            .ok_or(Refusal::NotSupported)?;
+        if measured.is_some_and(|known| known.last == level) {
+            return Ok(None);
+        }
+        let still_noted = measured
+            .map(|known| known.noted)
+            .filter(|noted| !level.is_notable_after(*noted));
+        *measured = Some(Measured {
+            last: level,
+            noted: still_noted.unwrap_or(level),
+        });
+        Ok(Some(Event::Measured {
+            device: self.id.clone(),
+            level,
+            at,
+            notable: still_noted.is_none(),
+        }))
     }
 
     pub fn rename(&mut self, name: &str) -> Result<Option<Event>, InvalidName> {
@@ -430,5 +495,69 @@ mod tests {
             sensor(Sense::Motion).command_for(CommandRequest::TurnOn),
             Err(Refusal::NotSupported)
         );
+    }
+
+    fn battery(percent: f64) -> Level {
+        Level::new(Measure::Battery, percent).unwrap()
+    }
+
+    #[test]
+    fn a_device_measures_only_what_it_was_declared_to() {
+        let mut button = hall_button();
+        let at = SystemTime::UNIX_EPOCH;
+        assert_eq!(
+            button.record_level(battery(90.0), at),
+            Err(Refusal::NotSupported)
+        );
+
+        assert!(button.declare([Measure::Battery]));
+        assert!(!button.declare([Measure::Battery]));
+        assert!(button.measures(Measure::Battery));
+        assert!(!button.measures(Measure::Humidity));
+        assert_eq!(button.level(Measure::Battery), None);
+        button.record_level(battery(90.0), at).unwrap();
+
+        assert!(button.declare([Measure::Battery, Measure::Temperature]));
+        assert_eq!(button.level(Measure::Battery), Some(battery(90.0)));
+        assert!(button.declare([]));
+        assert_eq!(button.level(Measure::Battery), None);
+        assert!(!button.measures(Measure::Battery));
+    }
+
+    #[test]
+    fn a_level_is_notable_once_it_has_moved_enough_since_the_last_notable_one() {
+        for (measure, levels) in [
+            (
+                Measure::Temperature,
+                [(20.0, true), (20.9, false), (21.0, true), (20.0, true)],
+            ),
+            (
+                Measure::Humidity,
+                [(50.0, true), (54.9, false), (55.0, true), (50.0, true)],
+            ),
+            (
+                Measure::Battery,
+                [(90.0, true), (85.1, false), (85.0, true), (90.0, true)],
+            ),
+        ] {
+            let mut bedroom = Device::climate(DeviceId::new("bedroom"), "Bedroom");
+            bedroom.declare([measure]);
+            for (value, notable) in levels {
+                let level = Level::new(measure, value).unwrap();
+                let at = SystemTime::UNIX_EPOCH;
+                let device = DeviceId::new("bedroom");
+                assert_eq!(
+                    bedroom.record_level(level, at),
+                    Ok(Some(Event::Measured {
+                        device,
+                        level,
+                        at,
+                        notable
+                    }))
+                );
+                assert_eq!(bedroom.record_level(level, at), Ok(None));
+                assert_eq!(bedroom.level(measure), Some(level));
+            }
+        }
     }
 }

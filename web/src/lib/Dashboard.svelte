@@ -3,6 +3,7 @@
 	import { followHome, logOut, logOutEverywhere, type Home } from './api';
 	import Automations from './Automations.svelte';
 	import Button from './Button.svelte';
+	import DeviceCard from './DeviceCard.svelte';
 	import History from './History.svelte';
 	import Light from './Light.svelte';
 	import Place from './Place.svelte';
@@ -94,6 +95,8 @@
 					<Light light={device} {connected} onerror={(message) => (error = message)} />
 				{:else if device.kind === 'button'}
 					<Button button={device} {connected} onerror={(message) => (error = message)} />
+				{:else if device.kind === 'climate'}
+					<DeviceCard {device} {connected} onerror={(message) => (error = message)} />
 				{:else}
 					<Sensor sensor={device} {connected} onerror={(message) => (error = message)} />
 				{/if}

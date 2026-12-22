@@ -1,17 +1,23 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import { renameDevice, type Device } from './api';
+	import { renameDevice, type Device, type Measure } from './api';
+	import { capitalized, measuredBy, withUnit } from './levels';
 
 	type Props = {
 		device: Device;
 		connected: boolean;
 		onerror: (message: string) => void;
-		controls: Snippet;
+		controls?: Snippet;
 		children?: Snippet;
 	};
 	let { device, connected, onerror, controls, children }: Props = $props();
 
 	let renaming = $state(false);
+
+	function level(measure: Measure) {
+		const value = device.levels![measure]!;
+		return value === null ? 'not reported yet' : withUnit(measure, value);
+	}
 
 	/** The name shown here changes only when the live feed says so. */
 	async function saveName(event: SubmitEvent & { currentTarget: HTMLFormElement }) {
@@ -34,9 +40,14 @@
 			Rename
 		</button>
 	</div>
-	<div class="controls">
-		{@render controls()}
-	</div>
+	{#if controls}
+		<div class="controls">
+			{@render controls()}
+		</div>
+	{/if}
+	{#each measuredBy(device) as measure (measure)}
+		<p>{capitalized(measure)}: {level(measure)}</p>
+	{/each}
 	{#if renaming}
 		<form onsubmit={saveName}>
 			<input type="text" name="name" aria-label="New name for {device.name}" value={device.name} />
@@ -85,6 +96,15 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 0.75rem;
+	}
+	p {
+		margin: 0;
+		color: var(--muted);
+		font-size: 0.9375rem;
+		font-weight: 550;
+	}
+	p + p {
+		margin-top: -0.5rem;
 	}
 	form {
 		display: flex;

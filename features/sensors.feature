@@ -5,8 +5,8 @@ Feature: Sensors that see a door open or someone move
 
   Scenario: A sensor has nothing to show before its first report
     Given the dashboard shows "Kitchen" as off
-    Then the dashboard shows no reading for "Front door"
-    And the dashboard shows no reading for "Hallway"
+    Then the dashboard reads nothing yet for "Front door"
+    And the dashboard reads nothing yet for "Hallway"
 
   Scenario Outline: See a reading without a refresh
     Given the dashboard shows "Kitchen" as off

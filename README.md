@@ -2,7 +2,7 @@
 
 Local-first home automation. It runs on your own server or Raspberry Pi and sends nothing to the cloud.
 
-Status: step 7 of the [roadmap](docs/roadmap.md) done: devices come from integrations, programs of their own that the server runs, Zigbee lights, buttons and sensors work through Zigbee2MQTT, and [the platform installs on a Raspberry Pi](docs/raspberry-pi.md) with Docker Compose. The dashboard asks for the household password, and integrations run in a sandbox. Two simulated lights are controlled and renamed from the dashboard, one can be dimmed, and they are remembered across restarts. A simulated button reports short, double and long presses, and automations created from the dashboard turn lights on, off or to a brightness when it is pressed, at a time of day, or before or after sunrise or sunset at the home's location. Conditions limit them to a time window, a light's state or some days of the week. A History page lists what happened to each device and what caused it: the dashboard, an automation or the device itself.
+Status: step 8 of the [roadmap](docs/roadmap.md) done: devices come from integrations, programs of their own that the server runs, Zigbee lights, buttons and sensors work through Zigbee2MQTT, and [the platform installs on a Raspberry Pi](docs/raspberry-pi.md) with Docker Compose. The dashboard asks for the household password, and integrations run in a sandbox. Two simulated lights are controlled and renamed from the dashboard, one can be dimmed, and they are remembered across restarts. A simulated button reports short, double and long presses, and automations created from the dashboard turn lights on, off or to a brightness when it is pressed, at a time of day, or before or after sunrise or sunset at the home's location. Conditions limit them to a time window, a light's state or some days of the week. A History page lists what happened to each device and what caused it: the dashboard, an automation or the device itself.
 
 ## Run
 
@@ -30,7 +30,7 @@ The server runs every executable in the `integrations` folder, in the folder the
 
 ### Zigbee
 
-The `zigbee` integration, built with the server, brings the Zigbee lights, buttons, and contact and motion sensors that [Zigbee2MQTT](https://www.zigbee2mqtt.io) has paired. Zigbee2MQTT drives a Zigbee USB stick and talks through an MQTT broker, such as Mosquitto; [ADR 0009](docs/adr/0009-zigbee-through-zigbee2mqtt.md) says how its messages are translated.
+The `zigbee` integration, built with the server, brings the Zigbee lights, buttons, and contact, motion, temperature and humidity sensors that [Zigbee2MQTT](https://www.zigbee2mqtt.io) has paired. Zigbee2MQTT drives a Zigbee USB stick and talks through an MQTT broker, such as Mosquitto; [ADR 0009](docs/adr/0009-zigbee-through-zigbee2mqtt.md) says how its messages are translated.
 
 ```bash
 ln -sf ../target/debug/zigbee ../crates/integrations/zigbee/zigbee.permissions.json integrations/
@@ -64,6 +64,7 @@ Act on the simulated devices from outside the dashboard, once logged in with the
 curl -c session -H 'content-type: application/json' -d '{"password":"your password"}' http://127.0.0.1:8080/api/access/login
 curl -b session -H 'content-type: application/json' -d '{"type":"sense","reading":"open"}' http://127.0.0.1:8080/api/simulator/front-door
 curl -b session -H 'content-type: application/json' -d '{"type":"sense","reading":"motion"}' http://127.0.0.1:8080/api/simulator/hallway
+curl -b session -H 'content-type: application/json' -d '{"type":"measure","levels":{"temperature":26}}' http://127.0.0.1:8080/api/simulator/bedroom
 curl -b session -H 'content-type: application/json' -d '{"type":"switch_at_wall","on":true}' http://127.0.0.1:8080/api/simulator/kitchen
 curl -b session -H 'content-type: application/json' -d '{"type":"set_reachable","reachable":false}' http://127.0.0.1:8080/api/simulator/kitchen
 ```

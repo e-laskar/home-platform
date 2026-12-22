@@ -247,6 +247,17 @@ impl World {
                 let known = |(_, reading): &&(&str, &str)| *reading == trigger["reading"];
                 format!("when {sensor}{}", READINGS.iter().find(known).unwrap().0)
             }
+            "level" => format!(
+                "when {} {} {} {}",
+                name_of(&trigger["device"]),
+                trigger["measure"].as_str().unwrap(),
+                if trigger["crossing"] == "above" {
+                    "rises above"
+                } else {
+                    "falls below"
+                },
+                trigger["threshold"].as_f64().unwrap()
+            ),
             "time" => format!("at {}", trigger["at"].as_str().unwrap()),
             "sun" => {
                 let event = trigger["event"].as_str().unwrap();
@@ -424,6 +435,11 @@ impl World {
         let change = &entry["change"];
         let what = match change["type"].as_str().unwrap() {
             "press" => format!("{} press", change["press"].as_str().unwrap()),
+            "level" => format!(
+                "{} {}",
+                change["measure"].as_str().unwrap(),
+                change["value"].as_f64().unwrap()
+            ),
             "reading" => change["reading"].as_str().unwrap().to_owned(),
             _ if change["on"] == json!(false) => "off".to_owned(),
             _ if change["brightness"].is_null() => "on".to_owned(),
@@ -468,7 +484,25 @@ fn triggers_from(when: &str) -> Value {
     when.split(" or ").map(trigger_from).collect()
 }
 
+fn level_from(when: &str) -> Option<Value> {
+    let (level, threshold, crossing) = [("rises above", "above"), ("falls below", "below")]
+        .into_iter()
+        .find_map(|(crosses, crossing)| {
+            let (level, threshold) = when.split_once(crosses)?;
+            Some((level.trim(), threshold.trim(), crossing))
+        })?;
+    let (device, measure) = level.strip_prefix("when ")?.rsplit_once(' ')?;
+    let threshold: f64 = threshold.parse().ok()?;
+    Some(json!({
+        "type": "level", "device": id(device), "measure": measure,
+        "crossing": crossing, "threshold": threshold
+    }))
+}
+
 fn trigger_from(when: &str) -> Value {
+    if let Some(level) = level_from(when) {
+        return level;
+    }
     for (happens, reading) in READINGS {
         if let Some(sensor) = when.strip_suffix(happens) {
             let sensor = sensor.strip_prefix("when ").unwrap();
@@ -982,7 +1016,35 @@ async fn sensor_reports(world: &mut World, name: String, reading: String) {
     world.simulate(&name, action).await;
 }
 
-#[then(expr = "the dashboard shows no reading for {string}")]
+#[when(expr = "Zigbee2MQTT pairs a climate sensor {string}")]
+async fn zigbee_pairs_climate_sensor(world: &mut World, name: String) {
+    let zigbee = world.zigbee.as_ref().unwrap();
+    zigbee.pair(zigbee::climate_sensor(&name), id).await;
+    while world.listed(&name).is_none() {
+        world.next_update().await;
+    }
+}
+
+#[when(expr = "{string} measures a {word} of {float}")]
+async fn device_measures(world: &mut World, name: String, measure: String, value: f64) {
+    let action = json!({ "type": "measure", "levels": { measure: value } });
+    world.simulate(&name, action).await;
+}
+
+#[then(expr = "the dashboard shows no {word} for {string}")]
+async fn shown_no_level(world: &mut World, measure: String, name: String) {
+    let levels = world.device(&name)["levels"].as_object().unwrap();
+    assert_eq!(levels.get(&measure), Some(&Value::Null));
+}
+
+#[then(expr = "the dashboard shows a {word} of {float} for {string}")]
+async fn shown_level(world: &mut World, measure: String, value: f64, name: String) {
+    while world.device(&name)["levels"][&measure].as_f64() != Some(value) {
+        world.next_update().await;
+    }
+}
+
+#[then(expr = "the dashboard reads nothing yet for {string}")]
 async fn shown_no_reading(world: &mut World, name: String) {
     let sensor = world.device(&name);
     assert!(["contact", "motion"].contains(&sensor["kind"].as_str().unwrap()));

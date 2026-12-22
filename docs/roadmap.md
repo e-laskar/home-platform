@@ -11,7 +11,7 @@ Each step ends with something a user can try from the dashboard. Steps are done 
 | 5 | Integrations as separate programs | Done |
 | 6 | A first real integration, on a Raspberry Pi | Done |
 | 7 | Login and sandboxed integrations | Done |
-| 8 | Sensors | Planned |
+| 8 | Sensors | Done |
 
 ## 1. A simulated light
 
@@ -57,4 +57,4 @@ The dashboard and the API ask for a login, so the server can listen on the local
 Devices that only report. Their reports are kept in the history.
 
 1. Contact and motion sensors: whether a door is open, or something moves. A change can trigger an automation. Simulated, and through Zigbee2MQTT. Done.
-2. Temperature, humidity and battery levels.
+2. Temperature, humidity and battery levels. An automation can start when one crosses a threshold. Done.

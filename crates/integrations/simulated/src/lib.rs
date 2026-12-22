@@ -66,8 +66,18 @@ impl<W: Write> Home<'_, W> {
         let devices = [
             light("kitchen", &self.lights["kitchen"]),
             light("living-room", &self.lights["living-room"]),
-            json!({ "id": "front-door", "name": "Front door", "kind": "contact", "reading": null }),
-            json!({ "id": "hallway", "name": "Hallway", "kind": "motion", "reading": null }),
+            json!({
+                "id": "front-door", "name": "Front door", "kind": "contact", "reading": null,
+                "levels": unknown(measured_by("front-door"))
+            }),
+            json!({
+                "id": "hallway", "name": "Hallway", "kind": "motion", "reading": null,
+                "levels": unknown(measured_by("hallway"))
+            }),
+            json!({
+                "id": "bedroom", "name": "Bedroom", "kind": "climate",
+                "levels": unknown(measured_by("bedroom"))
+            }),
             json!({ "id": "hall-button", "name": "Hall button", "kind": "button" }),
         ];
         self.say(json!({ "type": "hello", "devices": devices }))
@@ -142,6 +152,18 @@ impl<W: Write> Home<'_, W> {
             let report = json!({ "type": "sensed", "device": device, "reading": reading });
             return Ok((done, Some(report)));
         }
+        let measured = action["levels"]
+            .as_object()
+            .filter(|levels| kind == "measure" && !levels.is_empty())
+            .filter(|levels| {
+                levels.iter().all(|(measure, value)| {
+                    measured_by(device).contains(&measure.as_str()) && value.is_number()
+                })
+            });
+        if let Some(levels) = measured {
+            let report = json!({ "type": "measured", "device": device, "levels": levels });
+            return Ok((done, Some(report)));
+        }
         let Some((_, light, reachable)) = self.lights.get_mut(device) else {
             return Ok(cannot());
         };
@@ -160,6 +182,21 @@ impl<W: Write> Home<'_, W> {
             _ => Ok(cannot()),
         }
     }
+}
+
+fn measured_by(device: &str) -> &'static [&'static str] {
+    match device {
+        "bedroom" => &["temperature", "humidity"],
+        "front-door" | "hallway" => &["battery"],
+        _ => &[],
+    }
+}
+
+fn unknown(measures: &[&str]) -> Value {
+    measures
+        .iter()
+        .map(|measure| ((*measure).to_owned(), Value::Null))
+        .collect()
 }
 
 fn failed(reason: &str) -> Value {

@@ -3,9 +3,11 @@ use application::{
     Announced, Announcement,
     ports::{DeviceGateway, NoResponse},
 };
-use domain::{Brightness, Command, DeviceId, LightValue, OnOff, Press, Reading, Sense};
+use domain::{
+    Brightness, Command, DeviceId, Level, LightValue, Measure, OnOff, Press, Reading, Sense,
+};
 use serde_json::json;
-use std::{fs, os::unix::fs::PermissionsExt, path::Path, time::Duration};
+use std::{collections::BTreeMap, fs, os::unix::fs::PermissionsExt, path::Path, time::Duration};
 use tempfile::TempDir;
 use tokio::{
     sync::mpsc::{UnboundedReceiver, unbounded_channel},
@@ -89,6 +91,7 @@ fn value(on_off: OnOff, percent: Option<i64>) -> LightValue {
 
 fn announced_light(device: &str, name: &str, value: LightValue) -> Report {
     Report::Announced(Announcement {
+        levels: BTreeMap::new(),
         id: id(device),
         name: name.into(),
         kind: Announced::Light(value),
@@ -97,6 +100,7 @@ fn announced_light(device: &str, name: &str, value: LightValue) -> Report {
 
 fn announced_button(device: &str, name: &str) -> Report {
     Report::Announced(Announcement {
+        levels: BTreeMap::new(),
         id: id(device),
         name: name.into(),
         kind: Announced::Button,
@@ -317,6 +321,7 @@ for message in messages(): pass
     );
     let announced = |device: &str, name: &str, sense, reading| {
         Report::Announced(Announcement {
+            levels: BTreeMap::new(),
             id: id(device),
             name: name.into(),
             kind: Announced::Sensor { sense, reading },
@@ -332,6 +337,66 @@ for message in messages(): pass
         Report::Sensed(id("door"), Reading::Closed),
         Report::Sensed(id("hallway"), Reading::Motion),
         Report::Sensed(id("hallway"), Reading::NoMotion),
+    ] {
+        assert_eq!(next(&mut reports).await, expected);
+    }
+}
+
+#[tokio::test]
+async fn levels_are_announced_with_what_is_known_and_reported() {
+    let folder = TempDir::new().unwrap();
+    install(
+        folder.path(),
+        "climate",
+        r#"send({"type": "hello", "devices": [
+    {"id": "bedroom", "name": "Bedroom", "kind": "climate", "levels": {"temperature": 21.5, "humidity": None}},
+    {"id": "odd", "name": "Odd", "kind": "climate", "levels": {"pressure": 3}},
+    {"id": "odder", "name": "Odder", "kind": "climate", "levels": {"humidity": 101}},
+    {"id": "gate", "name": "Gate", "kind": "button", "levels": {"battery": 90}}]})
+send({"type": "measured", "device": "attic", "levels": {"temperature": 1}})
+send({"type": "measured", "device": "bedroom", "levels": {"pressure": 1}})
+send({"type": "measured", "device": "bedroom", "levels": {"humidity": 101}})
+send({"type": "measured", "device": "bedroom", "levels": {"temperature": 22, "humidity": 45.5}})
+for message in messages(): pass
+"#,
+    );
+    let level = |measure, value| Level::new(measure, value).unwrap();
+    let announced = |device: &str, name: &str, kind, levels: &[(Measure, Option<Level>)]| {
+        Report::Announced(Announcement {
+            levels: levels.iter().copied().collect(),
+            id: id(device),
+            name: name.into(),
+            kind,
+        })
+    };
+
+    let (_integrations, mut reports) = started(folder.path(), QUICK);
+
+    let temperature = level(Measure::Temperature, 21.5);
+    let battery = level(Measure::Battery, 90.0);
+    for expected in [
+        announced(
+            "bedroom",
+            "Bedroom",
+            Announced::Climate,
+            &[
+                (Measure::Temperature, Some(temperature)),
+                (Measure::Humidity, None),
+            ],
+        ),
+        announced(
+            "gate",
+            "Gate",
+            Announced::Button,
+            &[(Measure::Battery, Some(battery))],
+        ),
+        Report::Measured(
+            id("bedroom"),
+            vec![
+                level(Measure::Humidity, 45.5),
+                level(Measure::Temperature, 22.0),
+            ],
+        ),
     ] {
         assert_eq!(next(&mut reports).await, expected);
     }

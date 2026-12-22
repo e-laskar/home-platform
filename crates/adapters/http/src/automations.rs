@@ -83,8 +83,9 @@ mod tests {
     use crate::testing::api_whose_storage_fails_with;
     use axum::body::to_bytes;
     use domain::{
-        Action, Automation, AutomationId, CommandRequest, Condition, Days, DeviceId, OnOff, Press,
-        Reading, SunEvent, SunOffset, TimeOfDay, TimeWindow, Trigger, Weekday,
+        Action, Automation, AutomationId, CommandRequest, Condition, Crossing, Days, DeviceId,
+        Level, Measure, OnOff, Press, Reading, SunEvent, SunOffset, TimeOfDay, TimeWindow, Trigger,
+        Weekday,
     };
     use serde_json::{Value, json};
 
@@ -175,6 +176,32 @@ mod tests {
             automation.triggers = vec![trigger];
             let mut read = dim_living_room_json();
             read["triggers"] = json!([json]);
+            let read: AutomationDto = serde_json::from_value(read).unwrap();
+            assert_eq!(Automation::try_from(read), Ok(automation.clone()));
+            let shown = SavedAutomationDto::from((AutomationId::new(7), automation));
+            assert_eq!(
+                serde_json::to_value(shown).unwrap()["triggers"],
+                json!([json])
+            );
+        }
+    }
+
+    #[test]
+    fn a_level_trigger_is_read_from_and_shown_as_json() {
+        for (crossing, name) in [(Crossing::Above, "above"), (Crossing::Below, "below")] {
+            let json = json!({
+                "type": "level", "device": "bedroom", "measure": "temperature",
+                "crossing": name, "threshold": 25.5
+            });
+            let mut automation = dim_living_room_on_long_press();
+            automation.triggers = vec![Trigger::Level {
+                device: DeviceId::new("bedroom"),
+                crossing,
+                threshold: Level::new(Measure::Temperature, 25.5).unwrap(),
+            }];
+            let mut read = dim_living_room_json();
+            read["triggers"] = json!([json]);
+
             let read: AutomationDto = serde_json::from_value(read).unwrap();
             assert_eq!(Automation::try_from(read), Ok(automation.clone()));
             let shown = SavedAutomationDto::from((AutomationId::new(7), automation));
@@ -342,6 +369,16 @@ mod tests {
             (
                 json!({ "type": "sun", "event": "sunset", "offsetMinutes": 721 }),
                 "An offset must be between -720 and 720 minutes",
+            ),
+            (
+                json!({ "type": "level", "device": "bedroom", "measure": "humidity",
+                        "crossing": "above", "threshold": 101 }),
+                "A humidity must be between 0% and 100%",
+            ),
+            (
+                json!({ "type": "level", "device": "bedroom", "measure": "pressure",
+                        "crossing": "above", "threshold": 1 }),
+                "Unknown measure pressure",
             ),
         ];
 

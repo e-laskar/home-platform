@@ -171,9 +171,19 @@ async fn it_lists_devices_and_serves_the_dashboard() {
     assert_eq!(
         devices,
         json!([
-            { "id": "front-door", "name": "Front door", "kind": "contact", "lastReading": null },
+            {
+                "id": "bedroom", "name": "Bedroom", "kind": "climate",
+                "levels": { "temperature": null, "humidity": null }
+            },
+            {
+                "id": "front-door", "name": "Front door", "kind": "contact", "lastReading": null,
+                "levels": { "battery": null }
+            },
             { "id": "hall-button", "name": "Hall button", "kind": "button", "lastPress": null },
-            { "id": "hallway", "name": "Hallway", "kind": "motion", "lastReading": null },
+            {
+                "id": "hallway", "name": "Hallway", "kind": "motion", "lastReading": null,
+                "levels": { "battery": null }
+            },
             { "id": "kitchen", "name": "Kitchen", "kind": "light", "on": false, "brightness": null, "reportedAt": null },
             { "id": "living-room", "name": "Living room", "kind": "light", "on": false, "brightness": 100, "reportedAt": null }
         ])

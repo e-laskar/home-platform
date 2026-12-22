@@ -1,9 +1,9 @@
 use crate::{
-    failed, lock, millis_since_epoch, press_from, press_name, reading_from, reading_name,
-    time_from, unknown, unreadable,
+    failed, level_from, lock, measure_from, millis_since_epoch, press_from, press_name,
+    reading_from, reading_name, time_from, unknown, unreadable,
 };
 use application::ports::{History, HistoryQuery, StorageFailed};
-use domain::{AutomationId, Brightness, Cause, Change, DeviceId, Entry, LightValue, OnOff};
+use domain::{AutomationId, Brightness, Cause, Change, DeviceId, Entry, Level, LightValue, OnOff};
 use rusqlite::{Connection, Row, params};
 use std::{
     sync::{Arc, Mutex},
@@ -21,6 +21,10 @@ impl SqliteHistory {
 impl History for SqliteHistory {
     fn record(&self, entry: Entry) -> Result<(), StorageFailed> {
         let at = millis_since_epoch(entry.at)?;
+        let level = match entry.change {
+            Change::Level(level) => Some(level),
+            _ => None,
+        };
         let (kind, is_on, brightness, press, reading) = match entry.change {
             Change::Light(value) => (
                 "light",
@@ -31,6 +35,7 @@ impl History for SqliteHistory {
             ),
             Change::Press(press) => ("press", None, None, Some(press_name(press)), None),
             Change::Reading(reading) => ("reading", None, None, None, Some(reading_name(reading))),
+            Change::Level(_) => ("level", None, None, None, None),
         };
         let (cause, automation, automation_name) = match &entry.cause {
             Cause::Dashboard => ("dashboard", None, None),
@@ -42,8 +47,8 @@ impl History for SqliteHistory {
         lock(&self.0)
             .execute(
                 "INSERT INTO history (device, at_ms, kind, is_on, brightness, press, cause,
-                                      automation, automation_name, reading)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                                      automation, automation_name, reading, measure, level)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
                 params![
                     entry.device.as_str(),
                     at,
@@ -54,7 +59,9 @@ impl History for SqliteHistory {
                     cause,
                     automation,
                     automation_name,
-                    reading
+                    reading,
+                    level.map(|level| level.measure().name()),
+                    level.map(Level::tenths)
                 ],
             )
             .map_err(failed)?;
@@ -66,7 +73,7 @@ impl History for SqliteHistory {
         let mut statement = connection
             .prepare(
                 "SELECT id, device, at_ms, kind, is_on, brightness, press, cause, automation,
-                        automation_name, reading
+                        automation_name, reading, measure, level
                  FROM history
                  WHERE (?1 IS NULL OR device = ?1) AND (?2 IS NULL OR id < ?2)
                  ORDER BY id DESC
@@ -105,6 +112,10 @@ fn entry_from(row: &Row) -> rusqlite::Result<(u64, Entry)> {
         }
         "press" => Change::Press(press_from(6, &row.get::<_, String>(6)?)?),
         "reading" => Change::Reading(reading_from(10, &row.get::<_, String>(10)?)?),
+        "level" => {
+            let measure = measure_from(11, &row.get::<_, String>(11)?)?;
+            Change::Level(level_from(12, measure, row.get(12)?)?)
+        }
         kind => return Err(unknown(3, "change", kind)),
     };
     let cause = match row.get::<_, String>(7)?.as_str() {
@@ -130,7 +141,8 @@ mod tests {
     use super::*;
     use crate::SqliteDevices;
     use domain::{
-        AutomationId, Brightness, Cause, Change, DeviceId, LightValue, OnOff, Press, Reading,
+        AutomationId, Brightness, Cause, Change, DeviceId, Level, LightValue, Measure, OnOff,
+        Press, Reading,
     };
     use std::time::{Duration, UNIX_EPOCH};
     use tempfile::TempDir;
@@ -202,6 +214,10 @@ mod tests {
                 change: Change::Reading(Reading::NoMotion),
                 ..pressed(7_000, Press::Long)
             },
+            Entry {
+                change: Change::Level(Level::new(Measure::Temperature, -3.5).unwrap()),
+                ..pressed(8_000, Press::Long)
+            },
         ];
         let history = SqliteDevices::open(&path).unwrap().history();
         for entry in entries.clone() {
@@ -212,7 +228,7 @@ mod tests {
         let history = SqliteDevices::open(&path).unwrap().history();
         let latest = history.latest(&everything(10)).unwrap();
         let ids: Vec<_> = latest.iter().map(|(id, _)| *id).collect();
-        assert_eq!(ids, [7, 6, 5, 4, 3, 2, 1]);
+        assert_eq!(ids, [8, 7, 6, 5, 4, 3, 2, 1]);
         let mut newest_first = entries.to_vec();
         newest_first.reverse();
         assert_eq!(kept(&history, &everything(10)), newest_first);

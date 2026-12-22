@@ -59,6 +59,12 @@ pub fn sensor(name: &str, reports: &str) -> (String, Value, Value) {
     (name.to_owned(), exposes, json!({ "battery": 90 }))
 }
 
+pub fn climate_sensor(name: &str) -> (String, Value, Value) {
+    let measured = ["battery", "temperature", "humidity"]
+        .map(|level| json!({ "type": "numeric", "name": level, "property": level }));
+    (name.to_owned(), json!(measured), json!({}))
+}
+
 fn bridge_devices(paired: &[Paired]) -> Value {
     let coordinator = json!({
         "ieee_address": "0x00124b0000000000", "friendly_name": "Coordinator",

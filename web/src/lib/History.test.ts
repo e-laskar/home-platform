@@ -280,3 +280,21 @@ test('the history tells what sensors reported', async () => {
 		`${shownAt(4)} front-door stopped detecting motion`
 	]);
 });
+
+test('the history tells the levels devices measured', async () => {
+	const measured = (id: number, measure: string, value: number) => ({
+		...entries[1],
+		id,
+		device: 'bedroom',
+		change: { type: 'level', measure, value }
+	});
+	historyAnswers([measured(3, 'temperature', 21.5), measured(2, 'humidity', 45), measured(1, 'battery', 85)]);
+
+	await openHistory();
+
+	expect(lines()).toEqual([
+		`${shownAt(4)} bedroom temperature at 21.5 °C`,
+		`${shownAt(4)} bedroom humidity at 45%`,
+		`${shownAt(4)} bedroom battery at 85%`
+	]);
+});

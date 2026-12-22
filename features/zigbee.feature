@@ -42,11 +42,24 @@ Feature: Zigbee devices through Zigbee2MQTT
   Scenario: Zigbee sensors run automations from their first report
     Given Zigbee2MQTT has paired a dimmable light "Desk lamp" that is on at 60% and a button "Remote"
     When Zigbee2MQTT pairs a contact sensor "Gate" and a motion sensor "Porch motion"
-    Then the dashboard shows no reading for "Gate"
-    And the dashboard shows no reading for "Porch motion"
+    Then the dashboard reads nothing yet for "Gate"
+    And the dashboard reads nothing yet for "Porch motion"
     When I add the automation "when Gate opens, turn off Desk lamp"
     And Zigbee2MQTT reports "Porch motion" as {"occupancy": true}
     And Zigbee2MQTT reports "Gate" as {"contact": false}
     Then the dashboard shows "Gate" reads open
     And the dashboard shows "Porch motion" reads motion
     And the dashboard shows "Desk lamp" as off
+
+  Scenario: Zigbee devices tell their levels
+    Given Zigbee2MQTT has paired a dimmable light "Desk lamp" that is on at 60% and a button "Remote"
+    When Zigbee2MQTT pairs a climate sensor "Cellar"
+    Then the dashboard shows no temperature for "Cellar"
+    And the dashboard shows no battery for "Remote"
+    When Zigbee2MQTT reports "Cellar" as {"temperature": 12.34, "humidity": 71.2, "battery": 80}
+    Then the dashboard shows a temperature of 12.3 for "Cellar"
+    And the dashboard shows a humidity of 71.2 for "Cellar"
+    And the dashboard shows a battery of 80 for "Cellar"
+    When "Remote" sends the action "double"
+    Then the dashboard shows a battery of 90 for "Remote"
+    And the dashboard shows the last press of "Remote" as double

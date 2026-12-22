@@ -1,4 +1,4 @@
-use crate::{AutomationId, DeviceId, Event, LightValue, Press, Reading};
+use crate::{AutomationId, DeviceId, Event, Level, LightValue, Press, Reading};
 use std::{
     fmt,
     time::{Duration, SystemTime},
@@ -16,6 +16,7 @@ pub enum Change {
     Light(LightValue),
     Press(Press),
     Reading(Reading),
+    Level(Level),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +39,12 @@ impl Entry {
             Event::Sensed { device, sensed } => {
                 (device, sensed.at, Change::Reading(sensed.reading))
             }
+            Event::Measured {
+                device,
+                level,
+                at,
+                notable: true,
+            } => (device, *at, Change::Level(*level)),
             _ => return None,
         };
         Some(Self {
@@ -87,12 +94,38 @@ impl Retention {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Brightness, OnOff, Pressed, Reading, Sensed, State};
+    use crate::{Brightness, Measure, OnOff, Pressed, Reading, Sensed, State};
 
     const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
     fn at(seconds: u64) -> SystemTime {
         SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
+    }
+
+    #[test]
+    fn only_a_notable_level_makes_an_entry() {
+        let device = DeviceId::new("bedroom");
+        let level = Level::new(Measure::Temperature, 21.5).unwrap();
+        let entry = |notable| {
+            let event = Event::Measured {
+                device: device.clone(),
+                level,
+                at: at(100),
+                notable,
+            };
+            Entry::of(&event, Cause::Device)
+        };
+
+        assert_eq!(entry(false), None);
+        assert_eq!(
+            entry(true),
+            Some(Entry {
+                device: device.clone(),
+                at: at(100),
+                change: Change::Level(level),
+                cause: Cause::Device,
+            })
+        );
     }
 
     #[test]
