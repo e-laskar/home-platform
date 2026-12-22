@@ -3,10 +3,12 @@
 mod automations;
 mod conditions;
 mod history;
+mod keys;
 mod place;
 
 pub use automations::SqliteAutomations;
 pub use history::SqliteHistory;
+pub use keys::SqliteKeys;
 pub use place::SqlitePlace;
 
 use application::ports::{DeviceRepository, StorageFailed};
@@ -19,7 +21,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-const SCHEMA_CHANGES: [&str; 6] = [
+const SCHEMA_CHANGES: [&str; 7] = [
     "CREATE TABLE devices (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -98,6 +100,14 @@ const SCHEMA_CHANGES: [&str; 6] = [
     ) STRICT;
     CREATE INDEX history_of_a_device ON history (device, id);
     CREATE INDEX history_by_age ON history (at_ms);",
+    "CREATE TABLE password (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        hash TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE sessions (
+        digest TEXT PRIMARY KEY,
+        started_at_ms INTEGER NOT NULL
+    ) STRICT;",
 ];
 
 const COLUMNS: &str = "id, name, is_on, brightness, reported_at_ms, kind, last_press";
@@ -120,6 +130,10 @@ impl SqliteDevices {
 
     pub fn place(&self) -> SqlitePlace {
         SqlitePlace::sharing(self.0.clone())
+    }
+
+    pub fn keys(&self) -> SqliteKeys {
+        SqliteKeys::sharing(self.0.clone())
     }
 
     pub fn history(&self) -> SqliteHistory {
@@ -429,7 +443,7 @@ mod tests {
         let path = folder.path().join("home.db");
         drop(database(&folder));
         let newer = Connection::open(&path).unwrap();
-        newer.pragma_update(None, "user_version", 7).unwrap();
+        newer.pragma_update(None, "user_version", 8).unwrap();
         drop(newer);
 
         let Err(StorageFailed(reason)) = SqliteDevices::open(&path) else {
@@ -437,7 +451,7 @@ mod tests {
         };
 
         let expected =
-            "the database comes from a newer version (schema 7, this version knows up to 6)";
+            "the database comes from a newer version (schema 8, this version knows up to 7)";
         assert_eq!(reason, expected);
     }
 

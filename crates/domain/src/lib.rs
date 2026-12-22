@@ -1,5 +1,6 @@
 //! Business rules. No I/O and no dependency on other project crates.
 
+mod access;
 mod automation;
 mod button;
 mod command;
@@ -11,6 +12,7 @@ mod light;
 mod sun;
 mod time;
 
+pub use access::{InvalidPassword, Password, SESSION_LIFETIME, session_is_open};
 pub use automation::{Action, Automation, AutomationId, AutomationRefusal, Trigger};
 pub use button::{Press, Pressed};
 pub use command::{Command, CommandRequest, Refusal};

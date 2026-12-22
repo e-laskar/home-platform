@@ -77,3 +77,20 @@ pub trait PlaceRepository: Send + Sync {
 pub trait Calendar: Send + Sync {
     fn local_moment(&self, time_zone: Option<&str>, at: SystemTime) -> Option<LocalMoment>;
 }
+
+pub trait Keys: Send + Sync {
+    fn password_hash(&self) -> Result<Option<String>, StorageFailed>;
+    fn keep_first_password(&self, hash: &str) -> Result<bool, StorageFailed>;
+    fn start_session(&self, digest: &str, started_at: SystemTime) -> Result<(), StorageFailed>;
+    fn session_started(&self, digest: &str) -> Result<Option<SystemTime>, StorageFailed>;
+    fn end_session(&self, digest: &str) -> Result<(), StorageFailed>;
+    fn end_all_sessions(&self) -> Result<(), StorageFailed>;
+    fn forget_password(&self) -> Result<(), StorageFailed>;
+}
+
+pub trait Secrets: Send + Sync {
+    fn hash(&self, password: &str) -> String;
+    fn matches(&self, password: &str, hash: &str) -> bool;
+    fn new_token(&self) -> String;
+    fn digest(&self, token: &str) -> String;
+}

@@ -21,6 +21,7 @@ adapter-http = { path = "crates/adapters/http" }
 adapter-integrations = { path = "crates/adapters/integrations" }
 simulated-integration = { path = "crates/integrations/simulated" }
 zigbee-integration = { path = "crates/integrations/zigbee" }
+adapter-secrets = { path = "crates/adapters/secrets" }
 adapter-sqlite = { path = "crates/adapters/sqlite" }
 axum = { version = "0.8", features = ["ws"] }
 jiff = { version = "1", features = ["tzdb-bundle-always"] }
@@ -32,6 +33,12 @@ tower-http = { version = "0.7", features = ["fs"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
 
 [profile.mutants]
 inherits = "test"
