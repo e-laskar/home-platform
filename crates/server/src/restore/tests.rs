@@ -351,3 +351,22 @@ fn refusals_say_what_to_do() {
         "The backup could not be restored: cannot restore x"
     );
 }
+
+#[test]
+fn a_journal_that_cannot_be_removed_stops_the_restore() {
+    let Homes {
+        backup,
+        home,
+        _folder,
+    } = homes();
+    let journal = home.database.with_file_name("home.db-wal");
+    fs::create_dir_all(journal.join("not a journal")).unwrap();
+    match restore(&home, &backup) {
+        Err(RestoreRefused::Failed(reason)) => {
+            let expected = format!("cannot remove {}: ", journal.display());
+            assert!(reason.starts_with(&expected), "{reason}");
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(!home.database.exists());
+}
