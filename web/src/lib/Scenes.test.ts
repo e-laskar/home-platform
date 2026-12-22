@@ -214,3 +214,11 @@ test('scenes wait for the connection', async () => {
 	const all = [...names, 'Save scene'];
 	expect(all.map((name) => button(name).disabled)).toEqual(all.map(() => true));
 });
+
+test('saving a scene does not reload the page', async () => {
+	succeeds();
+	render(Dashboard);
+	await serverShows(evening);
+	await fireEvent.click(button('Edit scene Evening'));
+	expect(await fireEvent.submit(nameField()!.form!)).toBe(false);
+});
