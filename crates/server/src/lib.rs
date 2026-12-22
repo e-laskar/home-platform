@@ -17,7 +17,7 @@ use domain::{
     Brightness, Device, DeviceId, InvalidRetention, Kind, LightValue, OnOff, Press, Retention,
     State,
 };
-use std::{path::Path, sync::Arc, thread, time::SystemTime};
+use std::{path::PathBuf, sync::Arc, thread, time::SystemTime};
 use tokio::runtime::Handle;
 
 struct SystemClock;
@@ -35,12 +35,16 @@ pub fn retention_from(days: Option<&str>) -> Result<Retention, InvalidRetention>
     }
 }
 
-pub fn app(
-    dashboard: &Path,
-    database: &Path,
-    retention: Retention,
-) -> Result<Router, StorageFailed> {
-    let devices = SqliteDevices::open(database)?;
+pub struct Settings {
+    pub dashboard: PathBuf,
+    pub database: PathBuf,
+    pub integrations: PathBuf,
+    pub retention: Retention,
+}
+
+pub fn app(settings: &Settings) -> Result<Router, StorageFailed> {
+    let retention = settings.retention;
+    let devices = SqliteDevices::open(&settings.database)?;
     for device in simulated_devices() {
         if devices.find(device.id())?.is_none() {
             devices.save(device)?;
@@ -92,11 +96,13 @@ pub fn app(
         }
     });
 
-    Ok(adapter_http::router(home.clone(), feed, dashboard)
-        .merge(simulator::router(simulated, home, retention))
-        .layer(axum::middleware::from_fn(
-            adapter_http::refuse_other_websites,
-        )))
+    Ok(
+        adapter_http::router(home.clone(), feed, &settings.dashboard)
+            .merge(simulator::router(simulated, home, retention))
+            .layer(axum::middleware::from_fn(
+                adapter_http::refuse_other_websites,
+            )),
+    )
 }
 
 async fn run_automations(home: Arc<Home>, button: DeviceId, press: Press) {
@@ -164,12 +170,13 @@ mod tests {
             .save(living_room.clone())
             .unwrap();
 
-        let _app = app(
-            Path::new("no-dashboard-files"),
-            &database,
-            Retention::DEFAULT,
-        )
-        .unwrap();
+        let settings = Settings {
+            dashboard: PathBuf::from("no-dashboard-files"),
+            database: database.clone(),
+            integrations: folder.path().join("no-integrations"),
+            retention: Retention::DEFAULT,
+        };
+        let _app = app(&settings).unwrap();
 
         let stored = SqliteDevices::open(&database).unwrap().all().unwrap();
         let ids: Vec<_> = stored.iter().map(|device| device.id().as_str()).collect();
