@@ -1,6 +1,9 @@
 //! Runs the Gherkin scenarios against the real server, through its public API.
 //! "The dashboard" is a client of the live feed, exactly like the web page.
 
+#[path = "acceptance/zigbee.rs"]
+mod zigbee;
+
 use cucumber::{World as _, given, then, when};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
@@ -34,6 +37,7 @@ struct World {
     automation: Option<u64>,
     automation_sentence: String,
     with_porch: bool,
+    zigbee: Option<zigbee::FakeZigbee2Mqtt>,
 }
 
 fn install(folder: &Path, name: &str, program: &Path) {
@@ -61,6 +65,18 @@ impl World {
                 "/../../testing/integrations/porch"
             );
             install(&integrations, "porch", Path::new(porch));
+        }
+        if let Some(zigbee) = &self.zigbee {
+            let script = integrations.join("zigbee");
+            let program = env!("CARGO_BIN_EXE_zigbee");
+            let port = zigbee.port;
+            fs::write(
+                &script,
+                format!("#!/bin/sh\nHOME_PLATFORM_MQTT=mqtt://127.0.0.1:{port} exec {program}\n"),
+            )
+            .unwrap();
+            fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+                .unwrap();
         }
         let settings = server::Settings {
             dashboard: PathBuf::from("no-dashboard-files"),
@@ -301,6 +317,16 @@ impl World {
         entries.iter().map(|entry| self.told(entry)).collect()
     }
 
+    async fn wait_for_history(&self, device: Option<&str>, expected: Vec<Vec<String>>) {
+        let mut shown = self.history_shown(device).await;
+        let deadline = tokio::time::Instant::now() + PATIENCE;
+        while shown != expected && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            shown = self.history_shown(device).await;
+        }
+        assert_eq!(shown, expected);
+    }
+
     fn told(&self, entry: &Value) -> Vec<String> {
         let devices = self.shown["devices"].as_array().unwrap();
         let device = devices
@@ -420,12 +446,20 @@ async fn turn_on(world: &mut World, name: String) {
 async fn switched_on_at_the_wall(world: &mut World, name: String) {
     let action = json!({ "type": "switch_at_wall", "on": true });
     world.simulate(&name, action).await;
+    world.next_update().await;
+    while !world.shows(&name, "on") {
+        world.next_update().await;
+    }
 }
 
 #[when(expr = "{string} is switched off at the wall")]
 async fn switched_off_at_the_wall(world: &mut World, name: String) {
     let action = json!({ "type": "switch_at_wall", "on": false });
     world.simulate(&name, action).await;
+    world.next_update().await;
+    while !world.shows(&name, "off") {
+        world.next_update().await;
+    }
 }
 
 #[then(expr = "the dashboard shows {string} as on")]
@@ -602,6 +636,48 @@ async fn porch_integration_installed(world: &mut World) {
 #[when(expr = "the porch integration pairs a light {string}")]
 async fn porch_integration_pairs(world: &mut World, _name: String) {
     world.simulate("Porch", json!({ "type": "pair" })).await;
+}
+
+#[given(
+    expr = "Zigbee2MQTT has paired a dimmable light {string} that is on at {int}% and a button {string}"
+)]
+async fn zigbee_paired(world: &mut World, light: String, percent: u32, button: String) {
+    let brightness = (percent * 254 + 50) / 100;
+    let state = json!({ "state": "ON", "brightness": brightness, "linkquality": 80 });
+    let devices = vec![zigbee::light(&light, state), zigbee::button(&button)];
+    world.zigbee = Some(zigbee::FakeZigbee2Mqtt::start(devices, id).await);
+    world.start_server().await;
+    world.open_dashboard().await;
+    while world.listed(&light).is_none() || world.listed(&button).is_none() {
+        world.next_update().await;
+    }
+}
+
+#[when(expr = "Zigbee2MQTT reports {string} as off")]
+async fn zigbee_reports_off(world: &mut World, name: String) {
+    world
+        .zigbee
+        .as_ref()
+        .unwrap()
+        .report(&name, json!({ "state": "OFF" }))
+        .await;
+}
+
+#[when(expr = "{string} sends the action {string}")]
+async fn zigbee_action(world: &mut World, name: String, action: String) {
+    world.zigbee.as_ref().unwrap().act(&name, &action).await;
+}
+
+#[when(expr = "Zigbee2MQTT says {string} is offline")]
+async fn zigbee_offline(world: &mut World, name: String) {
+    world.zigbee.as_ref().unwrap().go_offline(&name).await;
+}
+
+#[when(expr = "Zigbee2MQTT pairs a light {string} that is off")]
+async fn zigbee_pairs(world: &mut World, name: String) {
+    let state = json!({ "state": "OFF", "brightness": 254 });
+    let zigbee = world.zigbee.as_ref().unwrap();
+    zigbee.pair(zigbee::light(&name, state), id).await;
 }
 
 #[when("the porch integration stops")]
@@ -781,12 +857,12 @@ async fn clock_runs(world: &mut World, from: String, to: String, date: String) {
 
 #[then(expr = "the history shows, newest first:")]
 async fn history_shows(world: &mut World, step: &cucumber::gherkin::Step) {
-    assert_eq!(world.history_shown(None).await, rows_of(step));
+    world.wait_for_history(None, rows_of(step)).await;
 }
 
 #[then(expr = "the history of {string} shows, newest first:")]
 async fn history_of_shows(world: &mut World, name: String, step: &cucumber::gherkin::Step) {
-    assert_eq!(world.history_shown(Some(&name)).await, rows_of(step));
+    world.wait_for_history(Some(&name), rows_of(step)).await;
 }
 
 #[then("the history is empty")]

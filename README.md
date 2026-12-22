@@ -2,7 +2,7 @@
 
 Local-first home automation. It runs on your own server or Raspberry Pi and sends nothing to the cloud.
 
-Status: step 5 of the [roadmap](docs/roadmap.md) done: devices come from integrations, programs of their own that the server runs; step 6, a first real integration on a Raspberry Pi, comes next. Two simulated lights are controlled and renamed from the dashboard, one can be dimmed, and they are remembered across restarts. A simulated button reports short, double and long presses, and automations created from the dashboard turn lights on, off or to a brightness when it is pressed, at a time of day, or before or after sunrise or sunset at the home's location. Conditions limit them to a time window, a light's state or some days of the week. A History page lists what happened to each device and what caused it: the dashboard, an automation or the device itself.
+Status: step 5 of the [roadmap](docs/roadmap.md) done: devices come from integrations, programs of their own that the server runs; step 6, a first real integration on a Raspberry Pi, in progress: Zigbee lights and buttons work through Zigbee2MQTT, and installing on a Raspberry Pi comes next. Two simulated lights are controlled and renamed from the dashboard, one can be dimmed, and they are remembered across restarts. A simulated button reports short, double and long presses, and automations created from the dashboard turn lights on, off or to a brightness when it is pressed, at a time of day, or before or after sunrise or sunset at the home's location. Conditions limit them to a time window, a light's state or some days of the week. A History page lists what happened to each device and what caused it: the dashboard, an automation or the device itself.
 
 ## Run
 
@@ -25,6 +25,20 @@ Devices are kept in `home-platform.db`, in the folder the server starts from. `H
 The history is kept for 30 days, so the SD card of a Raspberry Pi does not fill up. `HOME_PLATFORM_HISTORY_DAYS` sets between 1 and 3650 days.
 
 The server runs every executable in the `integrations` folder, in the folder the server starts from, or in the folder `HOME_PLATFORM_INTEGRATIONS` names. An integration brings devices to the home, and can be written in any language: [the integration protocol](docs/integration-protocol.md) says what it reads and writes. [`testing/integrations/porch`](testing/integrations/porch) is a small one in Python.
+
+### Zigbee
+
+The `zigbee` integration, built with the server, brings the Zigbee lights and buttons that [Zigbee2MQTT](https://www.zigbee2mqtt.io) has paired. Zigbee2MQTT drives a Zigbee USB stick and talks through an MQTT broker, such as Mosquitto; [ADR 0009](docs/adr/0009-zigbee-through-zigbee2mqtt.md) says how its messages are translated.
+
+```bash
+ln -sf ../target/debug/zigbee integrations/
+HOME_PLATFORM_MQTT=mqtt://localhost:1883 cargo run -p server
+```
+
+- `HOME_PLATFORM_MQTT` is the broker, `mqtt://localhost:1883` by default.
+- `HOME_PLATFORM_ZIGBEE2MQTT_TOPIC` is the base topic of Zigbee2MQTT, `zigbee2mqtt` by default.
+- Turn on `availability` in the configuration of Zigbee2MQTT, so a light that is unplugged fails its commands at once instead of after 5 seconds.
+- A device is named in the home as in Zigbee2MQTT when it first appears, and keeps its id, its IEEE address, when renamed there.
 
 Each integration runs in a folder of its own under `integration-data`, next to the database, where it can keep what it needs. The simulated integration keeps the state of its lights there.
 
@@ -68,8 +82,8 @@ CI mutates the changed Rust lines of each pull request, all Rust code on `main`,
 - `crates/domain`: business rules, no I/O
 - `crates/application`: use cases and ports
 - `crates/adapters`: HTTP, SQLite storage, integrations
-- `crates/integrations`: integrations, such as the simulated lights and button
-- `crates/server`: wires everything into the `server` binary, and builds the `simulated` integration
+- `crates/integrations`: integrations, the simulated lights and button, and Zigbee through Zigbee2MQTT
+- `crates/server`: wires everything into the `server` binary, and builds the `simulated` and `zigbee` integrations
 - `web`: Svelte dashboard
 - `docs`: [glossary](docs/glossary.md) and decision records
 
