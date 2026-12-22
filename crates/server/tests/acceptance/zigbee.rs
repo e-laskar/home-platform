@@ -43,6 +43,17 @@ pub fn light(name: &str, state: Value) -> (String, Value, Value) {
     (name.to_owned(), exposes, state)
 }
 
+/// A light with white tones, in mireds as Zigbee2MQTT tells them: the coolest is the fewest.
+pub fn white_light(name: &str, coolest: u32, warmest: u32, state: Value) -> (String, Value, Value) {
+    let features = json!([
+        { "type": "binary", "name": "state", "property": "state", "value_on": "ON", "value_off": "OFF" },
+        { "type": "numeric", "name": "brightness", "property": "brightness", "value_min": 0, "value_max": 254 },
+        { "type": "numeric", "name": "color_temp", "property": "color_temp", "unit": "mired", "value_min": coolest, "value_max": warmest }
+    ]);
+    let exposes = json!([{ "type": "light", "features": features }]);
+    (name.to_owned(), exposes, state)
+}
+
 pub fn button(name: &str) -> (String, Value, Value) {
     let exposes = json!([
         { "type": "enum", "name": "action", "property": "action", "values": ["single", "double", "hold"] },

@@ -421,6 +421,19 @@ impl World {
         device["lastPress"].clone()
     }
 
+    /// Whether the light is on at this color temperature, and at this brightness if given.
+    fn shows_white(&self, name: &str, percent: Option<i64>, kelvin: i64) -> bool {
+        let device = self.device(name);
+        self.shows(name, "on")
+            && percent.is_none_or(|percent| device["brightness"] == json!(percent))
+            && device["white"]["kelvin"] == json!(kelvin)
+    }
+
+    fn white_tones(&self, name: &str) -> (Value, Value) {
+        let white = &self.device(name)["white"];
+        (white["warmest"].clone(), white["coolest"].clone())
+    }
+
     fn shows_on_at(&self, name: &str, percent: i64) -> bool {
         self.shows(name, "on") && self.device(name)["brightness"] == json!(percent)
     }
@@ -690,6 +703,10 @@ fn spoken(command: &Value, devices: &str) -> String {
             "set {devices} to {} °C",
             command["target"].as_f64().unwrap()
         ),
+        "set_color_temperature" => match command["percent"].as_i64() {
+            Some(percent) => format!("set {devices} to {percent}% at {} K", command["kelvin"]),
+            None => format!("set {devices} to {} K", command["kelvin"]),
+        },
         other => panic!("unexpected command {other}"),
     }
 }
@@ -707,6 +724,18 @@ fn command_from(words: &str) -> (&str, Value) {
         let (cover, percent) = rest.split_once(" to ").unwrap();
         let percent: i64 = percent.trim_end_matches('%').parse().unwrap();
         (cover, json!({ "type": "set_position", "percent": percent }))
+    } else if let Some(rest) = words.strip_suffix(" K") {
+        let (light, setting) = rest["set ".len()..].split_once(" to ").unwrap();
+        let (percent, kelvin) = match setting.split_once("% at ") {
+            Some((percent, kelvin)) => (Some(percent.parse::<i64>().unwrap()), kelvin),
+            None => (None, setting),
+        };
+        let kelvin: i64 = kelvin.parse().unwrap();
+        let mut command = json!({ "type": "set_color_temperature", "kelvin": kelvin });
+        if let Some(percent) = percent {
+            command["percent"] = json!(percent);
+        }
+        (light, command)
     } else if let Some(rest) = words.strip_suffix(" °C") {
         let (thermostat, target) = rest["set ".len()..].split_once(" to ").unwrap();
         let target: f64 = target.parse().unwrap();
@@ -834,6 +863,60 @@ async fn dimmable_light_is_on(world: &mut World, name: String, percent: i64) {
 #[given(expr = "a simulated light {string} that only turns on and off")]
 async fn light_only_turns_on_and_off(world: &mut World, _name: String) {
     world.start_server().await;
+}
+
+#[given(
+    expr = "a simulated light {string} with white tones from {int} K to {int} K, on at {int}% and {int} K"
+)]
+async fn white_light_is_on(
+    world: &mut World,
+    name: String,
+    warmest: i64,
+    coolest: i64,
+    percent: i64,
+    kelvin: i64,
+) {
+    light_is_off(world, name.clone()).await;
+    switched_on_at_the_wall(world, name.clone()).await;
+    shown_white(world, name.clone(), percent, kelvin).await;
+    assert_eq!(world.white_tones(&name), (json!(warmest), json!(coolest)));
+}
+
+#[given(expr = "a simulated light {string} with white tones from {int} K to {int} K, off")]
+async fn white_light_is_off(world: &mut World, name: String, warmest: i64, coolest: i64) {
+    light_is_off(world, name.clone()).await;
+    assert_eq!(world.white_tones(&name), (json!(warmest), json!(coolest)));
+}
+
+#[when(expr = "I set the color temperature of {string} to {int} K")]
+async fn set_color_temperature(world: &mut World, name: String, kelvin: i64) {
+    let command = json!({ "type": "set_color_temperature", "kelvin": kelvin });
+    world.command(&name, command).await;
+}
+
+#[then(expr = "the dashboard shows {string} as on at {int}% and {int} K")]
+async fn shown_white(world: &mut World, name: String, percent: i64, kelvin: i64) {
+    while !world.shows_white(&name, Some(percent), kelvin) {
+        world.next_update().await;
+    }
+}
+
+#[then(expr = "the dashboard shows {string} as on and {int} K")]
+async fn shown_white_at_any_brightness(world: &mut World, name: String, kelvin: i64) {
+    while !world.shows_white(&name, None, kelvin) {
+        world.next_update().await;
+    }
+}
+
+#[then(expr = "the dashboard still shows {string} as on at {int}% and {int} K")]
+async fn still_shown_white(world: &mut World, name: String, percent: i64, kelvin: i64) {
+    world.expect_no_update().await;
+    assert!(world.shows_white(&name, Some(percent), kelvin));
+}
+
+#[then(expr = "the dashboard offers no color temperature control for {string}")]
+async fn no_color_temperature_control(world: &mut World, name: String) {
+    assert_eq!(world.device(&name).get("white"), Some(&Value::Null));
 }
 
 #[when("I open the dashboard")]
@@ -1259,6 +1342,27 @@ async fn zigbee_paired(world: &mut World, light: String, percent: u32, button: S
     while world.listed(&light).is_none() || world.listed(&button).is_none() {
         world.next_update().await;
     }
+}
+
+#[given(
+    expr = "Zigbee2MQTT has paired a light {string} with white tones from {int} K to {int} K, on at {int}% and {int} K"
+)]
+async fn zigbee_paired_white(
+    world: &mut World,
+    light: String,
+    warmest: u32,
+    coolest: u32,
+    percent: u32,
+    kelvin: u32,
+) {
+    let brightness = (percent * 254 + 50) / 100;
+    let mired = |kelvin: u32| (1_000_000 + kelvin / 2) / kelvin;
+    let state = json!({ "state": "ON", "brightness": brightness, "color_temp": mired(kelvin) });
+    let device = zigbee::white_light(&light, mired(coolest), mired(warmest), state);
+    world.zigbee = Some(zigbee::FakeZigbee2Mqtt::start(vec![device], id).await);
+    world.start_server().await;
+    world.open_dashboard().await;
+    shown_white(world, light, i64::from(percent), i64::from(kelvin)).await;
 }
 
 #[when(expr = "Zigbee2MQTT reports {string} as off")]
