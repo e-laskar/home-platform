@@ -1,6 +1,6 @@
 use crate::{
-    Brightness, Command, CommandRequest, Event, Level, LightValue, Measure, Pressed, Reading,
-    Refusal, Sense, Sensed,
+    Brightness, Command, CommandRequest, Event, Level, LightValue, Measure, Measured, Pressed,
+    Reading, Refusal, Sense, Sensed,
 };
 use std::{collections::BTreeMap, fmt, time::SystemTime};
 
@@ -55,12 +55,6 @@ pub enum Kind {
     Button(Option<Pressed>),
     Sensor { sense: Sense, last: Option<Sensed> },
     Climate,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Measured {
-    pub last: Level,
-    pub noted: Level,
 }
 
 pub type Levels = BTreeMap<Measure, Option<Measured>>;
@@ -129,14 +123,17 @@ impl Device {
     }
 
     pub fn level(&self, measure: Measure) -> Option<Level> {
-        let measured = self.levels.get(&measure).copied().flatten()?;
-        Some(measured.last)
+        Some(self.measured(measure)?.last)
+    }
+
+    pub fn measured(&self, measure: Measure) -> Option<Measured> {
+        self.levels.get(&measure).copied().flatten()
     }
 
     pub fn declare(&mut self, measures: impl IntoIterator<Item = Measure>) -> bool {
         let declared: Levels = measures
             .into_iter()
-            .map(|measure| (measure, self.levels.get(&measure).copied().flatten()))
+            .map(|measure| (measure, self.measured(measure)))
             .collect();
         let changed = declared != self.levels;
         self.levels = declared;
@@ -144,25 +141,21 @@ impl Device {
     }
 
     pub fn record_level(&mut self, level: Level, at: SystemTime) -> Result<Option<Event>, Refusal> {
-        let measured = self
+        let slot = self
             .levels
             .get_mut(&level.measure())
             .ok_or(Refusal::NotSupported)?;
-        if measured.is_some_and(|known| known.last == level) {
+        let known = *slot;
+        if known.is_some_and(|known| known.last == level) {
             return Ok(None);
         }
-        let still_noted = measured
-            .map(|known| known.noted)
-            .filter(|noted| !level.is_notable_after(*noted));
-        *measured = Some(Measured {
-            last: level,
-            noted: still_noted.unwrap_or(level),
-        });
+        let measured = known.map_or(Measured::first(level), |known| known.then(level));
+        *slot = Some(measured);
         Ok(Some(Event::Measured {
             device: self.id.clone(),
             level,
             at,
-            notable: still_noted.is_none(),
+            notable: known.is_none_or(|known| known.noted != measured.noted),
         }))
     }
 

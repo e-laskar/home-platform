@@ -27,6 +27,12 @@
 		motion: 'detects motion',
 		no_motion: 'stops detecting motion'
 	};
+	const EXPECTED: Record<Reading, string> = {
+		open: 'is open',
+		closed: 'is closed',
+		motion: 'detects motion',
+		no_motion: 'detects no motion'
+	};
 	const READINGS: Record<'contact' | 'motion', Reading[]> = {
 		contact: ['open', 'closed'],
 		motion: ['motion', 'no_motion']
@@ -51,7 +57,7 @@
 	);
 	let lights = $derived(devices.filter((device) => device.kind === 'light'));
 
-	type Only = { between: boolean; light: boolean; days: boolean };
+	type Only = { between: boolean; light: boolean; sensor: boolean; level: boolean; days: boolean };
 	type TriggerDraft = {
 		type: Trigger['type'];
 		button?: string;
@@ -88,6 +94,11 @@
 	function only(condition: Condition) {
 		if (condition.type === 'between') return `only between ${condition.from} and ${condition.to}`;
 		if (condition.type === 'light') return `only if ${nameOf(condition.device)} is ${condition.on ? 'on' : 'off'}`;
+		if (condition.type === 'sensor') return `only if ${nameOf(condition.device)} ${EXPECTED[condition.reading]}`;
+		if (condition.type === 'level') {
+			const threshold = withUnit(condition.measure, condition.threshold);
+			return `only if ${nameOf(condition.device)} ${condition.measure} is ${condition.side} ${threshold}`;
+		}
 		return `only on ${condition.days.map(capitalized).join(' and ')}`;
 	}
 
@@ -110,7 +121,13 @@
 		const has = (type: Condition['type']) => conditionOf(next.automation, type) !== undefined;
 		editing = {
 			...next,
-			only: { between: has('between'), light: has('light'), days: has('days') },
+			only: {
+				between: has('between'),
+				light: has('light'),
+				sensor: has('sensor'),
+				level: has('level'),
+				days: has('days')
+			},
 			triggers: next.automation?.triggers.map(draftOf) ?? [draftOf()]
 		};
 		command = next.automation?.action.command.type;
@@ -168,6 +185,16 @@
 		const conditions: Condition[] = [];
 		if (only.between) conditions.push({ type: 'between', from: field('from'), to: field('to') });
 		if (only.light) conditions.push({ type: 'light', device: field('checked-light'), on: field('state') === 'on' });
+		if (only.sensor) conditions.push({ type: 'sensor', ...JSON.parse(field('expected-report')) });
+		if (only.level) {
+			const side = field('side') as Crossing;
+			conditions.push({
+				type: 'level',
+				...JSON.parse(field('checked-level')),
+				side,
+				threshold: Number(field('limit'))
+			});
+		}
 		if (only.days) conditions.push({ type: 'days', days: fields.getAll('day') as Weekday[] });
 		return {
 			name: field('name'),
@@ -230,6 +257,8 @@
 	{#if editing}
 		{@const between = conditionOf(editing.automation, 'between')}
 		{@const checkedLight = conditionOf(editing.automation, 'light')}
+		{@const expected = conditionOf(editing.automation, 'sensor')}
+		{@const checkedLevel = conditionOf(editing.automation, 'level')}
 		{@const days = conditionOf(editing.automation, 'days')}
 		<form onsubmit={save}>
 			<label for="automation-name">Name</label>
@@ -365,6 +394,56 @@
 					<option value="on">On</option>
 					<option value="off">Off</option>
 				</select>
+			{/if}
+			{#if sensors.length}
+				<label class="condition">
+					<input type="checkbox" bind:checked={editing.only.sensor} /> Only if a sensor reports
+				</label>
+			{/if}
+			{#if editing.only.sensor}
+				<label for="condition-sensor">Expected report</label>
+				<select
+					id="condition-sensor"
+					name="expected-report"
+					value={expected && sensedValue(expected.reading, expected.device)}
+				>
+					{#each sensors as sensor (sensor.id)}
+						{#each READINGS[sensor.kind] as reading (reading)}
+							<option value={sensedValue(reading, sensor.id)}>{sensor.name} {EXPECTED[reading]}</option>
+						{/each}
+					{/each}
+				</select>
+			{/if}
+			{#if levels.length}
+				<label class="condition">
+					<input type="checkbox" bind:checked={editing.only.level} /> Only if a level is
+				</label>
+			{/if}
+			{#if editing.only.level}
+				<label for="condition-level">Checked level</label>
+				<select
+					id="condition-level"
+					name="checked-level"
+					value={checkedLevel && measuredValue(checkedLevel.measure, checkedLevel.device)}
+				>
+					{#each levels as { device, measure } (measuredValue(measure, device.id))}
+						<option value={measuredValue(measure, device.id)}>{device.name} {measure}</option>
+					{/each}
+				</select>
+				<label for="condition-side">Side</label>
+				<select id="condition-side" name="side" value={checkedLevel?.side ?? 'above'}>
+					<option value="above">Above</option>
+					<option value="below">Below</option>
+				</select>
+				<label for="condition-limit">Limit</label>
+				<input
+					id="condition-limit"
+					type="number"
+					step="0.1"
+					required
+					name="limit"
+					value={checkedLevel?.threshold}
+				/>
 			{/if}
 			<label class="condition"><input type="checkbox" bind:checked={editing.only.days} /> Only on</label>
 			{#if editing.only.days}

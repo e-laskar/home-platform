@@ -272,6 +272,15 @@ mod tests {
                 on_off: OnOff::On,
             },
             Condition::Days(Days::new(&Weekday::ALL).unwrap()),
+            Condition::Sensor {
+                sensor: DeviceId::new("front-door"),
+                reading: Reading::Closed,
+            },
+            Condition::Level {
+                device: DeviceId::new("bedroom"),
+                side: Crossing::Below,
+                threshold: Level::new(Measure::Temperature, 18.5).unwrap(),
+            },
         ];
         let json = json!([
             { "type": "between", "from": "22:00", "to": "06:05" },
@@ -280,6 +289,11 @@ mod tests {
             {
                 "type": "days",
                 "days": ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+            },
+            { "type": "sensor", "device": "front-door", "reading": "closed" },
+            {
+                "type": "level", "device": "bedroom", "measure": "temperature",
+                "side": "below", "threshold": 18.5
             }
         ]);
         let automation = dim_living_room_on_long_press().only_when(conditions);

@@ -287,16 +287,17 @@ impl Home {
         let mut events = Vec::new();
         let mut moves = Vec::new();
         for level in levels {
-            let known = device.level(level.measure());
+            let known = device.measured(level.measure());
             let measured = device
                 .record_level(level, now)
                 .map_err(|refusal| refused(&device, refusal))?;
             if let Some(event) = measured {
                 events.push(event);
-                moves.extend(known.map(|from| Moved {
+                let now_known = device.measured(level.measure());
+                moves.extend(known.zip(now_known).map(|(from, to)| Moved {
                     device: id.clone(),
                     from,
-                    to: level,
+                    to,
                 }));
             }
         }
@@ -405,18 +406,9 @@ impl Home {
             Ok(situation) => situation,
             Err(failure) => return vec![failure],
         };
-        let state_of = |id: &DeviceId| {
-            devices
-                .iter()
-                .find(|device| device.id() == id)
-                .and_then(|device| match device.kind() {
-                    Kind::Light(state) => Some(state.value.on_off),
-                    Kind::Button(_) | Kind::Sensor { .. } | Kind::Climate => None,
-                })
-        };
         let mut failures = Vec::new();
         for (id, automation) in automations {
-            if due(&automation, &moment, location) && automation.conditions_hold(&moment, state_of)
+            if due(&automation, &moment, location) && automation.conditions_hold(&moment, &devices)
             {
                 let cause = Cause::Automation {
                     id,

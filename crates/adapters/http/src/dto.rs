@@ -216,9 +216,27 @@ pub(crate) struct AutomationDto {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum ConditionDto {
-    Between { from: String, to: String },
-    Light { device: String, on: bool },
-    Days { days: Vec<WeekdayDto> },
+    Between {
+        from: String,
+        to: String,
+    },
+    Light {
+        device: String,
+        on: bool,
+    },
+    Sensor {
+        device: String,
+        reading: ReadingDto,
+    },
+    Level {
+        device: String,
+        measure: String,
+        side: CrossingDto,
+        threshold: f64,
+    },
+    Days {
+        days: Vec<WeekdayDto>,
+    },
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy)]
@@ -258,6 +276,20 @@ impl TryFrom<ConditionDto> for Condition {
                 device: DeviceId::new(device),
                 on_off: if on { OnOff::On } else { OnOff::Off },
             }),
+            ConditionDto::Sensor { device, reading } => Ok(Self::Sensor {
+                sensor: DeviceId::new(device),
+                reading: reading.into(),
+            }),
+            ConditionDto::Level {
+                device,
+                measure,
+                side,
+                threshold,
+            } => Ok(Self::Level {
+                device: DeviceId::new(device),
+                side: side.into(),
+                threshold: level_from(&measure, threshold)?,
+            }),
             ConditionDto::Days { days } => {
                 let days: Vec<_> = days
                     .into_iter()
@@ -281,6 +313,20 @@ impl From<Condition> for ConditionDto {
                 device: device.as_str().to_owned(),
                 on: on_off == OnOff::On,
             },
+            Condition::Sensor { sensor, reading } => Self::Sensor {
+                device: sensor.as_str().to_owned(),
+                reading: reading.into(),
+            },
+            Condition::Level {
+                device,
+                side,
+                threshold,
+            } => Self::Level {
+                device: device.as_str().to_owned(),
+                measure: threshold.measure().name().to_owned(),
+                side: side.into(),
+                threshold: threshold.value(),
+            },
             Condition::Days(days) => Self::Days {
                 days: days
                     .list()
@@ -288,6 +334,29 @@ impl From<Condition> for ConditionDto {
                     .map(|day| WEEKDAYS[day as usize].0)
                     .collect(),
             },
+        }
+    }
+}
+
+fn level_from(measure: &str, value: f64) -> Result<Level, String> {
+    let measure = Measure::named(measure).ok_or_else(|| format!("Unknown measure {measure}"))?;
+    Level::new(measure, value).map_err(|invalid| invalid.to_string())
+}
+
+impl From<CrossingDto> for Crossing {
+    fn from(crossing: CrossingDto) -> Self {
+        match crossing {
+            CrossingDto::Above => Self::Above,
+            CrossingDto::Below => Self::Below,
+        }
+    }
+}
+
+impl From<Crossing> for CrossingDto {
+    fn from(crossing: Crossing) -> Self {
+        match crossing {
+            Crossing::Above => Self::Above,
+            Crossing::Below => Self::Below,
         }
     }
 }
@@ -366,19 +435,11 @@ impl TryFrom<TriggerDto> for Trigger {
                 measure,
                 crossing,
                 threshold,
-            } => {
-                let measure =
-                    Measure::named(&measure).ok_or_else(|| format!("Unknown measure {measure}"))?;
-                Ok(Self::Level {
-                    device: DeviceId::new(device),
-                    crossing: match crossing {
-                        CrossingDto::Above => Crossing::Above,
-                        CrossingDto::Below => Crossing::Below,
-                    },
-                    threshold: Level::new(measure, threshold)
-                        .map_err(|invalid| invalid.to_string())?,
-                })
-            }
+            } => Ok(Self::Level {
+                device: DeviceId::new(device),
+                crossing: crossing.into(),
+                threshold: level_from(&measure, threshold)?,
+            }),
             TriggerDto::Time { at } => Ok(Self::At(time_from(&at)?)),
             TriggerDto::Sun {
                 event,
@@ -414,10 +475,7 @@ impl From<Trigger> for TriggerDto {
             } => Self::Level {
                 device: device.as_str().to_owned(),
                 measure: threshold.measure().name().to_owned(),
-                crossing: match crossing {
-                    Crossing::Above => CrossingDto::Above,
-                    Crossing::Below => CrossingDto::Below,
-                },
+                crossing: crossing.into(),
                 threshold: threshold.value(),
             },
             Trigger::At(time) => Self::Time { at: shown(time) },

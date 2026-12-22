@@ -12,6 +12,10 @@ Each step ends with something a user can try from the dashboard. Steps are done 
 | 6 | A first real integration, on a Raspberry Pi | Done |
 | 7 | Login and sandboxed integrations | Done |
 | 8 | Sensors | Done |
+| 9 | Finer automations | In progress |
+| 10 | Alerts on the phone | Planned |
+| 11 | More devices to control | Planned |
+| 12 | Rooms and scenes | Planned |
 
 ## 1. A simulated light
 
@@ -58,3 +62,21 @@ Devices that only report. Their reports are kept in the history.
 
 1. Contact and motion sensors: whether a door is open, or something moves. A change can trigger an automation. Simulated, and through Zigbee2MQTT. Done.
 2. Temperature, humidity and battery levels. An automation can start when one crosses a threshold. Done.
+
+## 9. Finer automations
+
+1. A margin around thresholds: once a level has crossed one, it starts nothing again until it has moved back past it by 1 °C, or 2%. Conditions on what a sensor last reported, such as "only if Front door is closed", and on a level, such as "only if Bedroom temperature is below 18 °C". Done.
+2. Durations as triggers, such as "when Hallway has detected no motion for 5 minutes".
+
+## 10. Alerts on the phone
+
+An automation can send a notification to the phones of the home, such as "Front door has been open for 10 minutes".
+
+## 11. More devices to control
+
+Plugs, covers such as shutters, and thermostats, simulated and through Zigbee2MQTT, controlled from the dashboard and by automations.
+
+## 12. Rooms and scenes
+
+1. Devices grouped by room on the dashboard.
+2. Scenes: several settings applied at once, such as "Evening": Living room at 40%, Kitchen off. From the dashboard, and by automations.

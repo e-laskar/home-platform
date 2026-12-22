@@ -1,7 +1,7 @@
 use crate::{
     CommandRequest, Condition, Crossing, Device, DeviceId, InvalidName, Kind, Level, LocalMoment,
-    Location, Moved, OnOff, Press, Reading, Refusal, SunEvent, SunOffset, TimeOfDay,
-    device::checked_name, sun_time_in_utc_minutes,
+    Location, Moved, Press, Reading, Refusal, SunEvent, SunOffset, TimeOfDay, device::checked_name,
+    sun_time_in_utc_minutes,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -80,14 +80,10 @@ impl Automation {
         Self { conditions, ..self }
     }
 
-    pub fn conditions_hold(
-        &self,
-        moment: &LocalMoment,
-        state_of: impl Fn(&DeviceId) -> Option<OnOff>,
-    ) -> bool {
+    pub fn conditions_hold(&self, moment: &LocalMoment, devices: &[Device]) -> bool {
         self.conditions
             .iter()
-            .all(|condition| condition.holds(moment, &state_of))
+            .all(|condition| condition.holds(moment, devices))
     }
 
     pub fn name(&self) -> &str {
@@ -102,7 +98,7 @@ impl Automation {
         self.triggers.iter().any(|trigger| {
             matches!(trigger, Trigger::Level { device, crossing, threshold }
                 if *device == moved.device
-                    && threshold.measure() == moved.to.measure()
+                    && threshold.measure() == moved.measure()
                     && crossing.crossed(*threshold, moved))
         })
     }
@@ -159,6 +155,20 @@ impl Automation {
                 .command_for(self.action.command)
                 .map_err(|refusal| AutomationRefusal::Command(light.clone(), refusal))?;
         }
+        for condition in &self.conditions {
+            let (device, reports) = match condition {
+                Condition::Sensor { sensor, reading } => {
+                    (sensor, find(sensor)?.can_report(*reading))
+                }
+                Condition::Level {
+                    device, threshold, ..
+                } => (device, find(device)?.measures(threshold.measure())),
+                _ => continue,
+            };
+            if !reports {
+                return Err(AutomationRefusal::NeverReports(device.clone()));
+            }
+        }
         Ok(())
     }
 }
@@ -188,7 +198,8 @@ mod tests {
     use super::*;
     use crate::{
         Condition, Date, Days, InvalidBrightness, InvalidName, LightValue, Location, Measure,
-        OnOff, Reading, Sense, State, SunEvent, SunOffset, TimeOfDay, TimeWindow, Weekday,
+        Measured, OnOff, Reading, Sense, State, SunEvent, SunOffset, TimeOfDay, TimeWindow,
+        Weekday,
     };
     use std::time::SystemTime;
 
@@ -423,8 +434,8 @@ mod tests {
         let automation = when(vec![at(7, 30), bedroom_above(25.0)], turn_on_kitchen());
         let moved = |device: &str, measure, from, to| Moved {
             device: id(device),
-            from: Level::new(measure, from).unwrap(),
-            to: Level::new(measure, to).unwrap(),
+            from: Measured::first(Level::new(measure, from).unwrap()),
+            to: Measured::first(Level::new(measure, to).unwrap()),
         };
 
         assert!(automation.is_crossed_by(&moved("bedroom", Measure::Temperature, 24.0, 26.0)));
@@ -454,6 +465,41 @@ mod tests {
             expecting.check(&home()),
             Err(AutomationRefusal::Unknown(id("bedroom")))
         );
+    }
+
+    #[test]
+    fn a_condition_needs_a_known_device_that_reports_what_it_expects() {
+        let mut bedroom = Device::climate(id("bedroom"), "Bedroom");
+        bedroom.declare([Measure::Temperature]);
+        let door = Device::sensor(id("door"), "Door", Sense::Contact, None);
+        let mut home = home();
+        home.extend([bedroom, door]);
+        let checking = |condition| {
+            when(vec![at(7, 30)], turn_on_kitchen())
+                .only_when(vec![condition])
+                .check(&home)
+        };
+        let sensor = |sensor, reading| Condition::Sensor {
+            sensor: id(sensor),
+            reading,
+        };
+        let level = |device, measure| Condition::Level {
+            device: id(device),
+            side: Crossing::Above,
+            threshold: Level::new(measure, 20.0).unwrap(),
+        };
+        let never = |device| Err(AutomationRefusal::NeverReports(id(device)));
+        let unknown = |device| Err(AutomationRefusal::Unknown(id(device)));
+
+        assert_eq!(checking(sensor("door", Reading::Open)), Ok(()));
+        assert_eq!(checking(sensor("door", Reading::Motion)), never("door"));
+        assert_eq!(checking(sensor("attic", Reading::Open)), unknown("attic"));
+        assert_eq!(checking(level("bedroom", Measure::Temperature)), Ok(()));
+        assert_eq!(
+            checking(level("bedroom", Measure::Battery)),
+            never("bedroom")
+        );
+        assert_eq!(checking(level("attic", Measure::Battery)), unknown("attic"));
     }
 
     #[test]
@@ -509,8 +555,7 @@ mod tests {
         );
         let saturday = Days::new(&[Weekday::Saturday]).unwrap();
         let automation = named(Trigger::At(TimeOfDay::new(23, 0).unwrap()));
-        let no_light = |_: &DeviceId| None;
-        assert!(automation.conditions_hold(&on_21_december_at(12, 0, 60), no_light));
+        assert!(automation.conditions_hold(&on_21_december_at(12, 0, 60), &[]));
         assert!(automation.conditions.is_empty());
 
         let automation = automation.only_when(vec![
@@ -522,13 +567,13 @@ mod tests {
             date: Date::new(2026, 12, 26).unwrap(),
             ..on_21_december_at(23, 0, 60)
         };
-        assert!(automation.conditions_hold(&saturday_night, no_light));
-        assert!(!automation.conditions_hold(&on_21_december_at(23, 0, 60), no_light));
+        assert!(automation.conditions_hold(&saturday_night, &[]));
+        assert!(!automation.conditions_hold(&on_21_december_at(23, 0, 60), &[]));
         let saturday_noon = LocalMoment {
             time: TimeOfDay::new(12, 0).unwrap(),
             ..saturday_night
         };
-        assert!(!automation.conditions_hold(&saturday_noon, no_light));
+        assert!(!automation.conditions_hold(&saturday_noon, &[]));
         assert_eq!(automation.conditions.len(), 2);
     }
 

@@ -1,22 +1,47 @@
-use crate::{DeviceId, LocalMoment, OnOff, TimeOfDay, Weekday};
+use crate::{
+    Crossing, Device, DeviceId, Kind, Level, LocalMoment, OnOff, Reading, TimeOfDay, Weekday,
+};
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Condition {
     Between(TimeWindow),
-    Light { device: DeviceId, on_off: OnOff },
+    Light {
+        device: DeviceId,
+        on_off: OnOff,
+    },
+    Sensor {
+        sensor: DeviceId,
+        reading: Reading,
+    },
+    Level {
+        device: DeviceId,
+        side: Crossing,
+        threshold: Level,
+    },
     Days(Days),
 }
 
 impl Condition {
-    pub fn holds(
-        &self,
-        moment: &LocalMoment,
-        state_of: impl Fn(&DeviceId) -> Option<OnOff>,
-    ) -> bool {
+    pub fn holds(&self, moment: &LocalMoment, devices: &[Device]) -> bool {
+        let find = |id: &DeviceId| devices.iter().find(|device| device.id() == id);
         match self {
             Self::Between(window) => window.contains(moment.time),
-            Self::Light { device, on_off } => state_of(device) == Some(*on_off),
+            Self::Light { device, on_off } => matches!(
+                find(device).map(Device::kind),
+                Some(Kind::Light(state)) if state.value.on_off == *on_off
+            ),
+            Self::Sensor { sensor, reading } => matches!(
+                find(sensor).map(Device::kind),
+                Some(Kind::Sensor { last: Some(last), .. }) if last.reading == *reading
+            ),
+            Self::Level {
+                device,
+                side,
+                threshold,
+            } => find(device)
+                .and_then(|device| device.level(threshold.measure()))
+                .is_some_and(|level| side.holds(*threshold, level)),
             Self::Days(days) => days.contains(moment.date.weekday()),
         }
     }
@@ -24,7 +49,7 @@ impl Condition {
     pub fn light(&self) -> Option<&DeviceId> {
         match self {
             Self::Light { device, .. } => Some(device),
-            Self::Between(_) | Self::Days(_) => None,
+            _ => None,
         }
     }
 }
@@ -115,7 +140,7 @@ fn bit(day: Weekday) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Date;
+    use crate::{Date, LightValue, Measure, Sense, Sensed, State};
 
     fn at(hour: u8, minute: u8) -> TimeOfDay {
         TimeOfDay::new(hour, minute).unwrap()
@@ -179,33 +204,76 @@ mod tests {
     }
 
     #[test]
-    fn each_condition_checks_the_moment_or_the_state_of_its_light() {
-        let kitchen = DeviceId::new("kitchen");
-        let state_of = |device: &DeviceId| (device == &kitchen).then_some(OnOff::On);
+    fn each_condition_checks_the_moment_or_a_device() {
+        let id = DeviceId::new;
+        let at_noon = std::time::SystemTime::UNIX_EPOCH;
+        let on = State {
+            value: LightValue {
+                on_off: OnOff::On,
+                brightness: None,
+            },
+            reported_at: at_noon,
+        };
+        let open = Sensed {
+            reading: Reading::Open,
+            at: at_noon,
+        };
+        let degrees = |value| Level::new(Measure::Temperature, value).unwrap();
+        let mut bedroom = Device::climate(id("bedroom"), "Bedroom");
+        bedroom.declare([Measure::Temperature, Measure::Humidity]);
+        bedroom.record_level(degrees(18.0), at_noon).unwrap();
+        let devices = [
+            Device::light(id("kitchen"), "Kitchen", on),
+            Device::sensor(id("door"), "Door", Sense::Contact, Some(open)),
+            Device::sensor(id("hallway"), "Hallway", Sense::Motion, None),
+            bedroom,
+        ];
+        let light = |device, on_off| Condition::Light {
+            device: id(device),
+            on_off,
+        };
+        let sensor = |sensor, reading| Condition::Sensor {
+            sensor: id(sensor),
+            reading,
+        };
+        let level = |side, threshold| Condition::Level {
+            device: id("bedroom"),
+            side,
+            threshold,
+        };
         let night = Condition::Between(window((22, 0), (6, 0)));
         let saturday = Condition::Days(Days::new(&[Weekday::Saturday]).unwrap());
-        let kitchen_on = Condition::Light {
-            device: kitchen.clone(),
-            on_off: OnOff::On,
-        };
-        let kitchen_off = Condition::Light {
-            device: kitchen.clone(),
-            on_off: OnOff::Off,
-        };
-        let attic_on = Condition::Light {
-            device: DeviceId::new("attic"),
-            on_off: OnOff::On,
-        };
+        let noon = moment(21, 12, 0);
 
-        assert!(night.holds(&moment(21, 23, 0), state_of));
-        assert!(!night.holds(&moment(21, 12, 0), state_of));
-        assert!(saturday.holds(&moment(26, 12, 0), state_of));
-        assert!(!saturday.holds(&moment(21, 12, 0), state_of));
-        assert!(kitchen_on.holds(&moment(21, 12, 0), state_of));
-        assert!(!kitchen_off.holds(&moment(21, 12, 0), state_of));
-        assert!(!attic_on.holds(&moment(21, 12, 0), state_of));
-        assert_eq!(kitchen_on.light(), Some(&kitchen));
+        assert!(night.holds(&moment(21, 23, 0), &devices));
+        assert!(!night.holds(&noon, &devices));
+        assert!(saturday.holds(&moment(26, 12, 0), &devices));
+        assert!(!saturday.holds(&noon, &devices));
+        for (condition, holds) in [
+            (light("kitchen", OnOff::On), true),
+            (light("kitchen", OnOff::Off), false),
+            (light("attic", OnOff::On), false),
+            (light("door", OnOff::On), false),
+            (sensor("door", Reading::Open), true),
+            (sensor("door", Reading::Closed), false),
+            (sensor("hallway", Reading::NoMotion), false),
+            (sensor("kitchen", Reading::Open), false),
+            (level(Crossing::Below, degrees(18.1)), true),
+            (level(Crossing::Below, degrees(18.0)), false),
+            (level(Crossing::Above, degrees(17.9)), true),
+            (level(Crossing::Above, degrees(18.0)), false),
+            (
+                level(
+                    Crossing::Below,
+                    Level::new(Measure::Humidity, 90.0).unwrap(),
+                ),
+                false,
+            ),
+        ] {
+            assert_eq!(condition.holds(&noon, &devices), holds, "{condition:?}");
+        }
+        assert_eq!(light("kitchen", OnOff::On).light(), Some(&id("kitchen")));
         assert_eq!(night.light(), None);
-        assert_eq!(saturday.light(), None);
+        assert_eq!(sensor("door", Reading::Open).light(), None);
     }
 }

@@ -213,10 +213,7 @@ impl<'a> TriggerColumns<'a> {
                 kind: "level",
                 sensor: Some(device.as_str()),
                 measure: Some(threshold.measure().name()),
-                crossing: Some(match crossing {
-                    Crossing::Above => "above",
-                    Crossing::Below => "below",
-                }),
+                crossing: Some(crossing_name(*crossing)),
                 threshold: Some(threshold.tenths()),
                 ..Self::default()
             },
@@ -243,6 +240,21 @@ pub(crate) fn time_from_minute(column: usize, minute: i64) -> rusqlite::Result<T
     TimeOfDay::new(hour, (minute % 60) as u8).map_err(|invalid| unreadable(column, invalid))
 }
 
+pub(crate) fn crossing_name(crossing: Crossing) -> &'static str {
+    match crossing {
+        Crossing::Above => "above",
+        Crossing::Below => "below",
+    }
+}
+
+pub(crate) fn crossing_from(column: usize, name: &str) -> rusqlite::Result<Crossing> {
+    match name {
+        "above" => Ok(Crossing::Above),
+        "below" => Ok(Crossing::Below),
+        crossing => Err(unknown(column, "crossing", crossing)),
+    }
+}
+
 fn trigger_from(row: &Row) -> rusqlite::Result<Trigger> {
     match row.get::<_, String>(1)?.as_str() {
         "press" => Ok(Trigger::Press {
@@ -257,11 +269,7 @@ fn trigger_from(row: &Row) -> rusqlite::Result<Trigger> {
             let measure = measure_from(9, &row.get::<_, String>(9)?)?;
             Ok(Trigger::Level {
                 device: DeviceId::new(row.get::<_, String>(7)?),
-                crossing: match row.get::<_, String>(10)?.as_str() {
-                    "above" => Crossing::Above,
-                    "below" => Crossing::Below,
-                    crossing => return Err(unknown(10, "crossing", crossing)),
-                },
+                crossing: crossing_from(10, &row.get::<_, String>(10)?)?,
                 threshold: level_from(11, measure, row.get(11)?)?,
             })
         }

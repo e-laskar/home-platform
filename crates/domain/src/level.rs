@@ -30,6 +30,13 @@ impl Measure {
         }
     }
 
+    fn margin_tenths(self) -> i16 {
+        match self {
+            Self::Temperature => 10,
+            Self::Humidity | Self::Battery => 20,
+        }
+    }
+
     fn notable_tenths(self) -> u16 {
         match self {
             Self::Temperature => 10,
@@ -97,11 +104,52 @@ impl Level {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Measured {
+    pub last: Level,
+    pub noted: Level,
+    pub recent_high: Level,
+    pub recent_low: Level,
+}
+
+impl Measured {
+    pub fn first(level: Level) -> Self {
+        Self {
+            last: level,
+            noted: level,
+            recent_high: level,
+            recent_low: level,
+        }
+    }
+
+    pub(crate) fn then(self, level: Level) -> Self {
+        let Level { measure, tenths } = level;
+        let margin = measure.margin_tenths();
+        let kept = |tenths| Level { measure, tenths };
+        Self {
+            last: level,
+            noted: if level.is_notable_after(self.noted) {
+                level
+            } else {
+                self.noted
+            },
+            recent_high: kept(self.recent_high.tenths.clamp(tenths, tenths + margin)),
+            recent_low: kept(self.recent_low.tenths.clamp(tenths - margin, tenths)),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Moved {
     pub device: DeviceId,
-    pub from: Level,
-    pub to: Level,
+    pub from: Measured,
+    pub to: Measured,
+}
+
+impl Moved {
+    pub(crate) fn measure(&self) -> Measure {
+        self.to.last.measure
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,10 +160,21 @@ pub enum Crossing {
 
 impl Crossing {
     pub(crate) fn crossed(self, threshold: Level, moved: &Moved) -> bool {
-        let (from, to, threshold) = (moved.from.tenths, moved.to.tenths, threshold.tenths);
+        let (from, to) = (moved.from, moved.to);
         match self {
-            Self::Above => from <= threshold && threshold < to,
-            Self::Below => from >= threshold && threshold > to,
+            Self::Above => {
+                self.holds(threshold, to.recent_high) && !self.holds(threshold, from.recent_high)
+            }
+            Self::Below => {
+                self.holds(threshold, to.recent_low) && !self.holds(threshold, from.recent_low)
+            }
+        }
+    }
+
+    pub(crate) fn holds(self, threshold: Level, level: Level) -> bool {
+        match self {
+            Self::Above => level.tenths > threshold.tenths,
+            Self::Below => level.tenths < threshold.tenths,
         }
     }
 }
@@ -189,8 +248,9 @@ mod tests {
         let crossed = |crossing: Crossing, from, to| {
             let moved = Moved {
                 device: DeviceId::new("bedroom"),
-                from: level(Measure::Temperature, from),
-                to: level(Measure::Temperature, to),
+                from: Measured::first(level(Measure::Temperature, from)),
+                to: Measured::first(level(Measure::Temperature, from))
+                    .then(level(Measure::Temperature, to)),
             };
             crossing.crossed(level(Measure::Temperature, 25.0), &moved)
         };
@@ -205,5 +265,40 @@ mod tests {
         assert!(!crossed(Crossing::Below, 26.0, 25.0));
         assert!(!crossed(Crossing::Below, 24.9, 24.0));
         assert!(!crossed(Crossing::Below, 24.0, 26.0));
+    }
+
+    #[test]
+    fn a_threshold_is_crossed_again_only_after_moving_back_past_the_margin() {
+        for (measure, margin) in [
+            (Measure::Temperature, 1.0),
+            (Measure::Humidity, 2.0),
+            (Measure::Battery, 2.0),
+        ] {
+            for (crossing, side) in [(Crossing::Above, 1.0), (Crossing::Below, -1.0)] {
+                let mut known = Measured::first(level(measure, 50.0 - side * 5.0));
+                for (past, crosses) in [
+                    (0.1, true),
+                    (0.0, false),
+                    (0.3, false),
+                    (0.1 - margin, false),
+                    (0.1, false),
+                    (-margin, false),
+                    (0.1, true),
+                    (5.0, false),
+                    (-5.0, false),
+                    (5.0, true),
+                ] {
+                    let next = known.then(level(measure, 50.0 + side * past));
+                    let moved = Moved {
+                        device: DeviceId::new("bedroom"),
+                        from: known,
+                        to: next,
+                    };
+                    let crossed = crossing.crossed(level(measure, 50.0), &moved);
+                    assert_eq!(crossed, crosses, "{crossing:?} {measure:?} {past}");
+                    known = next;
+                }
+            }
+        }
     }
 }

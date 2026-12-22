@@ -25,7 +25,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-const SCHEMA_CHANGES: [&str; 10] = [
+const SCHEMA_CHANGES: [&str; 11] = [
     "CREATE TABLE devices (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -161,6 +161,13 @@ const SCHEMA_CHANGES: [&str; 10] = [
     ALTER TABLE automation_triggers ADD COLUMN threshold INTEGER;
     ALTER TABLE history ADD COLUMN measure TEXT;
     ALTER TABLE history ADD COLUMN level INTEGER;",
+    "ALTER TABLE levels ADD COLUMN recent_high INTEGER;
+    ALTER TABLE levels ADD COLUMN recent_low INTEGER;
+    UPDATE levels SET recent_high = value, recent_low = value;
+    ALTER TABLE conditions ADD COLUMN reading TEXT;
+    ALTER TABLE conditions ADD COLUMN measure TEXT;
+    ALTER TABLE conditions ADD COLUMN side TEXT;
+    ALTER TABLE conditions ADD COLUMN threshold INTEGER;",
 ];
 
 const COLUMNS: &str = "id, name, is_on, brightness, reported_at_ms, kind, last_press, reading";
@@ -301,12 +308,15 @@ fn save_levels(connection: &Connection, device: &Device) -> rusqlite::Result<()>
     connection.execute("DELETE FROM levels WHERE device = ?1", [id])?;
     for (measure, measured) in device.levels() {
         connection.execute(
-            "INSERT INTO levels (device, measure, value, noted) VALUES (?1, ?2, ?3, ?4)",
+            "INSERT INTO levels (device, measure, value, noted, recent_high, recent_low)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
                 id,
                 measure.name(),
                 measured.map(|measured| measured.last.tenths()),
-                measured.map(|measured| measured.noted.tenths())
+                measured.map(|measured| measured.noted.tenths()),
+                measured.map(|measured| measured.recent_high.tenths()),
+                measured.map(|measured| measured.recent_low.tenths())
             ],
         )?;
     }
@@ -318,7 +328,8 @@ fn levels_of(
     device: Option<&DeviceId>,
 ) -> rusqlite::Result<HashMap<DeviceId, Levels>> {
     let mut statement = connection.prepare(
-        "SELECT device, measure, value, noted FROM levels WHERE ?1 IS NULL OR device = ?1",
+        "SELECT device, measure, value, noted, recent_high, recent_low FROM levels
+         WHERE ?1 IS NULL OR device = ?1",
     )?;
     let mut rows = statement.query([device.map(DeviceId::as_str)])?;
     let mut levels: HashMap<DeviceId, Levels> = HashMap::new();
@@ -328,6 +339,8 @@ fn levels_of(
             Some(last) => Some(Measured {
                 last: level_from(2, measure, last)?,
                 noted: level_from(3, measure, row.get(3)?)?,
+                recent_high: level_from(4, measure, row.get(4)?)?,
+                recent_low: level_from(5, measure, row.get(5)?)?,
             }),
             None => None,
         };
@@ -610,7 +623,7 @@ mod tests {
         let path = folder.path().join("home.db");
         drop(database(&folder));
         let newer = Connection::open(&path).unwrap();
-        newer.pragma_update(None, "user_version", 11).unwrap();
+        newer.pragma_update(None, "user_version", 12).unwrap();
         drop(newer);
 
         let Err(StorageFailed(reason)) = SqliteDevices::open(&path) else {
@@ -618,7 +631,7 @@ mod tests {
         };
 
         let expected =
-            "the database comes from a newer version (schema 11, this version knows up to 10)";
+            "the database comes from a newer version (schema 12, this version knows up to 11)";
         assert_eq!(reason, expected);
     }
 
@@ -666,7 +679,14 @@ mod tests {
         let folder = TempDir::new().unwrap();
         let devices = database(&folder);
         let level = |measure, value| Level::new(measure, value).unwrap();
-        let measured = |last, noted| Some(Measured { last, noted });
+        let measured = |last, noted| {
+            Some(Measured {
+                last,
+                noted,
+                recent_high: level(Measure::Temperature, -3.0),
+                recent_low: level(Measure::Temperature, -4.5),
+            })
+        };
         let bedroom = Device::climate(DeviceId::new("bedroom"), "Bedroom").with_levels(
             [
                 (
@@ -682,7 +702,7 @@ mod tests {
         );
         let battery = level(Measure::Battery, 12.5);
         let remote = button("remote", Some(Press::Short))
-            .with_levels([(Measure::Battery, measured(battery, battery))].into());
+            .with_levels([(Measure::Battery, Some(Measured::first(battery)))].into());
         devices.save(bedroom.clone()).unwrap();
         devices.save(remote.clone()).unwrap();
 
@@ -700,13 +720,7 @@ mod tests {
         let folder = TempDir::new().unwrap();
         let devices = database(&folder);
         let battery = Level::new(Measure::Battery, 90.0).unwrap();
-        let levels = [(
-            Measure::Battery,
-            Some(Measured {
-                last: battery,
-                noted: battery,
-            }),
-        )];
+        let levels = [(Measure::Battery, Some(Measured::first(battery)))];
         let remote = button("remote", None).with_levels(levels.into());
         devices.save(remote.clone()).unwrap();
         let corrupt = |change: &str| devices.lock().execute(change, []).unwrap();
@@ -724,6 +738,31 @@ mod tests {
         corrupt("UPDATE levels SET noted = 900, measure = 'pressure'");
         let expected = "Conversion error from type Text at index: 1, unknown measure: pressure";
         assert_eq!(reason(), expected);
+    }
+
+    #[test]
+    fn the_levels_of_the_tenth_version_start_from_their_last_value() {
+        let folder = TempDir::new().unwrap();
+        let devices = database(&folder);
+        let battery = Level::new(Measure::Battery, 90.0).unwrap();
+        let known = [(Measure::Battery, Some(Measured::first(battery)))];
+        let remote = button("remote", None).with_levels(known.into());
+        devices.save(remote.clone()).unwrap();
+        devices
+            .lock()
+            .execute_batch(
+                "ALTER TABLE levels DROP COLUMN recent_high;
+                 ALTER TABLE levels DROP COLUMN recent_low;
+                 ALTER TABLE conditions DROP COLUMN reading;
+                 ALTER TABLE conditions DROP COLUMN measure;
+                 ALTER TABLE conditions DROP COLUMN side;
+                 ALTER TABLE conditions DROP COLUMN threshold;
+                 PRAGMA user_version = 10;",
+            )
+            .unwrap();
+        drop(devices);
+
+        assert_eq!(database(&folder).all(), Ok(vec![remote]));
     }
 
     #[test]
@@ -1033,6 +1072,20 @@ mod tests {
             },
             Condition::Days(weekend),
             Condition::Days(monday),
+            Condition::Sensor {
+                sensor: DeviceId::new("front-door"),
+                reading: Reading::Closed,
+            },
+            Condition::Level {
+                device: DeviceId::new("bedroom"),
+                side: Crossing::Above,
+                threshold: Level::new(Measure::Temperature, -2.5).unwrap(),
+            },
+            Condition::Level {
+                device: DeviceId::new("bedroom"),
+                side: Crossing::Below,
+                threshold: Level::new(Measure::Humidity, 60.0).unwrap(),
+            },
         ])
     }
 

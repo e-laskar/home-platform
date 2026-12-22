@@ -56,7 +56,8 @@ Feature: Conditions
     Given the automation "when Hallway detects motion, turn on Kitchen, only if Bedroom temperature is below 18"
     When "Bedroom" measures a temperature of 18
     And "Hallway" reports motion
-    Then the dashboard still shows "Kitchen" as off
+    Then the dashboard shows "Hallway" reads motion
+    And the dashboard still shows "Kitchen" as off
     When "Bedroom" measures a temperature of 17.9
     And "Hallway" reports no_motion
     And "Hallway" reports motion

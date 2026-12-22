@@ -686,3 +686,92 @@ test('levels are offered as triggers only in a home that measures some', async (
 		'Sunrise or sunset'
 	]);
 });
+
+const reports = (device: string, reading: string) => ({ type: 'sensor', device, reading });
+const isAt = (device: string, measure: string, side: string, threshold: number) => ({
+	type: 'level',
+	device,
+	measure,
+	side,
+	threshold
+});
+
+test('conditions on sensors and levels are told as sentences', async () => {
+	render(Dashboard);
+	const conditions = [
+		reports('front-door', 'open'),
+		reports('front-door', 'closed'),
+		reports('hallway', 'motion'),
+		reports('hallway', 'no_motion'),
+		isAt('bedroom', 'temperature', 'below', 18),
+		isAt('front-door', 'battery', 'above', 20)
+	];
+	const data = JSON.stringify({
+		devices: [...devices, ...sensors, measuring[0]],
+		automations: [{ ...turnOnKitchen, conditions }]
+	});
+	FakeSocket.latest.onmessage!({ data });
+	await tick();
+
+	expect(
+		section().getByText(
+			/, only if Front door is open, only if Front door is closed, only if Hallway detects motion, only if Hallway detects no motion, only if Bedroom temperature is below 18 °C, only if Front door battery is above 20%$/
+		)
+	).toBeTruthy();
+});
+
+test('an automation can check a sensor and a level', async () => {
+	fetchMock.mockResolvedValue(new Response(JSON.stringify(turnOnKitchen), { status: 201 }));
+	render(Dashboard);
+	await serverShowsLevels([]);
+	await fireEvent.click(button('Add an automation'));
+	expect(section().queryByRole('combobox', { name: 'Expected report' })).toBeNull();
+	expect(section().queryByRole('combobox', { name: 'Checked level' })).toBeNull();
+
+	await fireEvent.click(check('Only if a sensor reports'));
+	const expected = [...choose('Expected report').options].map((option) => option.text);
+	expect(expected).toEqual(['Front door is open', 'Front door is closed']);
+	await fireEvent.change(choose('Expected report'), { target: { value: choose('Expected report').options[1].value } });
+	await fireEvent.click(check('Only if a level is'));
+	const offered = [...choose('Checked level').options].map((option) => option.text);
+	expect(offered).toEqual(['Bedroom temperature', 'Bedroom humidity', 'Front door battery']);
+	expect(choose('Side').value).toBe('above');
+	const limit = section().getByRole<HTMLInputElement>('spinbutton', { name: 'Limit' });
+	expect(limit.value).toBe('');
+	await fireEvent.change(choose('Side'), { target: { value: 'below' } });
+	await fireEvent.input(limit, { target: { value: '18.5' } });
+	await fireEvent.click(button('Save automation'));
+
+	expect(sentAutomation().conditions).toEqual([
+		reports('front-door', 'closed'),
+		isAt('bedroom', 'temperature', 'below', 18.5)
+	]);
+});
+
+test('changing an automation starts from the sensor and level it checks', async () => {
+	fetchMock.mockResolvedValue(new Response(JSON.stringify(turnOnKitchen)));
+	render(Dashboard);
+	const conditions = [reports('front-door', 'closed'), isAt('front-door', 'battery', 'below', 15)];
+	await serverShowsLevels([{ ...turnOnKitchen, conditions }]);
+
+	await fireEvent.click(button('Edit Night light'));
+	expect(check('Only if a sensor reports').checked).toBe(true);
+	expect(choose('Expected report').selectedOptions[0].text).toBe('Front door is closed');
+	expect(check('Only if a level is').checked).toBe(true);
+	expect(choose('Checked level').selectedOptions[0].text).toBe('Front door battery');
+	expect(choose('Side').value).toBe('below');
+	expect(section().getByRole<HTMLInputElement>('spinbutton', { name: 'Limit' }).value).toBe('15');
+	await fireEvent.click(button('Save automation'));
+	expect(sentAutomation().conditions).toEqual(conditions);
+});
+
+test('sensors and levels can be checked only in a home that has some', async () => {
+	render(Dashboard);
+	await serverShows([]);
+	await fireEvent.click(button('Add an automation'));
+	expect(section().queryByRole('checkbox', { name: 'Only if a sensor reports' })).toBeNull();
+	expect(section().queryByRole('checkbox', { name: 'Only if a level is' })).toBeNull();
+	await serverShowsLevels([]);
+	expect(check('Only if a sensor reports').checked).toBe(false);
+	expect(check('Only if a level is').checked).toBe(false);
+});

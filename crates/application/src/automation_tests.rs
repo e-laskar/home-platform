@@ -3,8 +3,9 @@ use crate::history_fake::{FailingHistory, MemoryHistory};
 use crate::{Announced, Announcement};
 use domain::{
     Action, Automation, AutomationId, Brightness, Command, CommandRequest, Condition, Crossing,
-    Date, Days, Kind, Level, LocalMoment, Location, Measure, Moved, OnOff, Press, Reading, Sense,
-    SunEvent, SunOffset, TimeOfDay, TimeWindow, Trigger, Weekday, sun_time_in_utc_minutes,
+    Date, Days, Kind, Level, LocalMoment, Location, Measure, Measured, Moved, OnOff, Press,
+    Reading, Sense, SunEvent, SunOffset, TimeOfDay, TimeWindow, Trigger, Weekday,
+    sun_time_in_utc_minutes,
 };
 use domain::{Cause, Change, Entry, Retention};
 use ports::{AutomationRepository, BoxFuture, Calendar, History, HistoryQuery, PlaceRepository};
@@ -1384,10 +1385,13 @@ fn recording_levels_tells_which_ones_moved() {
     let known = [(Measure::Temperature, None), (Measure::Battery, None)];
     fixture.home.announce(bedroom(&known)).unwrap();
     let told = |levels| fixture.home.record_levels(&id, levels);
-    let moved = |from, to| Moved {
-        device: id.clone(),
-        from,
-        to,
+    let moves = |levels| -> Vec<_> {
+        let moves = told(levels).unwrap();
+        assert!(moves.iter().all(|moved| moved.device == id));
+        moves
+            .iter()
+            .map(|moved| (moved.from.last, moved.to.last))
+            .collect()
     };
 
     assert_eq!(told(vec![degrees(20.0), battery(90.0)]), Ok(vec![]));
@@ -1395,15 +1399,15 @@ fn recording_levels_tells_which_ones_moved() {
     assert_eq!(told(vec![degrees(20.0), battery(90.0)]), Ok(vec![]));
     assert_eq!(events_of(&fixture).len(), before);
     assert_eq!(
-        told(vec![degrees(20.5), battery(90.0)]),
-        Ok(vec![moved(degrees(20.0), degrees(20.5))])
+        moves(vec![degrees(20.5), battery(90.0)]),
+        [(degrees(20.0), degrees(20.5))]
     );
     assert_eq!(
-        told(vec![degrees(22.0), battery(80.0)]),
-        Ok(vec![
-            moved(degrees(20.5), degrees(22.0)),
-            moved(battery(90.0), battery(80.0))
-        ])
+        moves(vec![degrees(22.0), battery(80.0)]),
+        [
+            (degrees(20.5), degrees(22.0)),
+            (battery(90.0), battery(80.0))
+        ]
     );
     let humidity = Level::new(Measure::Humidity, 50.0).unwrap();
     let refused = told(vec![humidity]);
@@ -1433,8 +1437,8 @@ fn an_automation_runs_when_a_level_crosses_its_threshold() {
     fixture.home.add_automation(automation).unwrap();
     let moved = |from, to| Moved {
         device: device.clone(),
-        from: degrees(from),
-        to: degrees(to),
+        from: Measured::first(degrees(from)),
+        to: Measured::first(degrees(to)),
     };
 
     assert_eq!(
