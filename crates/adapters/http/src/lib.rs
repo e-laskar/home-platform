@@ -1,6 +1,7 @@
 //! REST and WebSocket API, plus the static files of the dashboard.
 
 mod access;
+mod alerts;
 mod automations;
 mod devices;
 mod dto;
@@ -42,6 +43,7 @@ pub fn router(home: Arc<Home>, feed: LiveFeed, gate: Gate, dashboard: &Path) -> 
             "/api/automations/{id}",
             put(automations::change_automation).delete(automations::remove_automation),
         )
+        .route("/api/alerts/test", post(alerts::send_test_alert))
         .route("/api/place", get(place::show_place).put(place::set_place))
         .route("/api/history", get(history::list_history))
         .route("/api/live", get(live::live))

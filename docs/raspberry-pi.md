@@ -62,6 +62,37 @@ Caddy makes a certificate of its own for the Pi, which browsers do not know: the
 - Windows: open it, Install Certificate, Trusted Root Certification Authorities.
 - macOS: open it in Keychain Access, in System, and set it to Always Trust.
 
+## Get alerts on the phones
+
+Automations can send alerts to phones with the [ntfy](https://ntfy.sh) app, for Android and iPhone. ntfy runs on the Pi too, so alerts stay on your network: a phone gets them at home, or once it is back.
+
+1. Make up a topic that is hard to guess, since whoever knows it can read the alerts and send some:
+
+   ```bash
+   echo "home-$(openssl rand -hex 8)"
+   ```
+
+2. Add these lines to `.env`, with your topic:
+
+   ```bash
+   COMPOSE_PROFILES=alerts
+   HOME_PLATFORM_ALERTS=http://ntfy/home-0123456789abcdef
+   ```
+
+3. Start ntfy, and the home again:
+
+   ```bash
+   docker compose up -d
+   ```
+
+4. Install the certificate of the Pi on the phone, as above, then the ntfy app. In it, subscribe to your topic, with **Use another server** and `https://raspberrypi.local:8444`.
+
+5. In the home, click **Send a test alert**.
+
+On an iPhone, alerts may come hours late unless `.env` also has `NTFY_UPSTREAM_BASE_URL=https://ntfy.sh`: only that server may wake the app. It is told that an alert is waiting, not what it says.
+
+To get alerts away from home without a VPN, use the public server instead: leave `COMPOSE_PROFILES` out, set `HOME_PLATFORM_ALERTS` to `https://ntfy.sh/` followed by your topic, and subscribe to it in the app without changing the server. Your alerts then go through ntfy.sh, which can read them.
+
 ## Forgot the password
 
 ```bash

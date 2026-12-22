@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 use tempfile::TempDir;
@@ -45,6 +46,13 @@ struct World {
     service: Option<std::net::TcpListener>,
     porch_connects: Vec<u16>,
     minutes_gone: i64,
+    phones: Option<Phones>,
+}
+
+#[derive(Debug, Clone)]
+struct Phones {
+    address: String,
+    received: Arc<Mutex<Vec<Value>>>,
 }
 
 fn install(folder: &Path, name: &str, program: &Path) {
@@ -97,7 +105,9 @@ impl World {
             )
             .unwrap();
         }
+        let alerts = self.phones.as_ref().map(|phones| phones.address.as_str());
         let settings = server::Settings {
+            alerts: server::alerts_from(alerts, None).unwrap(),
             dashboard: PathBuf::from("no-dashboard-files"),
             database: storage.path().join("home.db"),
             integrations,
@@ -236,6 +246,11 @@ impl World {
             "turn_off" => format!("turn off {light}"),
             "set_brightness" => format!("set the brightness of {light} to {}%", command["percent"]),
             other => panic!("unexpected command {other}"),
+        };
+        let then = match (automation["action"]["alert"].as_str(), light.is_empty()) {
+            (Some(alert), true) => format!("send '{alert}'"),
+            (Some(alert), false) => format!("{then} and send '{alert}'"),
+            (None, _) => then,
         };
         let when_one = |trigger: &Value| match trigger["type"].as_str().unwrap() {
             "press" => {
@@ -621,7 +636,14 @@ fn automation_from(name: &str, sentence: &str) -> Value {
     let when = parts.next().unwrap();
     let then = parts.next().unwrap();
     let conditions: Vec<_> = parts.map(condition_from).collect();
-    let (lights, command) = if let Some(light) = then.strip_prefix("turn on ") {
+    let (then, alert) = match then.split_once("send '") {
+        Some((then, alert)) => (then, Some(alert.trim_end_matches('\''))),
+        None => (then, None),
+    };
+    let then = then.trim_end_matches(" and ");
+    let (lights, command) = if then.is_empty() {
+        ("", json!({ "type": "turn_on" }))
+    } else if let Some(light) = then.strip_prefix("turn on ") {
         (light, json!({ "type": "turn_on" }))
     } else if let Some(light) = then.strip_prefix("turn off ") {
         (light, json!({ "type": "turn_off" }))
@@ -634,11 +656,12 @@ fn automation_from(name: &str, sentence: &str) -> Value {
             json!({ "type": "set_brightness", "percent": percent }),
         )
     };
-    let devices: Vec<_> = lights.split(" and ").map(id).collect();
+    let lights = lights.split(" and ").filter(|light| !light.is_empty());
+    let devices: Vec<_> = lights.map(id).collect();
     json!({
         "name": name,
         "triggers": triggers_from(when),
-        "action": { "devices": devices, "command": command },
+        "action": { "devices": devices, "command": command, "alert": alert },
         "conditions": conditions
     })
 }
@@ -1337,6 +1360,55 @@ async fn minutes_go_by(world: &mut World, minutes: i64) {
         let (status, _) = world.post("/api/simulator/clock", body).await;
         assert_eq!(status, 204);
     }
+}
+
+#[given("the phones of the home get its alerts")]
+async fn phones_get_alerts(world: &mut World) {
+    let received = Arc::new(Mutex::new(Vec::new()));
+    let heard = received.clone();
+    let hear = move |body: String| async move {
+        let alert = serde_json::from_str(&body).unwrap();
+        heard.lock().unwrap().push(alert);
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = format!("http://{}/my-home", listener.local_addr().unwrap());
+    let router = axum::Router::new().route("/", axum::routing::post(hear));
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    world.phones = Some(Phones { address, received });
+    world.start_server().await;
+    world.open_dashboard().await;
+}
+
+#[then(expr = "the phones get {string}")]
+async fn phones_got(world: &mut World, message: String) {
+    let received = world.phones.as_ref().unwrap().received.clone();
+    let got = async {
+        while !received
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|alert| alert["message"] == message && alert["topic"] == "my-home")
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    let in_time = tokio::time::timeout(Duration::from_secs(5), got).await;
+    in_time.expect("the phones get the alert in time");
+}
+
+#[then("the dashboard can send alerts")]
+async fn can_send_alerts(world: &mut World) {
+    assert_eq!(world.shown["alerts"], true);
+}
+
+#[then("the dashboard cannot send alerts")]
+async fn cannot_send_alerts(world: &mut World) {
+    assert_eq!(world.shown["alerts"], false);
+}
+
+#[when("I send a test alert")]
+async fn send_test_alert(world: &mut World) {
+    world.reply = Some(world.post("/api/alerts/test", json!({})).await);
 }
 
 #[then(expr = "the history shows, newest first:")]

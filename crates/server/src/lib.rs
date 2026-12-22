@@ -5,13 +5,14 @@ mod reports;
 mod schedule;
 mod simulator;
 
+use adapter_alerts::{InvalidAddress, Ntfy};
 use adapter_http::{Gate, LiveFeed};
 use adapter_integrations::{Integrations, Launch, Timing};
 use adapter_secrets::Argon2Secrets;
 use adapter_sqlite::SqliteDevices;
 use application::{
     Access, Home, Storage,
-    ports::{Clock, StorageFailed},
+    ports::{Alerts, Clock, StorageFailed},
 };
 use axum::Router;
 use calendar::ZonedCalendar;
@@ -54,6 +55,18 @@ pub struct Settings {
     pub own_names: Vec<String>,
     pub behind_https: bool,
     pub launch: Launch,
+    pub alerts: Option<Arc<dyn Alerts>>,
+}
+
+pub fn alerts_from(
+    address: Option<&str>,
+    token: Option<&str>,
+) -> Result<Option<Arc<dyn Alerts>>, InvalidAddress> {
+    let Some(address) = address.filter(|address| !address.is_empty()) else {
+        return Ok(None);
+    };
+    let token = token.filter(|token| !token.is_empty()).map(str::to_owned);
+    Ok(Some(Arc::new(Ntfy::at(address, token)?)))
 }
 
 pub struct Started {
@@ -106,13 +119,14 @@ pub fn app(settings: &Settings) -> Result<Started, StorageFailed> {
         history: Arc::new(devices.history()),
         devices: Arc::new(devices),
     };
-    let home = Arc::new(Home::new(
+    let home = Home::new(
         Arc::new(integrations.clone()),
         storage,
         Arc::new(feed.clone()),
         Arc::new(SystemClock),
         Arc::new(ZonedCalendar),
-    ));
+    );
+    let home = Arc::new(home.with_alerts(settings.alerts.clone()));
 
     schedule::forget_old_history(&home, SystemTime::now(), retention);
     let scheduled = home.clone();
@@ -168,6 +182,15 @@ mod tests {
             own_names_from(Some(" raspberrypi.local, Home.LAN ,,")),
             ["raspberrypi.local", "home.lan"]
         );
+    }
+
+    #[test]
+    fn alerts_are_sent_only_when_told_where() {
+        let sent = |address| alerts_from(address, Some("")).map(|alerts| alerts.is_some());
+        assert_eq!(sent(None), Ok(false));
+        assert_eq!(sent(Some("")), Ok(false));
+        assert_eq!(sent(Some("https://ntfy.sh/my-home")), Ok(true));
+        assert_eq!(sent(Some("ntfy.sh")), Err(InvalidAddress));
     }
 
     #[test]

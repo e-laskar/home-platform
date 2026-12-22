@@ -17,6 +17,7 @@ publish = false
 [workspace.dependencies]
 domain = { path = "crates/domain" }
 application = { path = "crates/application" }
+adapter-alerts = { path = "crates/adapters/alerts" }
 adapter-http = { path = "crates/adapters/http" }
 adapter-integrations = { path = "crates/adapters/integrations" }
 simulated-integration = { path = "crates/integrations/simulated" }

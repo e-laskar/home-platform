@@ -42,7 +42,14 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let retention = server::retention_from(days.as_deref())
         .map_err(|invalid| format!("HOME_PLATFORM_HISTORY_DAYS: {invalid}"))?;
 
+    let alerts = server::alerts_from(
+        env::var("HOME_PLATFORM_ALERTS").ok().as_deref(),
+        env::var("HOME_PLATFORM_ALERTS_TOKEN").ok().as_deref(),
+    )
+    .map_err(|invalid| format!("HOME_PLATFORM_ALERTS: {invalid}"))?;
+
     let settings = server::Settings {
+        alerts,
         dashboard: PathBuf::from(dashboard),
         database: database.clone(),
         integrations: std::path::absolute(integrations)?,

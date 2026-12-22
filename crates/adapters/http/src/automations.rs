@@ -83,9 +83,9 @@ mod tests {
     use crate::testing::api_whose_storage_fails_with;
     use axum::body::to_bytes;
     use domain::{
-        Action, Automation, AutomationId, CommandRequest, Condition, Crossing, Days, DeviceId,
-        Lasting, Level, Measure, OnOff, Press, Reading, SunEvent, SunOffset, TimeOfDay, TimeWindow,
-        Trigger, Weekday,
+        Action, AlertText, Automation, AutomationId, CommandRequest, Condition, Crossing, Days,
+        DeviceId, Lasting, Level, Measure, OnOff, Press, Reading, SunEvent, SunOffset, TimeOfDay,
+        TimeWindow, Trigger, Weekday,
     };
     use serde_json::{Value, json};
 
@@ -97,6 +97,7 @@ mod tests {
         let action = Action {
             devices: vec![DeviceId::new("living-room")],
             command: CommandRequest::SetBrightness { percent: 40 },
+            alert: None,
         };
         Automation::new("Reading light", vec![trigger], action).unwrap()
     }
@@ -184,6 +185,20 @@ mod tests {
                 json!([json])
             );
         }
+    }
+
+    #[test]
+    fn an_alert_is_read_from_and_shown_as_json() {
+        let mut automation = dim_living_room_on_long_press();
+        automation.action.alert = AlertText::new("Good night").ok();
+        let mut json = dim_living_room_json();
+        json["action"]["alert"] = json!("Good night");
+
+        let read: AutomationDto = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(Automation::try_from(read), Ok(automation.clone()));
+        let shown = SavedAutomationDto::from((AutomationId::new(7), automation));
+        json["id"] = json!(7);
+        assert_eq!(serde_json::to_value(shown).unwrap(), json);
     }
 
     #[test]

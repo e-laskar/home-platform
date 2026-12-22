@@ -15,7 +15,9 @@ mod sun;
 mod time;
 
 pub use access::{InvalidPassword, Password, SESSION_LIFETIME, session_is_open};
-pub use automation::{Action, Automation, AutomationId, AutomationRefusal, Trigger};
+pub use automation::{
+    Action, AlertText, Automation, AutomationId, AutomationRefusal, InvalidAlert, Trigger,
+};
 pub use button::{Press, Pressed};
 pub use command::{Command, CommandRequest, Refusal};
 pub use condition::{Condition, Days, InvalidWindow, NoDays, TimeWindow};

@@ -94,3 +94,14 @@ pub trait Secrets: Send + Sync {
     fn new_token(&self) -> String;
     fn digest(&self, token: &str) -> String;
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AlertFailed(pub String);
+
+pub trait Alerts: Send + Sync {
+    fn send<'a>(
+        &'a self,
+        title: &'a str,
+        message: &'a str,
+    ) -> BoxFuture<'a, Result<(), AlertFailed>>;
+}

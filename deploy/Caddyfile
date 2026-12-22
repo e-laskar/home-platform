@@ -9,3 +9,7 @@
 {$HOME_PLATFORM_NAME:raspberrypi.local}:8443 {
 	reverse_proxy zigbee2mqtt:8080
 }
+
+{$HOME_PLATFORM_NAME:raspberrypi.local}:8444 {
+	reverse_proxy ntfy:80
+}

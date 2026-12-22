@@ -825,3 +825,37 @@ test('changing an automation starts from the duration it waits for', async () =>
 	await fireEvent.click(button('Save automation'));
 	expect(sentAutomation().triggers).toEqual([expecting('hallway', 'no_motion')]);
 });
+
+test('alerts are told in the sentence of their automation', async () => {
+	render(Dashboard);
+	const alert = 'Someone rings';
+	await serverShows([
+		{ ...turnOnKitchen, action: { ...turnOnKitchen.action, alert } },
+		{ ...turnOnKitchen, id: 2, action: { ...turnOnKitchen.action, devices: [], alert } }
+	]);
+	expect(
+		section().getByText('When Hall button gets a double press, turn on Kitchen and send “Someone rings”')
+	).toBeTruthy();
+	expect(section().getByText('When Hall button gets a double press, send “Someone rings”')).toBeTruthy();
+});
+
+const alertField = () => section().getByRole<HTMLInputElement>('textbox', { name: 'Alert on the phones (optional)' });
+
+test('an automation can send an alert, changed or removed later', async () => {
+	fetchMock.mockImplementation(async () => new Response(JSON.stringify(turnOnKitchen)));
+	render(Dashboard);
+	await serverShows([]);
+	await fireEvent.click(button('Add an automation'));
+	expect(alertField().value).toBe('');
+	await fireEvent.input(alertField(), { target: { value: 'Someone rings' } });
+	await fireEvent.click(button('Save automation'));
+	expect(sentAutomation().action).toEqual({ devices: [], command: { type: 'turn_on' }, alert: 'Someone rings' });
+
+	const action = { ...turnOnKitchen.action, alert: 'Someone rings' };
+	await serverShows([{ ...turnOnKitchen, action }]);
+	await fireEvent.click(button('Edit Night light'));
+	expect(alertField().value).toBe('Someone rings');
+	await fireEvent.input(alertField(), { target: { value: '' } });
+	await fireEvent.click(button('Save automation'));
+	expect(sentAutomation().action).toEqual(turnOnKitchen.action);
+});
