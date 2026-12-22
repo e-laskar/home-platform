@@ -38,6 +38,7 @@ struct World {
     automation_sentence: String,
     with_porch: bool,
     zigbee: Option<zigbee::FakeZigbee2Mqtt>,
+    own_names: Vec<String>,
 }
 
 fn install(folder: &Path, name: &str, program: &Path) {
@@ -83,6 +84,7 @@ impl World {
             database: storage.path().join("home.db"),
             integrations,
             retention: domain::Retention::DEFAULT,
+            own_names: self.own_names.clone(),
         };
         let app = server::app(&settings).unwrap().router;
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -543,6 +545,11 @@ async fn website_turns_on(world: &mut World, website: String, name: String) {
         .await
         .unwrap();
     world.website_status = Some(response.status().as_u16());
+}
+
+#[given(expr = "the home answers to {string}")]
+async fn home_answers_to(world: &mut World, name: String) {
+    world.own_names.push(name);
 }
 
 #[when(expr = "a website on {string} opens the live feed")]

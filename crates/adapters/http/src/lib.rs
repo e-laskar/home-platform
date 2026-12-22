@@ -10,7 +10,7 @@ mod place;
 #[cfg(test)]
 mod testing;
 
-pub use host::refuse_other_websites;
+pub use host::{OwnNames, refuse_other_websites};
 pub use live::LiveFeed;
 
 use application::Home;

@@ -13,3 +13,9 @@ Feature: Refuse other websites
     Given a simulated light "Kitchen" that is off
     When a website on "evil.example" opens the live feed
     Then the website is refused
+
+  Scenario: The home answers to the names it is given
+    Given the home answers to "raspberrypi.local"
+    And a simulated light "Kitchen" that is off
+    When a website on "raspberrypi.local" asks to turn on "Kitchen"
+    Then the dashboard shows "Kitchen" as on
