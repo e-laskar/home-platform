@@ -1,6 +1,6 @@
 use crate::{
     Api,
-    dto::{CommandDto, DeviceDto, NameDto, snapshot},
+    dto::{CommandDto, DeviceDto, NameDto, RoomDto, snapshot},
 };
 use application::Error;
 use axum::{
@@ -44,6 +44,21 @@ pub(crate) async fn rename_device(
         Err(rejection) => return failure(rejection.status(), "This name is not understood"),
     };
     match api.home.rename(&DeviceId::new(id), &name) {
+        Ok(device) => Json(DeviceDto::from(device)).into_response(),
+        Err(error) => failure(status_of(&error), &error.to_string()),
+    }
+}
+
+pub(crate) async fn move_device(
+    State(api): State<Api>,
+    Path(id): Path<String>,
+    room: Result<Json<RoomDto>, JsonRejection>,
+) -> Response {
+    let room = match room {
+        Ok(Json(RoomDto { room })) => room,
+        Err(rejection) => return failure(rejection.status(), "This room is not understood"),
+    };
+    match api.home.move_to_room(&DeviceId::new(id), room.as_deref()) {
         Ok(device) => Json(DeviceDto::from(device)).into_response(),
         Err(error) => failure(status_of(&error), &error.to_string()),
     }
@@ -126,5 +141,8 @@ mod tests {
         }));
         let renamed = rename_device(api(), Path("kitchen".into()), pantry).await;
         assert_eq!(status_and_body(renamed).await, expected);
+        let no_room = Ok(Json(RoomDto { room: None }));
+        let moved = move_device(api(), Path("kitchen".into()), no_room).await;
+        assert_eq!(status_and_body(moved).await, expected);
     }
 }

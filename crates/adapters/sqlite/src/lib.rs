@@ -27,7 +27,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-const SCHEMA_CHANGES: [&str; 14] = [
+const SCHEMA_CHANGES: [&str; 15] = [
     "CREATE TABLE devices (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -179,10 +179,11 @@ const SCHEMA_CHANGES: [&str; 14] = [
     ALTER TABLE history ADD COLUMN position INTEGER;
     ALTER TABLE history ADD COLUMN target INTEGER;
     ALTER TABLE automations ADD COLUMN target INTEGER;",
+    "ALTER TABLE devices ADD COLUMN room TEXT",
 ];
 
 const COLUMNS: &str = "id, name, is_on, brightness, reported_at_ms, kind, last_press, reading,
-                       is_open, position, target";
+                       is_open, position, target, room";
 const PLACES: Places = Places {
     is_on: 2,
     brightness: 3,
@@ -290,8 +291,8 @@ impl DeviceRepository for SqliteDevices {
         transaction
             .execute(
                 "INSERT INTO devices (id, name, is_on, brightness, reported_at_ms, kind, last_press,
-                                      reading, is_open, position, target)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                                      reading, is_open, position, target, room)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
                  ON CONFLICT (id) DO UPDATE SET
                      name = excluded.name,
                      is_on = excluded.is_on,
@@ -302,7 +303,8 @@ impl DeviceRepository for SqliteDevices {
                      reading = excluded.reading,
                      is_open = excluded.is_open,
                      position = excluded.position,
-                     target = excluded.target",
+                     target = excluded.target,
+                     room = excluded.room",
                 params![
                     device.id().as_str(),
                     device.name(),
@@ -314,7 +316,8 @@ impl DeviceRepository for SqliteDevices {
                     reading,
                     setting.is_open,
                     setting.position,
-                    setting.target
+                    setting.target,
+                    device.room()
                 ],
             )
             .map_err(failed)?;
@@ -416,6 +419,10 @@ pub(crate) fn press_name(press: Press) -> &'static str {
 }
 
 fn device_from(row: &Row) -> rusqlite::Result<Device> {
+    Ok(roomless_device_from(row)?.in_room(row.get(11)?))
+}
+
+fn roomless_device_from(row: &Row) -> rusqlite::Result<Device> {
     let id = DeviceId::new(row.get::<_, String>(0)?);
     let name: String = row.get(1)?;
     let kind: String = row.get(5)?;
@@ -545,6 +552,19 @@ mod tests {
     fn cover(open: bool, position: Option<i64>) -> Setting {
         let position = position.map(|percent| Position::new(percent).unwrap());
         Setting::Cover(CoverValue { open, position })
+    }
+
+    #[test]
+    fn devices_are_kept_in_their_room_until_taken_out() {
+        let folder = TempDir::new().unwrap();
+        let devices = database(&folder);
+        let light = light("kitchen", OnOff::On, None);
+        for room in [None, Some("Upstairs"), Some("Ground floor"), None] {
+            let light = light.clone().in_room(room.map(str::to_owned));
+            devices.save(light.clone()).unwrap();
+            assert_eq!(devices.all().unwrap(), [light.clone()]);
+            assert_eq!(devices.find(light.id()).unwrap(), Some(light));
+        }
     }
 
     #[test]
@@ -701,7 +721,7 @@ mod tests {
         let path = folder.path().join("home.db");
         drop(database(&folder));
         let newer = Connection::open(&path).unwrap();
-        newer.pragma_update(None, "user_version", 15).unwrap();
+        newer.pragma_update(None, "user_version", 16).unwrap();
         drop(newer);
 
         let Err(StorageFailed(reason)) = SqliteDevices::open(&path) else {
@@ -709,7 +729,7 @@ mod tests {
         };
 
         let expected =
-            "the database comes from a newer version (schema 15, this version knows up to 14)";
+            "the database comes from a newer version (schema 16, this version knows up to 15)";
         assert_eq!(reason, expected);
     }
 
@@ -841,6 +861,7 @@ mod tests {
                  ALTER TABLE devices DROP COLUMN is_open;
                  ALTER TABLE devices DROP COLUMN position;
                  ALTER TABLE devices DROP COLUMN target;
+                 ALTER TABLE devices DROP COLUMN room;
                  ALTER TABLE history DROP COLUMN is_open;
                  ALTER TABLE history DROP COLUMN position;
                  ALTER TABLE history DROP COLUMN target;

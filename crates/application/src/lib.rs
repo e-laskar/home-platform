@@ -203,6 +203,13 @@ impl Home {
         self.save_and_publish(device, event, Cause::Dashboard)
     }
 
+    pub fn move_to_room(&self, id: &DeviceId, room: Option<&str>) -> Result<Device, Error> {
+        let _guard = self.lock_recording();
+        let mut device = self.find(id)?;
+        let event = device.move_to(room).map_err(Error::InvalidName)?;
+        self.save_and_publish(device, event, Cause::Dashboard)
+    }
+
     /// Records a value reported by a device, whatever caused the change.
     pub fn record_state(&self, id: &DeviceId, value: Setting) -> Result<Device, Error> {
         self.record_value(id, value, Cause::Device)
@@ -235,10 +242,14 @@ impl Home {
             .as_ref()
             .map_or(name, |device| device.name())
             .to_owned();
+        let room = stored
+            .as_ref()
+            .and_then(|device| device.room())
+            .map(str::to_owned);
         let now = self.clock.now();
         let known = stored.filter(|device| announced_as(device.kind(), kind));
         let is_new = known.is_none();
-        let mut device = known.unwrap_or_else(|| match kind {
+        let device = known.unwrap_or_else(|| match kind {
             Announced::Controlled(value) => {
                 let reported_at = now;
                 Device::controlled(id.clone(), name, State { value, reported_at })
@@ -250,6 +261,7 @@ impl Home {
             }
             Announced::Climate => Device::climate(id.clone(), name),
         });
+        let mut device = device.in_room(room);
         let recorded = match kind {
             Announced::Controlled(value) => device.record(State {
                 value,

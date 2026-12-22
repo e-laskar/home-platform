@@ -205,6 +205,10 @@ mod tests {
                 device: DeviceId::new("kitchen"),
                 name: "Cooking".to_owned(),
             },
+            Event::Moved {
+                device: DeviceId::new("kitchen"),
+                room: Some("Ground floor".to_owned()),
+            },
             Event::AutomationSaved {
                 id: AutomationId::new(1),
             },

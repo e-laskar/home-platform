@@ -211,7 +211,10 @@ impl World {
     }
 
     async fn sees_in_room(&mut self, name: &str, room: Option<&str>) {
-        while self.listed(name).is_none_or(|device| device["room"].as_str() != room) {
+        while self
+            .listed(name)
+            .is_none_or(|device| device["room"].as_str() != room)
+        {
             self.next_update().await;
         }
     }
