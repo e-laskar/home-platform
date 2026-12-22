@@ -1,6 +1,9 @@
 //! Runs the Gherkin scenarios against the real server, through its public API.
 //! "The dashboard" is a client of the live feed, exactly like the web page.
 
+#[path = "acceptance/zigbee.rs"]
+mod zigbee;
+
 use cucumber::{World as _, given, then, when};
 use futures_util::StreamExt;
 use serde_json::{Value, json};
@@ -34,6 +37,7 @@ struct World {
     automation: Option<u64>,
     automation_sentence: String,
     with_porch: bool,
+    zigbee: Option<zigbee::FakeZigbee2Mqtt>,
 }
 
 fn install(folder: &Path, name: &str, program: &Path) {
@@ -61,6 +65,18 @@ impl World {
                 "/../../testing/integrations/porch"
             );
             install(&integrations, "porch", Path::new(porch));
+        }
+        if let Some(zigbee) = &self.zigbee {
+            let script = integrations.join("zigbee");
+            let program = env!("CARGO_BIN_EXE_zigbee");
+            let port = zigbee.port;
+            fs::write(
+                &script,
+                format!("#!/bin/sh\nHOME_PLATFORM_MQTT=mqtt://127.0.0.1:{port} exec {program}\n"),
+            )
+            .unwrap();
+            fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+                .unwrap();
         }
         let settings = server::Settings {
             dashboard: PathBuf::from("no-dashboard-files"),
@@ -602,6 +618,48 @@ async fn porch_integration_installed(world: &mut World) {
 #[when(expr = "the porch integration pairs a light {string}")]
 async fn porch_integration_pairs(world: &mut World, _name: String) {
     world.simulate("Porch", json!({ "type": "pair" })).await;
+}
+
+#[given(
+    expr = "Zigbee2MQTT has paired a dimmable light {string} that is on at {int}% and a button {string}"
+)]
+async fn zigbee_paired(world: &mut World, light: String, percent: u32, button: String) {
+    let brightness = (f64::from(percent) * 2.54).round();
+    let state = json!({ "state": "ON", "brightness": brightness, "linkquality": 80 });
+    let devices = vec![zigbee::light(&light, state), zigbee::button(&button)];
+    world.zigbee = Some(zigbee::FakeZigbee2Mqtt::start(devices, id).await);
+    world.start_server().await;
+    world.open_dashboard().await;
+    while world.listed(&light).is_none() || world.listed(&button).is_none() {
+        world.next_update().await;
+    }
+}
+
+#[when(expr = "Zigbee2MQTT reports {string} as off")]
+async fn zigbee_reports_off(world: &mut World, name: String) {
+    world
+        .zigbee
+        .as_ref()
+        .unwrap()
+        .report(&name, json!({ "state": "OFF" }))
+        .await;
+}
+
+#[when(expr = "{string} sends the action {string}")]
+async fn zigbee_action(world: &mut World, name: String, action: String) {
+    world.zigbee.as_ref().unwrap().act(&name, &action).await;
+}
+
+#[when(expr = "Zigbee2MQTT says {string} is offline")]
+async fn zigbee_offline(world: &mut World, name: String) {
+    world.zigbee.as_ref().unwrap().go_offline(&name).await;
+}
+
+#[when(expr = "Zigbee2MQTT pairs a light {string} that is off")]
+async fn zigbee_pairs(world: &mut World, name: String) {
+    let state = json!({ "state": "OFF", "brightness": 254 });
+    let zigbee = world.zigbee.as_ref().unwrap();
+    zigbee.pair(zigbee::light(&name, state), id).await;
 }
 
 #[when("the porch integration stops")]
