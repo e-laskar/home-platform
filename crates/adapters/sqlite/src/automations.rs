@@ -1,4 +1,7 @@
-use crate::{conditions, failed, lock, press_from, press_name, unknown, unreadable};
+use crate::{
+    conditions, failed, lock, press_from, press_name, reading_from, reading_name, unknown,
+    unreadable,
+};
 use application::ports::{AutomationRepository, StorageFailed};
 use domain::{
     Action, Automation, AutomationId, CommandRequest, DeviceId, InvalidOffset, InvalidTime,
@@ -115,8 +118,9 @@ fn save_parts(
         let columns = TriggerColumns::of(trigger);
         connection.execute(
             "INSERT INTO automation_triggers (automation, position, kind, button, press,
-                                              at_minute, sun_event, offset_minutes)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                                              at_minute, sun_event, offset_minutes,
+                                              sensor, reading)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
             params![
                 automation,
                 position as i64,
@@ -125,7 +129,9 @@ fn save_parts(
                 columns.press,
                 columns.at_minute,
                 columns.sun_event,
-                columns.offset_minutes
+                columns.offset_minutes,
+                columns.sensor,
+                columns.reading
             ],
         )?;
     }
@@ -140,7 +146,8 @@ fn save_parts(
 
 fn load_triggers(connection: &Connection) -> rusqlite::Result<HashMap<i64, Vec<Trigger>>> {
     let mut statement = connection.prepare(
-        "SELECT automation, kind, button, press, at_minute, sun_event, offset_minutes
+        "SELECT automation, kind, button, press, at_minute, sun_event, offset_minutes,
+                sensor, reading
          FROM automation_triggers ORDER BY automation, position",
     )?;
     let mut triggers: HashMap<i64, Vec<Trigger>> = HashMap::new();
@@ -173,6 +180,8 @@ struct TriggerColumns<'a> {
     at_minute: Option<u16>,
     sun_event: Option<&'static str>,
     offset_minutes: Option<i16>,
+    sensor: Option<&'a str>,
+    reading: Option<&'static str>,
 }
 
 impl<'a> TriggerColumns<'a> {
@@ -182,6 +191,12 @@ impl<'a> TriggerColumns<'a> {
                 kind: "press",
                 button: Some(button.as_str()),
                 press: Some(press_name(*press)),
+                ..Self::default()
+            },
+            Trigger::Sensor { sensor, reading } => Self {
+                kind: "sensor",
+                sensor: Some(sensor.as_str()),
+                reading: Some(reading_name(*reading)),
                 ..Self::default()
             },
             Trigger::At(time) => Self {
@@ -212,6 +227,10 @@ fn trigger_from(row: &Row) -> rusqlite::Result<Trigger> {
         "press" => Ok(Trigger::Press {
             button: DeviceId::new(row.get::<_, String>(2)?),
             press: press_from(3, &row.get::<_, String>(3)?)?,
+        }),
+        "sensor" => Ok(Trigger::Sensor {
+            sensor: DeviceId::new(row.get::<_, String>(7)?),
+            reading: reading_from(8, &row.get::<_, String>(8)?)?,
         }),
         "time" => Ok(Trigger::At(time_from_minute(4, row.get(4)?)?)),
         "sun" => {

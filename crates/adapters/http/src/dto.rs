@@ -1,8 +1,8 @@
 use application::{Error, Home, Place};
 use domain::{
     Action, Automation, AutomationId, Brightness, CommandRequest, Condition, Days, Device,
-    DeviceId, InvalidOffset, InvalidTime, Kind, Location, OnOff, Press, Pressed, SunEvent,
-    SunOffset, TimeOfDay, TimeWindow, Trigger, Weekday,
+    DeviceId, InvalidOffset, InvalidTime, Kind, Location, OnOff, Press, Pressed, Reading, Sense,
+    Sensed, SunEvent, SunOffset, TimeOfDay, TimeWindow, Trigger, Weekday,
 };
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -32,6 +32,12 @@ enum KindDto {
     Button {
         last_press: Option<PressedDto>,
     },
+    Contact {
+        last_reading: Option<SensedDto>,
+    },
+    Motion {
+        last_reading: Option<SensedDto>,
+    },
 }
 
 #[derive(Serialize)]
@@ -48,6 +54,52 @@ pub(crate) enum PressDto {
     Long,
 }
 
+#[derive(Serialize)]
+struct SensedDto {
+    reading: ReadingDto,
+    at: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ReadingDto {
+    Open,
+    Closed,
+    Motion,
+    NoMotion,
+}
+
+impl From<Reading> for ReadingDto {
+    fn from(reading: Reading) -> Self {
+        match reading {
+            Reading::Open => Self::Open,
+            Reading::Closed => Self::Closed,
+            Reading::Motion => Self::Motion,
+            Reading::NoMotion => Self::NoMotion,
+        }
+    }
+}
+
+impl From<ReadingDto> for Reading {
+    fn from(reading: ReadingDto) -> Self {
+        match reading {
+            ReadingDto::Open => Self::Open,
+            ReadingDto::Closed => Self::Closed,
+            ReadingDto::Motion => Self::Motion,
+            ReadingDto::NoMotion => Self::NoMotion,
+        }
+    }
+}
+
+impl From<Sensed> for SensedDto {
+    fn from(Sensed { reading, at }: Sensed) -> Self {
+        Self {
+            reading: reading.into(),
+            at: millis_since_epoch(at),
+        }
+    }
+}
+
 impl From<Device> for DeviceDto {
     fn from(device: Device) -> Self {
         let kind = match device.kind() {
@@ -59,6 +111,13 @@ impl From<Device> for DeviceDto {
             Kind::Button(last_press) => KindDto::Button {
                 last_press: last_press.map(PressedDto::from),
             },
+            Kind::Sensor { sense, last } => {
+                let last_reading = last.map(SensedDto::from);
+                match sense {
+                    Sense::Contact => KindDto::Contact { last_reading },
+                    Sense::Motion => KindDto::Motion { last_reading },
+                }
+            }
         };
         Self {
             id: device.id().as_str().to_owned(),
@@ -238,6 +297,10 @@ enum TriggerDto {
         device: String,
         press: PressDto,
     },
+    Sensor {
+        device: String,
+        reading: ReadingDto,
+    },
     Time {
         at: String,
     },
@@ -263,6 +326,10 @@ impl TryFrom<TriggerDto> for Trigger {
                 button: DeviceId::new(device),
                 press: press.into(),
             }),
+            TriggerDto::Sensor { device, reading } => Ok(Self::Sensor {
+                sensor: DeviceId::new(device),
+                reading: reading.into(),
+            }),
             TriggerDto::Time { at } => Ok(Self::At(time_from(&at)?)),
             TriggerDto::Sun {
                 event,
@@ -286,6 +353,10 @@ impl From<Trigger> for TriggerDto {
             Trigger::Press { button, press } => Self::Press {
                 device: button.as_str().to_owned(),
                 press: press.into(),
+            },
+            Trigger::Sensor { sensor, reading } => Self::Sensor {
+                device: sensor.as_str().to_owned(),
+                reading: reading.into(),
             },
             Trigger::At(time) => Self::Time { at: shown(time) },
             Trigger::Sun { event, offset } => Self::Sun {
@@ -491,5 +562,29 @@ mod tests {
             let last_press = json!({ "press": name, "at": 1_797_548_000_456_u64 });
             assert_eq!(json_of(pressed)["lastPress"], last_press);
         }
+    }
+
+    #[test]
+    fn a_sensor_is_shown_with_its_last_reading() {
+        let at = UNIX_EPOCH + Duration::from_millis(1_797_548_000_123);
+        let shown = |sense, reading: Option<Reading>| {
+            let last = reading.map(|reading| Sensed { reading, at });
+            let sensor = Device::sensor(DeviceId::new("sensor"), "Sensor", sense, last);
+            serde_json::to_value(DeviceDto::from(sensor)).unwrap()
+        };
+
+        assert_eq!(
+            shown(Sense::Contact, None),
+            json!({ "id": "sensor", "name": "Sensor", "kind": "contact", "lastReading": null })
+        );
+        assert_eq!(
+            shown(Sense::Motion, Some(Reading::NoMotion)),
+            json!({
+                "id": "sensor",
+                "name": "Sensor",
+                "kind": "motion",
+                "lastReading": { "reading": "no_motion", "at": 1_797_548_000_123_u64 }
+            })
+        );
     }
 }

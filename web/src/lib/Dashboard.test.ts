@@ -447,3 +447,46 @@ test('a button can be renamed like a light', async () => {
 	await serverShows(porch);
 	expect(screen.getByText('Porch button')).toBeTruthy();
 });
+
+const sensor = (name: string, kind: string, lastReading: { reading: string; at: number } | null) => ({
+	id: name.toLowerCase(),
+	name,
+	kind,
+	lastReading
+});
+
+test('a sensor shows what it last reported and since when, and nothing to press', async () => {
+	render(Dashboard);
+	await serverShows(sensor('Door', 'contact', null), sensor('Hallway', 'motion', null));
+	expect(screen.getAllByText('Nothing reported yet')).toHaveLength(2);
+	expect(screen.queryByRole('switch')).toBeNull();
+	expect(screen.getAllByRole('button', { name: /Door|Hallway/ })).toHaveLength(2);
+	expect(screen.queryByRole('button', { name: /press/ })).toBeNull();
+
+	const at = new Date(2026, 11, 21, 9, 5, 3).getTime();
+	const since = new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+	for (const [kind, reading, shown] of [
+		['contact', 'open', 'Open'],
+		['contact', 'closed', 'Closed'],
+		['motion', 'motion', 'Motion'],
+		['motion', 'no_motion', 'No motion']
+	]) {
+		await serverShows(sensor('Sensor', kind, { reading, at }));
+		expect(screen.getByText(`${shown} since ${since}`)).toBeTruthy();
+	}
+});
+
+test('a sensor can be renamed, and a refused name is reported', async () => {
+	fetchMock.mockResolvedValue(new Response(null, { status: 500 }));
+	render(Dashboard);
+	await serverShows(sensor('Door', 'contact', null));
+
+	await fireEvent.click(screen.getByRole('button', { name: 'Rename Door' }));
+	await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+	const alert = await vi.waitFor(() => screen.getByRole('alert'));
+	expect(alert.textContent).toBe('The rename failed');
+	FakeSocket.latest.onclose!({ reason: '' });
+	await tick();
+	expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Rename Door' }).disabled).toBe(true);
+});

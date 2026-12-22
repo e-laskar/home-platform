@@ -527,3 +527,78 @@ test('the last trigger cannot be removed', async () => {
 	expect(triggerGroups()).toHaveLength(1);
 	expect(section().queryByRole('button', { name: 'Remove trigger 1' })).toBeNull();
 });
+
+const sensors = [
+	{ id: 'front-door', name: 'Front door', kind: 'contact', lastReading: null },
+	{ id: 'hallway', name: 'Hallway', kind: 'motion', lastReading: null }
+];
+
+async function serverShowsSensors(automations: object[]) {
+	const data = JSON.stringify({ devices: [...devices, ...sensors], automations });
+	FakeSocket.latest.onmessage!({ data });
+	await tick();
+}
+
+const expecting = (device: string, reading: string) => ({ type: 'sensor', device, reading });
+
+test('automations started by a sensor are told as sentences', async () => {
+	render(Dashboard);
+	const triggers = [
+		expecting('front-door', 'open'),
+		expecting('front-door', 'closed'),
+		expecting('hallway', 'motion'),
+		expecting('hallway', 'no_motion')
+	];
+	await serverShowsSensors([{ ...turnOnKitchen, triggers }]);
+
+	expect(
+		section().getByText(
+			'When Front door opens or when Front door closes or when Hallway detects motion ' +
+				'or when Hallway stops detecting motion, turn on Kitchen'
+		)
+	).toBeTruthy();
+});
+
+test('an automation can start from what a sensor reports', async () => {
+	fetchMock.mockResolvedValue(new Response(JSON.stringify(turnOnKitchen), { status: 201 }));
+	render(Dashboard);
+	await serverShowsSensors([]);
+	await fireEvent.click(button('Add an automation'));
+
+	await fireEvent.change(choose('Trigger'), { target: { value: 'sensor' } });
+	expect(section().queryByRole('combobox', { name: 'Button' })).toBeNull();
+	const offered = [...choose('Sensor').options].map((option) => option.text);
+	expect(offered).toEqual([
+		'Front door opens',
+		'Front door closes',
+		'Hallway detects motion',
+		'Hallway stops detecting motion'
+	]);
+	await fireEvent.click(button('Save automation'));
+	expect(sentAutomation().triggers).toEqual([expecting('front-door', 'open')]);
+});
+
+test('changing an automation starts from the sensor and reading it expects', async () => {
+	fetchMock.mockResolvedValue(new Response(JSON.stringify(turnOnKitchen)));
+	render(Dashboard);
+	await serverShowsSensors([{ ...turnOnKitchen, triggers: [expecting('hallway', 'no_motion')] }]);
+
+	await fireEvent.click(button('Edit Night light'));
+	expect(choose('Trigger').value).toBe('sensor');
+	expect(choose('Sensor').selectedOptions[0].text).toBe('Hallway stops detecting motion');
+	await fireEvent.change(choose('Sensor'), { target: { value: choose('Sensor').options[1].value } });
+	await fireEvent.click(button('Save automation'));
+
+	expect(sentAutomation().triggers).toEqual([expecting('front-door', 'closed')]);
+});
+
+test('sensors are offered as triggers only in a home that has one', async () => {
+	render(Dashboard);
+	await serverShows([]);
+	await fireEvent.click(button('Add an automation'));
+	const offered = () => [...choose('Trigger').options].map((option) => option.text);
+	expect(offered()).toEqual(['A button press', 'A time of day', 'Sunrise or sunset']);
+
+	await serverShowsSensors([]);
+	expect(offered()).toEqual(['A button press', 'A sensor', 'A time of day', 'Sunrise or sunset']);
+});

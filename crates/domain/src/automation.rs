@@ -1,6 +1,7 @@
 use crate::{
     CommandRequest, Condition, Device, DeviceId, InvalidName, Kind, LocalMoment, Location, OnOff,
-    Press, Refusal, SunEvent, SunOffset, TimeOfDay, device::checked_name, sun_time_in_utc_minutes,
+    Press, Reading, Refusal, SunEvent, SunOffset, TimeOfDay, device::checked_name,
+    sun_time_in_utc_minutes,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -19,6 +20,7 @@ impl AutomationId {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Trigger {
     Press { button: DeviceId, press: Press },
+    Sensor { sensor: DeviceId, reading: Reading },
     At(TimeOfDay),
     Sun { event: SunEvent, offset: SunOffset },
 }
@@ -45,6 +47,7 @@ pub enum AutomationRefusal {
     NoLight,
     Unknown(DeviceId),
     NotAButton(DeviceId),
+    NeverReports(DeviceId),
     Command(DeviceId, Refusal),
 }
 
@@ -77,11 +80,8 @@ impl Automation {
         &self.name
     }
 
-    pub fn is_triggered_by(&self, button: &DeviceId, press: Press) -> bool {
-        self.triggers.contains(&Trigger::Press {
-            button: button.clone(),
-            press,
-        })
+    pub fn is_triggered_by(&self, happened: &Trigger) -> bool {
+        self.triggers.contains(happened)
     }
 
     pub fn is_due_at(&self, moment: &LocalMoment, location: Option<Location>) -> bool {
@@ -110,10 +110,18 @@ impl Automation {
                 .ok_or_else(|| AutomationRefusal::Unknown(id.clone()))
         };
         for trigger in &self.triggers {
-            if let Trigger::Press { button, .. } = trigger
-                && !matches!(find(button)?.kind(), Kind::Button(_))
-            {
-                return Err(AutomationRefusal::NotAButton(button.clone()));
+            match trigger {
+                Trigger::Press { button, .. } => {
+                    if !matches!(find(button)?.kind(), Kind::Button(_)) {
+                        return Err(AutomationRefusal::NotAButton(button.clone()));
+                    }
+                }
+                Trigger::Sensor { sensor, reading } => {
+                    if !find(sensor)?.can_report(*reading) {
+                        return Err(AutomationRefusal::NeverReports(sensor.clone()));
+                    }
+                }
+                Trigger::At(_) | Trigger::Sun { .. } => {}
             }
         }
         for light in &self.action.devices {
@@ -128,7 +136,7 @@ impl Automation {
 impl Trigger {
     fn is_due_at(&self, moment: &LocalMoment, location: Option<Location>) -> bool {
         let due_minute = match *self {
-            Self::Press { .. } => return false,
+            Self::Press { .. } | Self::Sensor { .. } => return false,
             Self::At(time) => i64::from(time.minutes_since_midnight()),
             Self::Sun { event, offset } => {
                 let Some(utc) = location
@@ -149,8 +157,8 @@ impl Trigger {
 mod tests {
     use super::*;
     use crate::{
-        Condition, Date, Days, InvalidBrightness, InvalidName, LightValue, Location, OnOff, State,
-        SunEvent, SunOffset, TimeOfDay, TimeWindow, Weekday,
+        Condition, Date, Days, InvalidBrightness, InvalidName, LightValue, Location, OnOff,
+        Reading, Sense, State, SunEvent, SunOffset, TimeOfDay, TimeWindow, Weekday,
     };
     use std::time::SystemTime;
 
@@ -241,11 +249,11 @@ mod tests {
             turn_on_kitchen(),
         );
 
-        assert!(automation.is_triggered_by(&id("hall-button"), Press::Double));
-        assert!(automation.is_triggered_by(&id("gate-button"), Press::Long));
-        assert!(!automation.is_triggered_by(&id("hall-button"), Press::Long));
-        assert!(!automation.is_triggered_by(&id("gate-button"), Press::Double));
-        assert!(!automation.is_triggered_by(&id("porch-button"), Press::Double));
+        assert!(automation.is_triggered_by(&pressed("hall-button", Press::Double)));
+        assert!(automation.is_triggered_by(&pressed("gate-button", Press::Long)));
+        assert!(!automation.is_triggered_by(&pressed("hall-button", Press::Long)));
+        assert!(!automation.is_triggered_by(&pressed("gate-button", Press::Double)));
+        assert!(!automation.is_triggered_by(&pressed("porch-button", Press::Double)));
     }
 
     #[test]
@@ -315,6 +323,60 @@ mod tests {
         assert_eq!(
             automation(&["kitchen", "attic"], CommandRequest::TurnOn).check(&home()),
             Err(AutomationRefusal::Unknown(id("attic")))
+        );
+    }
+
+    fn front_door(reading: Reading) -> Trigger {
+        Trigger::Sensor {
+            sensor: id("front-door"),
+            reading,
+        }
+    }
+
+    #[test]
+    fn a_reading_triggers_only_the_automations_that_expect_it() {
+        let when_opened = when(
+            vec![
+                pressed("hall-button", Press::Short),
+                front_door(Reading::Open),
+            ],
+            turn_on_kitchen(),
+        );
+
+        assert!(when_opened.is_triggered_by(&front_door(Reading::Open)));
+        assert!(!when_opened.is_triggered_by(&front_door(Reading::Closed)));
+        assert!(!when_opened.is_due_at(&on_21_december_at(7, 30, 60), None));
+    }
+
+    #[test]
+    fn an_expected_reading_needs_a_known_sensor_that_reports_it() {
+        let expecting = |sensor: &str, reading| {
+            let sensor = id(sensor);
+            let mut home = home();
+            home.push(Device::sensor(
+                id("front-door"),
+                "Front door",
+                Sense::Contact,
+                None,
+            ));
+            when(vec![Trigger::Sensor { sensor, reading }], turn_on_kitchen()).check(&home)
+        };
+
+        assert_eq!(expecting("front-door", Reading::Open), Ok(()));
+        assert_eq!(expecting("front-door", Reading::Closed), Ok(()));
+        for (sensor, reading) in [
+            ("front-door", Reading::Motion),
+            ("kitchen", Reading::Open),
+            ("hall-button", Reading::Open),
+        ] {
+            assert_eq!(
+                expecting(sensor, reading),
+                Err(AutomationRefusal::NeverReports(id(sensor)))
+            );
+        }
+        assert_eq!(
+            expecting("attic-door", Reading::Open),
+            Err(AutomationRefusal::Unknown(id("attic-door")))
         );
     }
 
@@ -401,7 +463,7 @@ mod tests {
         assert!(at_half_past_seven.is_due_at(&on_21_december_at(7, 30, 60), None));
         assert!(!at_half_past_seven.is_due_at(&on_21_december_at(7, 29, 60), None));
         assert!(!at_half_past_seven.is_due_at(&on_21_december_at(7, 31, 60), None));
-        assert!(!at_half_past_seven.is_triggered_by(&id("hall-button"), Press::Short));
+        assert!(!at_half_past_seven.is_triggered_by(&pressed("hall-button", Press::Short)));
 
         let press = automation(Press::Short, CommandRequest::TurnOn);
         assert!(!press.is_due_at(&on_21_december_at(7, 30, 60), paris()));
@@ -415,7 +477,7 @@ mod tests {
         assert!(!after_sunset.is_due_at(&on_21_december_at(17, 12, 60), paris()));
         assert!(!after_sunset.is_due_at(&on_21_december_at(17, 11, 0), paris()));
         assert!(!after_sunset.is_due_at(&on_21_december_at(17, 11, 60), None));
-        assert!(!after_sunset.is_triggered_by(&DeviceId::new("hall-button"), Press::Short));
+        assert!(!after_sunset.is_triggered_by(&pressed("hall-button", Press::Short)));
 
         let before_sunrise = sun(SunEvent::Sunrise, -30);
         assert!(before_sunrise.is_due_at(&on_21_december_at(8, 11, 60), paris()));

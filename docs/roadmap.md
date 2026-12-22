@@ -54,4 +54,7 @@ The dashboard and the API ask for a login, so the server can listen on the local
 
 ## 8. Sensors
 
-Devices that only report, such as contact and temperature sensors. Their reports can trigger automations and are kept in the history.
+Devices that only report. Their reports are kept in the history.
+
+1. Contact and motion sensors: whether a door is open, or something moves. A change can trigger an automation. Simulated, and through Zigbee2MQTT. Done.
+2. Temperature, humidity and battery levels.

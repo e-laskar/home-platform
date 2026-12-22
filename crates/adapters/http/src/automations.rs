@@ -84,7 +84,7 @@ mod tests {
     use axum::body::to_bytes;
     use domain::{
         Action, Automation, AutomationId, CommandRequest, Condition, Days, DeviceId, OnOff, Press,
-        SunEvent, SunOffset, TimeOfDay, TimeWindow, Trigger, Weekday,
+        Reading, SunEvent, SunOffset, TimeOfDay, TimeWindow, Trigger, Weekday,
     };
     use serde_json::{Value, json};
 
@@ -175,6 +175,31 @@ mod tests {
             automation.triggers = vec![trigger];
             let mut read = dim_living_room_json();
             read["triggers"] = json!([json]);
+            let read: AutomationDto = serde_json::from_value(read).unwrap();
+            assert_eq!(Automation::try_from(read), Ok(automation.clone()));
+            let shown = SavedAutomationDto::from((AutomationId::new(7), automation));
+            assert_eq!(
+                serde_json::to_value(shown).unwrap()["triggers"],
+                json!([json])
+            );
+        }
+    }
+
+    #[test]
+    fn a_sensor_trigger_is_read_from_and_shown_as_json() {
+        for (reading, name) in [
+            (Reading::Open, "open"),
+            (Reading::Closed, "closed"),
+            (Reading::Motion, "motion"),
+            (Reading::NoMotion, "no_motion"),
+        ] {
+            let json = json!({ "type": "sensor", "device": "front-door", "reading": name });
+            let mut automation = dim_living_room_on_long_press();
+            let sensor = DeviceId::new("front-door");
+            automation.triggers = vec![Trigger::Sensor { sensor, reading }];
+            let mut read = dim_living_room_json();
+            read["triggers"] = json!([json]);
+
             let read: AutomationDto = serde_json::from_value(read).unwrap();
             assert_eq!(Automation::try_from(read), Ok(automation.clone()));
             let shown = SavedAutomationDto::from((AutomationId::new(7), automation));

@@ -12,7 +12,10 @@ pub use keys::SqliteKeys;
 pub use place::SqlitePlace;
 
 use application::ports::{DeviceRepository, StorageFailed};
-use domain::{Brightness, Device, DeviceId, Kind, LightValue, OnOff, Press, Pressed, State};
+use domain::{
+    Brightness, Device, DeviceId, Kind, LightValue, OnOff, Press, Pressed, Reading, Sense, Sensed,
+    State,
+};
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params, types::Type};
 use std::{
     fmt,
@@ -21,7 +24,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-const SCHEMA_CHANGES: [&str; 8] = [
+const SCHEMA_CHANGES: [&str; 9] = [
     "CREATE TABLE devices (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -141,9 +144,13 @@ const SCHEMA_CHANGES: [&str; 8] = [
         SELECT id, name, command, percent FROM automations;
     DROP TABLE automations;
     ALTER TABLE automations_with_parts RENAME TO automations;",
+    "ALTER TABLE devices ADD COLUMN reading TEXT;
+    ALTER TABLE automation_triggers ADD COLUMN sensor TEXT;
+    ALTER TABLE automation_triggers ADD COLUMN reading TEXT;
+    ALTER TABLE history ADD COLUMN reading TEXT;",
 ];
 
-const COLUMNS: &str = "id, name, is_on, brightness, reported_at_ms, kind, last_press";
+const COLUMNS: &str = "id, name, is_on, brightness, reported_at_ms, kind, last_press, reading";
 
 pub struct SqliteDevices(Arc<Mutex<Connection>>);
 
@@ -199,12 +206,13 @@ impl DeviceRepository for SqliteDevices {
     }
 
     fn save(&self, device: Device) -> Result<(), StorageFailed> {
-        let (is_on, brightness, reported_at, kind, last_press) = match device.kind() {
+        let (is_on, brightness, reported_at, kind, last_press, reading) = match device.kind() {
             Kind::Light(State { value, reported_at }) => (
                 Some(value.on_off == OnOff::On),
                 value.brightness.map(Brightness::percent),
                 Some(reported_at),
                 "light",
+                None,
                 None,
             ),
             Kind::Button(last_press) => (
@@ -213,20 +221,34 @@ impl DeviceRepository for SqliteDevices {
                 last_press.map(|pressed| pressed.at),
                 "button",
                 last_press.map(|pressed| press_name(pressed.press)),
+                None,
+            ),
+            Kind::Sensor { sense, last } => (
+                None,
+                None,
+                last.map(|sensed| sensed.at),
+                match sense {
+                    Sense::Contact => "contact",
+                    Sense::Motion => "motion",
+                },
+                None,
+                last.map(|sensed| reading_name(sensed.reading)),
             ),
         };
         let reported_at_ms = reported_at.map(millis_since_epoch).transpose()?;
         self.lock()
             .execute(
-                "INSERT INTO devices (id, name, is_on, brightness, reported_at_ms, kind, last_press)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                "INSERT INTO devices (id, name, is_on, brightness, reported_at_ms, kind, last_press,
+                                      reading)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
                  ON CONFLICT (id) DO UPDATE SET
                      name = excluded.name,
                      is_on = excluded.is_on,
                      brightness = excluded.brightness,
                      reported_at_ms = excluded.reported_at_ms,
                      kind = excluded.kind,
-                     last_press = excluded.last_press",
+                     last_press = excluded.last_press,
+                     reading = excluded.reading",
                 params![
                     device.id().as_str(),
                     device.name(),
@@ -234,7 +256,8 @@ impl DeviceRepository for SqliteDevices {
                     brightness,
                     reported_at_ms,
                     kind,
-                    last_press
+                    last_press,
+                    reading
                 ],
             )
             .map_err(failed)?;
@@ -284,6 +307,8 @@ fn device_from(row: &Row) -> rusqlite::Result<Device> {
     let name: String = row.get(1)?;
     match row.get::<_, String>(5)?.as_str() {
         "light" => Ok(Device::light(id, name, light_state_from(row)?)),
+        "contact" => Ok(Device::sensor(id, name, Sense::Contact, sensed_from(row)?)),
+        "motion" => Ok(Device::sensor(id, name, Sense::Motion, sensed_from(row)?)),
         "button" => Ok(Device::button(id, name, last_press_from(row)?)),
         kind => Err(unknown(5, "kind", kind)),
     }
@@ -315,6 +340,34 @@ pub(crate) fn press_from(column: usize, name: &str) -> rusqlite::Result<Press> {
         "double" => Ok(Press::Double),
         "long" => Ok(Press::Long),
         press => Err(unknown(column, "press", press)),
+    }
+}
+
+fn sensed_from(row: &Row) -> rusqlite::Result<Option<Sensed>> {
+    let Some(reading) = row.get::<_, Option<String>>(7)? else {
+        return Ok(None);
+    };
+    let reading = reading_from(7, &reading)?;
+    let at = time_from(4, row.get(4)?)?;
+    Ok(Some(Sensed { reading, at }))
+}
+
+pub(crate) fn reading_name(reading: Reading) -> &'static str {
+    match reading {
+        Reading::Open => "open",
+        Reading::Closed => "closed",
+        Reading::Motion => "motion",
+        Reading::NoMotion => "no_motion",
+    }
+}
+
+pub(crate) fn reading_from(column: usize, name: &str) -> rusqlite::Result<Reading> {
+    match name {
+        "open" => Ok(Reading::Open),
+        "closed" => Ok(Reading::Closed),
+        "motion" => Ok(Reading::Motion),
+        "no_motion" => Ok(Reading::NoMotion),
+        reading => Err(unknown(column, "reading", reading)),
     }
 }
 
@@ -361,8 +414,8 @@ mod tests {
     use application::{Place, ports::PlaceRepository};
     use domain::{
         Action, Automation, AutomationId, Brightness, CommandRequest, Condition, Days, LightValue,
-        Location, OnOff, Press, Pressed, State, SunEvent, SunOffset, TimeOfDay, TimeWindow,
-        Trigger, Weekday,
+        Location, OnOff, Press, Pressed, Reading, Sense, Sensed, State, SunEvent, SunOffset,
+        TimeOfDay, TimeWindow, Trigger, Weekday,
     };
     use std::time::{Duration, SystemTime};
     use tempfile::TempDir;
@@ -476,7 +529,7 @@ mod tests {
         let path = folder.path().join("home.db");
         drop(database(&folder));
         let newer = Connection::open(&path).unwrap();
-        newer.pragma_update(None, "user_version", 9).unwrap();
+        newer.pragma_update(None, "user_version", 10).unwrap();
         drop(newer);
 
         let Err(StorageFailed(reason)) = SqliteDevices::open(&path) else {
@@ -484,7 +537,7 @@ mod tests {
         };
 
         let expected =
-            "the database comes from a newer version (schema 9, this version knows up to 8)";
+            "the database comes from a newer version (schema 10, this version knows up to 9)";
         assert_eq!(reason, expected);
     }
 
@@ -492,6 +545,62 @@ mod tests {
         let at = SystemTime::UNIX_EPOCH + Duration::from_millis(1_797_548_000_456);
         let last_press = last_press.map(|press| Pressed { press, at });
         Device::button(DeviceId::new(id), id, last_press)
+    }
+
+    #[test]
+    fn sensors_are_kept_with_their_last_reading() {
+        let folder = TempDir::new().unwrap();
+        let devices = database(&folder);
+        let at = SystemTime::UNIX_EPOCH + Duration::from_millis(1_797_548_000_456);
+        let sensor = |id: &str, sense, reading: Option<Reading>| {
+            let last = reading.map(|reading| Sensed { reading, at });
+            Device::sensor(DeviceId::new(id), id, sense, last)
+        };
+        let sensors = [
+            sensor("a", Sense::Contact, Some(Reading::Open)),
+            sensor("b", Sense::Contact, Some(Reading::Closed)),
+            sensor("c", Sense::Contact, None),
+            sensor("d", Sense::Motion, Some(Reading::Motion)),
+            sensor("e", Sense::Motion, Some(Reading::NoMotion)),
+        ];
+        for sensor in sensors.clone() {
+            devices.save(sensor).unwrap();
+        }
+
+        assert_eq!(database(&folder).all(), Ok(sensors.to_vec()));
+
+        devices
+            .lock()
+            .execute("UPDATE devices SET reading = 'ajar'", [])
+            .unwrap();
+        let Err(StorageFailed(reason)) = devices.all() else {
+            panic!("a door ajar cannot be read");
+        };
+        let expected = "Conversion error from type Text at index: 7, unknown reading: ajar";
+        assert_eq!(reason, expected);
+    }
+
+    #[test]
+    fn automations_triggered_by_a_sensor_are_kept() {
+        let folder = TempDir::new().unwrap();
+        let automations = database(&folder).automations();
+        let expecting = |sensor: &str, reading| Trigger::Sensor {
+            sensor: DeviceId::new(sensor),
+            reading,
+        };
+        let automation = on_all(
+            vec![
+                expecting("front-door", Reading::Open),
+                expecting("hallway", Reading::NoMotion),
+            ],
+            &["kitchen"],
+            CommandRequest::TurnOn,
+        );
+
+        let id = automations.add(automation.clone()).unwrap();
+
+        let kept = database(&folder).automations().all();
+        assert_eq!(kept, Ok(vec![(id, automation)]));
     }
 
     #[test]

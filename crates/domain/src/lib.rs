@@ -9,6 +9,7 @@ mod device;
 mod event;
 mod history;
 mod light;
+mod sensor;
 mod sun;
 mod time;
 
@@ -21,6 +22,7 @@ pub use device::{Device, DeviceId, InvalidName, Kind, State, checked_name};
 pub use event::Event;
 pub use history::{Cause, Change, Entry, InvalidRetention, Retention};
 pub use light::{Brightness, InvalidBrightness, LightValue, OnOff};
+pub use sensor::{Reading, Sense, Sensed};
 pub use sun::{
     InvalidLocation, InvalidOffset, Location, SunEvent, SunOffset, sun_time_in_utc_minutes,
 };

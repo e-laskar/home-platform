@@ -3,8 +3,8 @@ use crate::history_fake::{FailingHistory, MemoryHistory};
 use crate::{Announced, Announcement};
 use domain::{
     Action, Automation, AutomationId, Brightness, Command, CommandRequest, Condition, Date, Days,
-    Kind, LocalMoment, Location, OnOff, Press, SunEvent, SunOffset, TimeOfDay, TimeWindow, Trigger,
-    Weekday, sun_time_in_utc_minutes,
+    Kind, LocalMoment, Location, OnOff, Press, Reading, Sense, SunEvent, SunOffset, TimeOfDay,
+    TimeWindow, Trigger, Weekday, sun_time_in_utc_minutes,
 };
 use domain::{Cause, Change, Entry, Retention};
 use ports::{AutomationRepository, BoxFuture, Calendar, History, HistoryQuery, PlaceRepository};
@@ -254,11 +254,19 @@ fn fixture() -> Fixture {
     fixture_with(Arc::new(InMemoryAutomations::default()))
 }
 
-fn when(button: &str, press: Press, light: &str, command: CommandRequest) -> Automation {
-    let trigger = Trigger::Press {
+fn gets(button: &str, press: Press) -> Trigger {
+    Trigger::Press {
         button: DeviceId::new(button),
         press,
-    };
+    }
+}
+
+fn hall_button_gets(press: Press) -> Trigger {
+    gets("hall-button", press)
+}
+
+fn when(button: &str, press: Press, light: &str, command: CommandRequest) -> Automation {
+    let trigger = gets(button, press);
     timed(trigger, light, command)
 }
 
@@ -460,9 +468,7 @@ fn a_press_sends_the_command_to_every_light_of_its_automation_even_when_one_fail
     );
     fixture.home.add_automation(everything_on).unwrap();
 
-    let failures = run(fixture
-        .home
-        .run_automations(&DeviceId::new("hall-button"), Press::Long));
+    let failures = run(fixture.home.run_automations(&hall_button_gets(Press::Long)));
 
     let attic = Error::DidNotRespond {
         name: "Attic".into(),
@@ -524,7 +530,7 @@ fn a_press_sends_the_commands_of_its_automations_even_when_one_fails() {
 
     let failures = run(fixture
         .home
-        .run_automations(&DeviceId::new("hall-button"), Press::Double));
+        .run_automations(&hall_button_gets(Press::Double)));
 
     let attic = Error::DidNotRespond {
         name: "Attic".into(),
@@ -562,9 +568,10 @@ fn a_storage_failure_is_reported_instead_of_running_or_saving_automations() {
         Err(failed.clone())
     );
     assert_eq!(fixture.home.remove_automation(id), Err(failed.clone()));
-    let hall = DeviceId::new("hall-button");
     assert_eq!(
-        run(fixture.home.run_automations(&hall, Press::Double)),
+        run(fixture
+            .home
+            .run_automations(&hall_button_gets(Press::Double))),
         [failed]
     );
     assert!(fixture.lights.sent.lock().unwrap().is_empty());
@@ -767,9 +774,12 @@ fn a_press_acts_only_if_the_lights_its_automation_checks_are_as_expected() {
         .home
         .add_automation(only_if_living_room_is_on)
         .unwrap();
-    let hall = DeviceId::new("hall-button");
-
-    assert!(run(fixture.home.run_automations(&hall, Press::Short)).is_empty());
+    assert!(
+        run(fixture
+            .home
+            .run_automations(&hall_button_gets(Press::Short)))
+        .is_empty()
+    );
     assert!(sent_by(&fixture).is_empty());
 
     let living_room = DeviceId::new("living-room");
@@ -777,7 +787,9 @@ fn a_press_acts_only_if_the_lights_its_automation_checks_are_as_expected() {
         .home
         .send_command(&living_room, CommandRequest::TurnOn, Cause::Dashboard))
     .unwrap();
-    run(fixture.home.run_automations(&hall, Press::Short));
+    run(fixture
+        .home
+        .run_automations(&hall_button_gets(Press::Short)));
 
     let kitchen_on = (DeviceId::new("kitchen"), Command::TurnOn);
     assert_eq!(
@@ -860,7 +872,7 @@ fn a_press_is_seen_in_the_time_zone_of_the_home() {
 
     run(fixture
         .home
-        .run_automations(&DeviceId::new("hall-button"), Press::Short));
+        .run_automations(&hall_button_gets(Press::Short)));
 
     assert!(sent_by(&fixture).is_empty());
 }
@@ -915,7 +927,9 @@ fn each_change_of_a_device_is_kept_with_what_caused_it() {
         .record_press(&hall_button, Press::Short)
         .unwrap();
     assert_eq!(
-        run(fixture.home.run_automations(&hall_button, Press::Short)),
+        run(fixture
+            .home
+            .run_automations(&hall_button_gets(Press::Short))),
         []
     );
 
@@ -1198,4 +1212,116 @@ fn a_device_announced_with_a_name_out_of_range_is_refused() {
     assert_eq!(refused, Err(Error::InvalidName(InvalidName)));
     assert_eq!(fixture.home.devices().unwrap().len(), 4);
     assert_eq!(events_of(&fixture), []);
+}
+
+fn front_door(reading: Option<Reading>) -> Announcement {
+    Announcement {
+        id: DeviceId::new("front-door"),
+        name: "Front door".into(),
+        kind: Announced::Sensor {
+            sense: Sense::Contact,
+            reading,
+        },
+    }
+}
+
+fn last_reading(device: &Device) -> Option<Reading> {
+    let Kind::Sensor { last, .. } = device.kind() else {
+        panic!("{} is a sensor", device.name());
+    };
+    last.map(|sensed| sensed.reading)
+}
+
+#[test]
+fn a_sensor_announced_without_a_reading_keeps_the_last_one_the_home_knows() {
+    let fixture = fixture();
+    let id = DeviceId::new("front-door");
+    let appeared = fixture.home.announce(front_door(None)).unwrap();
+    assert_eq!(last_reading(&appeared), None);
+    fixture.home.record_reading(&id, Reading::Open).unwrap();
+
+    let again = fixture.home.announce(front_door(None)).unwrap();
+
+    assert_eq!(last_reading(&again), Some(Reading::Open));
+    let closed = front_door(Some(Reading::Closed));
+    let closed = fixture.home.announce(closed).unwrap();
+    assert_eq!(last_reading(&closed), Some(Reading::Closed));
+    let told: Vec<_> = kept(&fixture, &everything(10))
+        .into_iter()
+        .map(|entry| entry.change)
+        .collect();
+    assert_eq!(
+        told,
+        [
+            Change::Reading(Reading::Closed),
+            Change::Reading(Reading::Open)
+        ]
+    );
+}
+
+#[test]
+fn a_sensor_can_be_announced_with_its_reading() {
+    let fixture = fixture();
+
+    let open = fixture.home.announce(front_door(Some(Reading::Open)));
+
+    assert_eq!(last_reading(&open.unwrap()), Some(Reading::Open));
+    let device = DeviceId::new("front-door");
+    assert_eq!(events_of(&fixture), [Event::Appeared { device }]);
+}
+
+#[test]
+fn a_device_announced_with_another_sense_is_a_new_sensor() {
+    let fixture = fixture();
+    let mut motion = front_door(Some(Reading::Motion));
+    motion.kind = Announced::Sensor {
+        sense: Sense::Motion,
+        reading: Some(Reading::Motion),
+    };
+    fixture.home.announce(front_door(None)).unwrap();
+
+    let device = fixture.home.announce(motion).unwrap();
+
+    assert_eq!(last_reading(&device), Some(Reading::Motion));
+}
+
+#[test]
+fn recording_a_reading_tells_whether_it_changed() {
+    let fixture = fixture();
+    let id = DeviceId::new("front-door");
+    fixture.home.announce(front_door(None)).unwrap();
+
+    let told = |reading| fixture.home.record_reading(&id, reading);
+
+    assert_eq!(told(Reading::Open), Ok(true));
+    assert_eq!(told(Reading::Open), Ok(false));
+    assert_eq!(told(Reading::Closed), Ok(true));
+    assert!(matches!(
+        told(Reading::Motion),
+        Err(Error::NotSupported { .. })
+    ));
+}
+
+#[test]
+fn an_automation_expects_only_what_its_sensor_reports() {
+    let fixture = fixture();
+    fixture.home.announce(front_door(None)).unwrap();
+    let expecting = |reading| {
+        let sensor = DeviceId::new("front-door");
+        let trigger = Trigger::Sensor { sensor, reading };
+        timed(trigger, "kitchen", CommandRequest::TurnOn)
+    };
+
+    let refused = fixture.home.add_automation(expecting(Reading::Motion));
+
+    assert_eq!(
+        refused.unwrap_err().to_string(),
+        "Front door does not report this"
+    );
+    assert!(
+        fixture
+            .home
+            .add_automation(expecting(Reading::Open))
+            .is_ok()
+    );
 }

@@ -1,4 +1,7 @@
-use crate::{Brightness, Command, CommandRequest, Event, LightValue, Pressed, Refusal};
+use crate::{
+    Brightness, Command, CommandRequest, Event, LightValue, Pressed, Reading, Refusal, Sense,
+    Sensed,
+};
 use std::{fmt, time::SystemTime};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -50,6 +53,7 @@ pub fn checked_name(name: &str) -> Result<&str, InvalidName> {
 pub enum Kind {
     Light(State),
     Button(Option<Pressed>),
+    Sensor { sense: Sense, last: Option<Sensed> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,6 +70,15 @@ impl Device {
 
     pub fn button(id: DeviceId, name: impl Into<String>, last_press: Option<Pressed>) -> Self {
         Self::of_kind(id, name, Kind::Button(last_press))
+    }
+
+    pub fn sensor(
+        id: DeviceId,
+        name: impl Into<String>,
+        sense: Sense,
+        last: Option<Sensed>,
+    ) -> Self {
+        Self::of_kind(id, name, Kind::Sensor { sense, last })
     }
 
     fn of_kind(id: DeviceId, name: impl Into<String>, kind: Kind) -> Self {
@@ -143,6 +156,27 @@ impl Device {
             device: self.id.clone(),
             pressed,
         })
+    }
+
+    pub fn can_report(&self, reading: Reading) -> bool {
+        matches!(self.kind, Kind::Sensor { sense, .. } if sense == reading.sense())
+    }
+
+    pub fn record_reading(&mut self, sensed: Sensed) -> Result<Option<Event>, Refusal> {
+        let Kind::Sensor { sense, last } = &mut self.kind else {
+            return Err(Refusal::NotSupported);
+        };
+        if sensed.reading.sense() != *sense {
+            return Err(Refusal::NotSupported);
+        }
+        if last.is_some_and(|last| last.reading == sensed.reading) {
+            return Ok(None);
+        }
+        *last = Some(sensed);
+        Ok(Some(Event::Sensed {
+            device: self.id.clone(),
+            sensed,
+        }))
     }
 }
 
@@ -340,5 +374,61 @@ mod tests {
 
         assert_eq!(refused, Err(Refusal::NotSupported));
         assert_eq!(light.kind(), Kind::Light(at(0, OnOff::Off)));
+    }
+
+    fn sensed(reading: Reading, seconds: u64) -> Sensed {
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
+        Sensed { reading, at }
+    }
+
+    #[test]
+    fn a_sensor_remembers_when_its_reading_changed() {
+        let front_door = DeviceId::new("front-door");
+        let mut sensor = Device::sensor(front_door.clone(), "Front door", Sense::Contact, None);
+        let changed = |sensed| {
+            Ok(Some(Event::Sensed {
+                device: front_door.clone(),
+                sensed,
+            }))
+        };
+
+        let opened = sensed(Reading::Open, 1);
+        assert_eq!(sensor.record_reading(opened), changed(opened));
+        assert_eq!(sensor.record_reading(sensed(Reading::Open, 2)), Ok(None));
+        let sense = Sense::Contact;
+        let last = Some(opened);
+        assert_eq!(sensor.kind(), Kind::Sensor { sense, last });
+        let closed = sensed(Reading::Closed, 3);
+        assert_eq!(sensor.record_reading(closed), changed(closed));
+    }
+
+    #[test]
+    fn a_device_records_only_the_readings_of_its_sense() {
+        let sensor = |sense| Device::sensor(DeviceId::new("sensor"), "Sensor", sense, None);
+        for reading in [Reading::Motion, Reading::NoMotion] {
+            assert!(
+                sensor(Sense::Motion)
+                    .record_reading(sensed(reading, 1))
+                    .is_ok()
+            );
+            assert_eq!(
+                sensor(Sense::Contact).record_reading(sensed(reading, 1)),
+                Err(Refusal::NotSupported)
+            );
+        }
+        for reading in [Reading::Open, Reading::Closed] {
+            assert_eq!(
+                sensor(Sense::Motion).record_reading(sensed(reading, 1)),
+                Err(Refusal::NotSupported)
+            );
+            assert_eq!(
+                kitchen().record_reading(sensed(reading, 1)),
+                Err(Refusal::NotSupported)
+            );
+        }
+        assert_eq!(
+            sensor(Sense::Motion).command_for(CommandRequest::TurnOn),
+            Err(Refusal::NotSupported)
+        );
     }
 }

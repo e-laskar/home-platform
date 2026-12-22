@@ -8,7 +8,8 @@ pub use access::{Access, AccessError, Token};
 use domain::{
     Automation, AutomationId, AutomationRefusal, Cause, CommandRequest, Condition, Device,
     DeviceId, Entry, Event, InvalidBrightness, InvalidName, Kind, LightValue, LocalMoment,
-    Location, Press, Pressed, Refusal, Retention, State, checked_name,
+    Location, Press, Pressed, Reading, Refusal, Retention, Sense, Sensed, State, Trigger,
+    checked_name,
 };
 use ports::{
     AutomationRepository, Calendar, Clock, DeviceGateway, DeviceRepository, EventPublisher,
@@ -31,6 +32,10 @@ pub struct Announcement {
 pub enum Announced {
     Light(LightValue),
     Button,
+    Sensor {
+        sense: Sense,
+        reading: Option<Reading>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -59,6 +64,7 @@ pub enum Error {
     UnknownAutomation(AutomationId),
     NotAButton { name: String },
     NotALight { name: String },
+    NeverReports { name: String },
     NotSupported { name: String },
     InvalidBrightness(InvalidBrightness),
     InvalidName(InvalidName),
@@ -82,6 +88,7 @@ impl fmt::Display for Error {
             Self::UnknownDevice(id) => write!(f, "Unknown device {}", id.as_str()),
             Self::UnknownAutomation(id) => write!(f, "Unknown automation {}", id.value()),
             Self::NotAButton { name } => write!(f, "{name} is not a button"),
+            Self::NeverReports { name } => write!(f, "{name} does not report this"),
             Self::NotALight { name } => write!(f, "{name} is not a light"),
             Self::NotSupported { name } => write!(f, "{name} does not support this command"),
             Self::InvalidBrightness(invalid) => invalid.fmt(f),
@@ -214,6 +221,16 @@ impl Home {
             (Some(device), Announced::Button) if matches!(device.kind(), Kind::Button(_)) => {
                 Ok(device)
             }
+            (Some(mut device), Announced::Sensor { sense, reading }) if matches!(device.kind(), Kind::Sensor { sense: known, .. } if known == sense) =>
+            {
+                let Some(reading) = reading else {
+                    return Ok(device);
+                };
+                let event = device
+                    .record_reading(Sensed { reading, at: now })
+                    .map_err(|refusal| refused(&device, refusal))?;
+                self.save_and_publish(device, event, Cause::Device)
+            }
             (_, kind) => {
                 let device = match kind {
                     Announced::Light(value) => {
@@ -221,6 +238,10 @@ impl Home {
                         Device::light(id.clone(), name, State { value, reported_at })
                     }
                     Announced::Button => Device::button(id.clone(), name, None),
+                    Announced::Sensor { sense, reading } => {
+                        let last = reading.map(|reading| Sensed { reading, at: now });
+                        Device::sensor(id.clone(), name, sense, last)
+                    }
                 };
                 let appeared = Event::Appeared { device: id };
                 self.save_and_publish(device, Some(appeared), Cause::Device)
@@ -239,6 +260,21 @@ impl Home {
             .record_press(pressed)
             .map_err(|refusal| refused(&device, refusal))?;
         self.save_and_publish(device, Some(event), Cause::Device)
+    }
+
+    pub fn record_reading(&self, id: &DeviceId, reading: Reading) -> Result<bool, Error> {
+        let _guard = self.lock_recording();
+        let mut device = self.find(id)?;
+        let sensed = Sensed {
+            reading,
+            at: self.clock.now(),
+        };
+        let event = device
+            .record_reading(sensed)
+            .map_err(|refusal| refused(&device, refusal))?;
+        let changed = event.is_some();
+        self.save_and_publish(device, event, Cause::Device)?;
+        Ok(changed)
     }
 
     pub fn history(&self, query: &HistoryQuery) -> Result<Vec<(u64, Entry)>, Error> {
@@ -305,9 +341,9 @@ impl Home {
         Ok(place)
     }
 
-    pub async fn run_automations(&self, button: &DeviceId, press: Press) -> Vec<Error> {
+    pub async fn run_automations(&self, happened: &Trigger) -> Vec<Error> {
         self.run_at(self.clock.now(), |automation, _, _| {
-            automation.is_triggered_by(button, press)
+            automation.is_triggered_by(happened)
         })
         .await
     }
@@ -339,7 +375,7 @@ impl Home {
                 .find(|device| device.id() == id)
                 .and_then(|device| match device.kind() {
                     Kind::Light(state) => Some(state.value.on_off),
-                    Kind::Button(_) => None,
+                    Kind::Button(_) | Kind::Sensor { .. } => None,
                 })
         };
         let mut failures = Vec::new();
@@ -395,6 +431,7 @@ impl Home {
                 AutomationRefusal::NoLight => Error::NoLight,
                 AutomationRefusal::Unknown(id) => Error::UnknownDevice(id),
                 AutomationRefusal::NotAButton(id) => Error::NotAButton { name: name_of(&id) },
+                AutomationRefusal::NeverReports(id) => Error::NeverReports { name: name_of(&id) },
                 AutomationRefusal::Command(id, refusal) => match refusal {
                     Refusal::NotSupported => Error::NotSupported { name: name_of(&id) },
                     Refusal::InvalidBrightness(invalid) => Error::InvalidBrightness(invalid),
