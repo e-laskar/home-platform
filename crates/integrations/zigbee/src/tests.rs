@@ -134,7 +134,8 @@ fn a_light_is_announced_with_the_first_state_it_tells() {
 
 #[test]
 fn devices_it_cannot_use_are_left_out() {
-    let unsupported = json!({ "ieee_address": "0x1", "friendly_name": "Odd", "type": "EndDevice", "supported": false, "definition": null });
+    let mut unsupported = device("0x1", "Odd", light_exposes(true));
+    unsupported["supported"] = json!(false);
     let sensor = device(
         "0x2",
         "Sensor",
@@ -145,6 +146,27 @@ fn devices_it_cannot_use_are_left_out() {
     let (_, said) = paired(json!([coordinator(), unsupported, sensor, unknown]));
 
     assert_eq!(said, []);
+}
+
+#[test]
+fn a_device_removed_from_zigbee2mqtt_is_no_longer_controlled() {
+    let mut translator = with_desk_lamp_on_at_60();
+
+    heard(
+        &mut translator,
+        "zigbee2mqtt/bridge/devices",
+        json!([coordinator(), remote()]),
+    );
+    let said = told(
+        &mut translator,
+        command(1, DESK, json!({ "type": "turn_on" })),
+    );
+
+    let reason = format!("{DESK} is not a Zigbee light");
+    assert_eq!(
+        said,
+        [home(json!({ "id": 1, "type": "failed", "reason": reason }))]
+    );
 }
 
 #[test]

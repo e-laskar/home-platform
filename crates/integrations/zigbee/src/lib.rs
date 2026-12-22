@@ -234,7 +234,7 @@ impl Device {
 }
 
 fn usable(device: &Value) -> Option<(String, String, Kind)> {
-    if device["supported"] == false || device["type"] == "Coordinator" {
+    if device["supported"] == false {
         return None;
     }
     let exposes = device["definition"]["exposes"].as_array()?;
@@ -343,8 +343,8 @@ async fn say(client: &AsyncClient, output: &mut Stdout, said: Vec<Said>) {
         match said {
             Said::Home(message) => {
                 let line = format!("{message}\n");
-                if output.write_all(line.as_bytes()).await.is_err() || output.flush().await.is_err()
-                {
+                let written = output.write_all(line.as_bytes()).await;
+                if written.and(output.flush().await).is_err() {
                     std::process::exit(1);
                 }
             }
