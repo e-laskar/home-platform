@@ -178,7 +178,7 @@
 			<label for="automation-name">Name</label>
 			<input id="automation-name" type="text" name="name" value={editing.automation?.name} />
 			{#each editing.triggers as trigger, index (trigger)}
-				{@const id = `trigger-${index + 1}`}
+				{@const id = `trigger-${index}`}
 				<div class="trigger" role="group" aria-label="Trigger {index + 1}">
 					<label for="{id}-type">Trigger</label>
 					<div class="trigger-type">

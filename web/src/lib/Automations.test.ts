@@ -217,6 +217,18 @@ test('an automation can start at a time of day', async () => {
 	expect(sentAutomation().triggers).toEqual([{ type: 'time', at: '07:30' }]);
 });
 
+test('a time left empty is sent empty, for the server to refuse', async () => {
+	fetchMock.mockResolvedValue(new Response(null, { status: 422 }));
+	render(Dashboard);
+	await serverShows([]);
+	await fireEvent.click(button('Add an automation'));
+
+	await fireEvent.change(choose('Trigger'), { target: { value: 'time' } });
+	await fireEvent.click(button('Save automation'));
+
+	expect(sentAutomation().triggers).toEqual([{ type: 'time', at: '' }]);
+});
+
 test('an automation can start before or after sunrise or sunset', async () => {
 	fetchMock.mockResolvedValue(new Response(JSON.stringify(turnOnKitchen), { status: 201 }));
 	render(Dashboard);
