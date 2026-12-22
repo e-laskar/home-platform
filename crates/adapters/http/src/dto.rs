@@ -15,6 +15,8 @@ use std::{
 pub(crate) struct DeviceDto {
     id: String,
     name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    room: Option<String>,
     #[serde(flatten)]
     kind: KindDto,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -172,6 +174,7 @@ impl From<Device> for DeviceDto {
             levels,
             id: device.id().as_str().to_owned(),
             name: device.name().to_owned(),
+            room: device.room().map(str::to_owned),
             kind,
         }
     }
@@ -708,6 +711,11 @@ pub(crate) struct NameDto {
     pub(crate) name: String,
 }
 
+#[derive(Deserialize)]
+pub(crate) struct RoomDto {
+    pub(crate) room: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -721,6 +729,22 @@ mod tests {
 
     fn at_millis(millis: u64) -> SystemTime {
         SystemTime::UNIX_EPOCH + Duration::from_millis(millis)
+    }
+
+    #[test]
+    fn a_device_shows_its_room_only_when_it_has_one() {
+        let shown = |room: Option<&str>| {
+            let climate = Device::climate(DeviceId::new("bedroom"), "Bedroom");
+            serde_json::to_value(DeviceDto::from(climate.in_room(room.map(str::to_owned)))).unwrap()
+        };
+        assert_eq!(
+            shown(Some("Upstairs")),
+            json!({ "id": "bedroom", "name": "Bedroom", "room": "Upstairs", "kind": "climate" })
+        );
+        assert_eq!(
+            shown(None),
+            json!({ "id": "bedroom", "name": "Bedroom", "kind": "climate" })
+        );
     }
 
     #[test]

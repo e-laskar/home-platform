@@ -1,5 +1,8 @@
 /** Mirrors `DeviceDto` in crates/adapters/http. */
-export type Device = (Light | Plug | Cover | Thermostat | Button | Sensor | Climate) & { levels?: Partial<Record<Measure, number | null>> };
+export type Device = (Light | Plug | Cover | Thermostat | Button | Sensor | Climate) & {
+	room?: string;
+	levels?: Partial<Record<Measure, number | null>>;
+};
 
 export type Measure = 'temperature' | 'humidity' | 'battery';
 export type Crossing = 'above' | 'below';
@@ -151,6 +154,11 @@ export async function renameDevice(id: string, name: string): Promise<Device> {
 	const path = `/api/devices/${encodeURIComponent(id)}/name`;
 	const response = await send('PUT', path, { name }, 'The rename failed');
 	return response.json();
+}
+
+export async function moveDevice(id: string, room: string | null): Promise<void> {
+	const path = `/api/devices/${encodeURIComponent(id)}/room`;
+	await send('PUT', path, { room }, 'The move failed');
 }
 
 export async function pressButton(id: string, press: Press): Promise<void> {

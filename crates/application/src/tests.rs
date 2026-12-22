@@ -296,6 +296,39 @@ fn an_invalid_name_is_refused_and_nothing_is_published() {
 }
 
 #[test]
+fn a_move_to_a_room_is_stored_and_published() {
+    let (home, events) = home(Ok(ON));
+
+    let device = home.move_to_room(&kitchen(), Some("Upstairs")).unwrap();
+
+    assert_eq!(device.room(), Some("Upstairs"));
+    assert_eq!(home.devices().unwrap(), vec![device]);
+    let moved = Event::Moved {
+        device: kitchen(),
+        room: Some("Upstairs".into()),
+    };
+    assert_eq!(*events.0.lock().unwrap(), vec![moved]);
+    let too_long = home.move_to_room(&kitchen(), Some(&"a".repeat(41)));
+    assert_eq!(too_long, Err(Error::InvalidName(InvalidName)));
+}
+
+#[test]
+fn a_device_stays_in_its_room_when_announced_again_even_as_another_kind() {
+    let (home, _) = home(Ok(ON));
+    home.move_to_room(&kitchen(), Some("Upstairs")).unwrap();
+
+    for kind in [Announced::Button, Announced::Climate, Announced::Climate] {
+        let announced = home.announce(Announcement {
+            id: kitchen(),
+            name: "Kitchen".into(),
+            kind,
+            levels: Default::default(),
+        });
+        assert_eq!(announced.unwrap().room(), Some("Upstairs"));
+    }
+}
+
+#[test]
 fn keeping_the_same_name_publishes_nothing() {
     let (home, events) = home(Ok(ON));
 

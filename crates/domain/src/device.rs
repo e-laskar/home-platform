@@ -63,6 +63,7 @@ pub type Levels = BTreeMap<Measure, Option<Measured>>;
 pub struct Device {
     id: DeviceId,
     name: String,
+    room: Option<String>,
     kind: Kind,
     levels: Levels,
 }
@@ -93,10 +94,15 @@ impl Device {
         Self { levels, ..self }
     }
 
+    pub fn in_room(self, room: Option<String>) -> Self {
+        Self { room, ..self }
+    }
+
     fn of_kind(id: DeviceId, name: impl Into<String>, kind: Kind) -> Self {
         Self {
             id,
             name: name.into(),
+            room: None,
             kind,
             levels: Levels::new(),
         }
@@ -108,6 +114,10 @@ impl Device {
 
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    pub fn room(&self) -> Option<&str> {
+        self.room.as_deref()
     }
 
     pub fn kind(&self) -> Kind {
@@ -168,6 +178,18 @@ impl Device {
         Ok(Some(Event::Renamed {
             device: self.id.clone(),
             name: self.name.clone(),
+        }))
+    }
+
+    pub fn move_to(&mut self, room: Option<&str>) -> Result<Option<Event>, InvalidName> {
+        let room = room.map(checked_name).transpose()?;
+        if room == self.room() {
+            return Ok(None);
+        }
+        self.room = room.map(str::to_owned);
+        Ok(Some(Event::Moved {
+            device: self.id.clone(),
+            room: self.room.clone(),
         }))
     }
 
@@ -386,6 +408,36 @@ mod tests {
             InvalidName.to_string(),
             "A name must have between 1 and 40 characters"
         );
+    }
+
+    #[test]
+    fn a_device_moves_between_rooms_and_out_of_them() {
+        let mut light = kitchen();
+        assert_eq!(light.room(), None);
+        assert_eq!(light.move_to(None), Ok(None));
+
+        for (asked, room) in [
+            (Some(" Ground floor "), Some("Ground floor")),
+            (Some("Upstairs"), Some("Upstairs")),
+            (None, None),
+        ] {
+            let moved = Event::Moved {
+                device: DeviceId::new("kitchen"),
+                room: room.map(str::to_owned),
+            };
+            assert_eq!(light.move_to(asked), Ok(Some(moved)));
+            assert_eq!(light.room(), room);
+            assert_eq!(light.move_to(asked), Ok(None));
+        }
+    }
+
+    #[test]
+    fn a_room_is_named_like_a_device() {
+        let mut light = kitchen().in_room(Some("Upstairs".into()));
+        for refused in ["", "  ", &"é".repeat(41)] {
+            assert_eq!(light.move_to(Some(refused)), Err(InvalidName));
+        }
+        assert_eq!(light.room(), Some("Upstairs"));
     }
 
     fn hall_button() -> Device {

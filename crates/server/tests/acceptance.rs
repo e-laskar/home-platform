@@ -204,6 +204,21 @@ impl World {
         self.reply = Some(self.send(reqwest::Method::PUT, &path, body).await);
     }
 
+    async fn put_in_room(&mut self, name: &str, room: Option<&str>) {
+        let path = format!("/api/devices/{}/room", id(name));
+        let body = json!({ "room": room });
+        self.reply = Some(self.send(reqwest::Method::PUT, &path, body).await);
+    }
+
+    async fn sees_in_room(&mut self, name: &str, room: Option<&str>) {
+        while self
+            .listed(name)
+            .is_none_or(|device| device["room"].as_str() != room)
+        {
+            self.next_update().await;
+        }
+    }
+
     fn shows(&self, name: &str, value: &str) -> bool {
         self.device(name)["on"] == json!(value == "on")
     }
@@ -1043,6 +1058,34 @@ async fn shown_as_off(world: &mut World, name: String) {
     while world.listed(&name).is_none() || !world.shows(&name, "off") {
         world.next_update().await;
     }
+}
+
+#[given(expr = "I put {string} in the room {string}")]
+#[when(expr = "I put {string} in the room {string}")]
+async fn put_in_room(world: &mut World, name: String, room: String) {
+    world.put_in_room(&name, Some(&room)).await;
+}
+
+#[when(expr = "I take {string} out of its room")]
+async fn take_out_of_its_room(world: &mut World, name: String) {
+    world.put_in_room(&name, None).await;
+}
+
+#[when(expr = "I put {string} in a room whose name has {int} characters")]
+async fn put_in_a_long_room(world: &mut World, name: String, length: usize) {
+    world.put_in_room(&name, Some(&"a".repeat(length))).await;
+}
+
+#[given(expr = "the dashboard shows {string} in the room {string}")]
+#[then(expr = "the dashboard shows {string} in the room {string}")]
+#[then(expr = "the dashboard shows {string} in the room {string} without a refresh")]
+async fn shown_in_room(world: &mut World, name: String, room: String) {
+    world.sees_in_room(&name, Some(&room)).await;
+}
+
+#[then(expr = "the dashboard shows {string} in no room")]
+async fn shown_in_no_room(world: &mut World, name: String) {
+    world.sees_in_room(&name, None).await;
 }
 
 #[then(expr = "the dashboard no longer lists {string}")]

@@ -35,6 +35,7 @@ pub fn router(home: Arc<Home>, feed: LiveFeed, gate: Gate, dashboard: &Path) -> 
         .route("/api/devices", get(devices::list_devices))
         .route("/api/devices/{id}/commands", post(devices::send_command))
         .route("/api/devices/{id}/name", put(devices::rename_device))
+        .route("/api/devices/{id}/room", put(devices::move_device))
         .route(
             "/api/automations",
             get(automations::list_automations).post(automations::add_automation),

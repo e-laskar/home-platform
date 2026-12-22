@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { followHome, logOut, logOutEverywhere, type Home } from './api';
+	import { followHome, logOut, logOutEverywhere, type Device, type Home } from './api';
 	import Alerts from './Alerts.svelte';
 	import Automations from './Automations.svelte';
 	import Button from './Button.svelte';
@@ -20,6 +20,16 @@
 	let lostBecause = $state<string>();
 	let error = $state('');
 	let page = $state(pageOf(window.location.hash));
+
+	function roomsOf(devices: Device[]) {
+		return [...new Set(devices.flatMap((device) => device.room ?? []))].sort();
+	}
+
+	function groupsOf(rooms: string[], devices: Device[]) {
+		const roomless = devices.filter((device) => !device.room);
+		const groups = rooms.map((room) => ({ room, devices: devices.filter((device) => device.room === room) }));
+		return roomless.length ? [...groups, { room: undefined, devices: roomless }] : groups;
+	}
 
 	function pageOf(hash: string) {
 		return hash === '#history' ? 'history' : 'home';
@@ -92,25 +102,38 @@
 		{#if page === 'history'}
 			<History {home} onerror={(message) => (error = message)} />
 		{:else}
-		<ul class="devices">
-			{#each home.devices as device (device.id)}
-				{#if device.kind === 'light' || device.kind === 'plug'}
-					<Light light={device} {connected} onerror={(message) => (error = message)} />
-				{:else if device.kind === 'cover'}
-					<Cover cover={device} {connected} onerror={(message) => (error = message)} />
-				{:else if device.kind === 'thermostat'}
-					<Thermostat thermostat={device} {connected} onerror={(message) => (error = message)} />
-				{:else if device.kind === 'button'}
-					<Button button={device} {connected} onerror={(message) => (error = message)} />
-				{:else if device.kind === 'climate'}
-					<DeviceCard {device} {connected} onerror={(message) => (error = message)} />
-				{:else}
-					<Sensor sensor={device} {connected} onerror={(message) => (error = message)} />
-				{/if}
-			{:else}
-				<li class="panel muted">No devices yet.</li>
+		{@const rooms = roomsOf(home.devices)}
+		<datalist id="rooms">
+			{#each rooms as room (room)}
+				<option value={room}></option>
 			{/each}
-		</ul>
+		</datalist>
+		{#each groupsOf(rooms, home.devices) as { room, devices } (room)}
+			<section class="room" aria-label={room ?? (rooms.length ? 'Other devices' : 'Devices')}>
+				{#if rooms.length}
+					<h2>{room ?? 'Other devices'}</h2>
+				{/if}
+				<ul class="devices">
+					{#each devices as device (device.id)}
+						{#if device.kind === 'light' || device.kind === 'plug'}
+							<Light light={device} {connected} onerror={(message) => (error = message)} />
+						{:else if device.kind === 'cover'}
+							<Cover cover={device} {connected} onerror={(message) => (error = message)} />
+						{:else if device.kind === 'thermostat'}
+							<Thermostat thermostat={device} {connected} onerror={(message) => (error = message)} />
+						{:else if device.kind === 'button'}
+							<Button button={device} {connected} onerror={(message) => (error = message)} />
+						{:else if device.kind === 'climate'}
+							<DeviceCard {device} {connected} onerror={(message) => (error = message)} />
+						{:else}
+							<Sensor sensor={device} {connected} onerror={(message) => (error = message)} />
+						{/if}
+					{/each}
+				</ul>
+			</section>
+		{:else}
+			<p class="panel muted">No devices yet.</p>
+		{/each}
 		<div class="panels">
 			<Automations
 				automations={home.automations}
@@ -179,6 +202,10 @@
 	nav a[aria-current='page'] {
 		background: var(--text);
 		color: var(--page);
+	}
+	.room {
+		display: grid;
+		gap: 0.75rem;
 	}
 	.devices {
 		display: grid;

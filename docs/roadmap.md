@@ -78,5 +78,5 @@ Plugs, covers such as shutters, and thermostats, simulated and through Zigbee2MQ
 
 ## 12. Rooms and scenes
 
-1. Devices grouped by room on the dashboard.
+1. Devices grouped by room on the dashboard. A device is put in a room from its card, and a room exists as long as a device is in it. Done.
 2. Scenes: several settings applied at once, such as "Evening": Living room at 40%, Kitchen off. From the dashboard, and by automations.

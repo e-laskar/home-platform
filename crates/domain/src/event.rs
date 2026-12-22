@@ -12,6 +12,10 @@ pub enum Event {
         device: DeviceId,
         name: String,
     },
+    Moved {
+        device: DeviceId,
+        room: Option<String>,
+    },
     Pressed {
         device: DeviceId,
         pressed: Pressed,

@@ -460,7 +460,8 @@ test('a sensor shows what it last reported and since when, and nothing to press'
 	await serverShows(sensor('Door', 'contact', null), sensor('Hallway', 'motion', null));
 	expect(screen.getAllByText('Nothing reported yet')).toHaveLength(2);
 	expect(screen.queryByRole('switch')).toBeNull();
-	expect(screen.getAllByRole('button', { name: /Door|Hallway/ })).toHaveLength(2);
+	expect(screen.getAllByRole('button', { name: /^(Rename|Move) (Door|Hallway)/ })).toHaveLength(4);
+	expect(screen.queryByRole('button', { name: / press on / })).toBeNull();
 	expect(screen.queryByRole('button', { name: /press/ })).toBeNull();
 
 	const at = new Date(2026, 11, 21, 9, 5, 3).getTime();
