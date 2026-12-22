@@ -317,6 +317,16 @@ impl World {
         entries.iter().map(|entry| self.told(entry)).collect()
     }
 
+    async fn wait_for_history(&self, device: Option<&str>, expected: Vec<Vec<String>>) {
+        let mut shown = self.history_shown(device).await;
+        let deadline = tokio::time::Instant::now() + PATIENCE;
+        while shown != expected && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            shown = self.history_shown(device).await;
+        }
+        assert_eq!(shown, expected);
+    }
+
     fn told(&self, entry: &Value) -> Vec<String> {
         let devices = self.shown["devices"].as_array().unwrap();
         let device = devices
@@ -436,12 +446,20 @@ async fn turn_on(world: &mut World, name: String) {
 async fn switched_on_at_the_wall(world: &mut World, name: String) {
     let action = json!({ "type": "switch_at_wall", "on": true });
     world.simulate(&name, action).await;
+    world.next_update().await;
+    while !world.shows(&name, "on") {
+        world.next_update().await;
+    }
 }
 
 #[when(expr = "{string} is switched off at the wall")]
 async fn switched_off_at_the_wall(world: &mut World, name: String) {
     let action = json!({ "type": "switch_at_wall", "on": false });
     world.simulate(&name, action).await;
+    world.next_update().await;
+    while !world.shows(&name, "off") {
+        world.next_update().await;
+    }
 }
 
 #[then(expr = "the dashboard shows {string} as on")]
@@ -624,7 +642,7 @@ async fn porch_integration_pairs(world: &mut World, _name: String) {
     expr = "Zigbee2MQTT has paired a dimmable light {string} that is on at {int}% and a button {string}"
 )]
 async fn zigbee_paired(world: &mut World, light: String, percent: u32, button: String) {
-    let brightness = (f64::from(percent) * 2.54).round();
+    let brightness = (percent * 254 + 50) / 100;
     let state = json!({ "state": "ON", "brightness": brightness, "linkquality": 80 });
     let devices = vec![zigbee::light(&light, state), zigbee::button(&button)];
     world.zigbee = Some(zigbee::FakeZigbee2Mqtt::start(devices, id).await);
@@ -839,12 +857,12 @@ async fn clock_runs(world: &mut World, from: String, to: String, date: String) {
 
 #[then(expr = "the history shows, newest first:")]
 async fn history_shows(world: &mut World, step: &cucumber::gherkin::Step) {
-    assert_eq!(world.history_shown(None).await, rows_of(step));
+    world.wait_for_history(None, rows_of(step)).await;
 }
 
 #[then(expr = "the history of {string} shows, newest first:")]
 async fn history_of_shows(world: &mut World, name: String, step: &cucumber::gherkin::Step) {
-    assert_eq!(world.history_shown(Some(&name)).await, rows_of(step));
+    world.wait_for_history(Some(&name), rows_of(step)).await;
 }
 
 #[then("the history is empty")]
