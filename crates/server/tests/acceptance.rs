@@ -292,6 +292,18 @@ impl World {
                     };
                     format!("only if {light} is {state}")
                 }
+                "sensor" => {
+                    let known = |(_, reading): &&(&str, &str)| condition["reading"] == *reading;
+                    let (state, _) = EXPECTED_READINGS.iter().find(known).unwrap();
+                    format!("only if {}{state}", name_of(&condition["device"]))
+                }
+                "level" => format!(
+                    "only if {} {} is {} {}",
+                    name_of(&condition["device"]),
+                    condition["measure"].as_str().unwrap(),
+                    condition["side"].as_str().unwrap(),
+                    condition["threshold"].as_f64().unwrap()
+                ),
                 "days" => {
                     let days: Vec<_> = condition["days"]
                         .as_array()
@@ -480,6 +492,25 @@ const READINGS: [(&str, &str); 4] = [
     (" detects motion", "motion"),
 ];
 
+const EXPECTED_READINGS: [(&str, &str); 4] = [
+    (" is open", "open"),
+    (" is closed", "closed"),
+    (" detects no motion", "no_motion"),
+    (" detects motion", "motion"),
+];
+
+fn level_condition_from(expected: &str) -> Option<Value> {
+    let (level, side, threshold) = ["above", "below"].into_iter().find_map(|side| {
+        let (level, threshold) = expected.split_once(&format!(" is {side} "))?;
+        Some((level, side, threshold.parse::<f64>().ok()?))
+    })?;
+    let (device, measure) = level.rsplit_once(' ')?;
+    Some(json!({
+        "type": "level", "device": id(device), "measure": measure,
+        "side": side, "threshold": threshold
+    }))
+}
+
 fn triggers_from(when: &str) -> Value {
     when.split(" or ").map(trigger_from).collect()
 }
@@ -537,6 +568,14 @@ fn condition_from(only: &str) -> Value {
         return json!({ "type": "between", "from": from, "to": to });
     }
     if let Some(light) = only.strip_prefix("only if ") {
+        if let Some(level) = level_condition_from(light) {
+            return level;
+        }
+        for (state, reading) in EXPECTED_READINGS {
+            if let Some(sensor) = light.strip_suffix(state) {
+                return json!({ "type": "sensor", "device": id(sensor), "reading": reading });
+            }
+        }
         let (light, state) = light.rsplit_once(" is ").unwrap();
         return json!({ "type": "light", "device": id(light), "on": state == "on" });
     }
