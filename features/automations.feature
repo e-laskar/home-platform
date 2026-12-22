@@ -1,7 +1,8 @@
 Feature: Automations
 
-  An automation has a name, and sends a command to a light when a button gets a given press.
-  The light still has to confirm the command before the dashboard shows it.
+  An automation has a name, and sends a command to one or more lights when one of its
+  triggers happens, such as a button getting a given press. Each light still has to confirm
+  the command before the dashboard shows it.
 
   Scenario: A press turns on a light
     Given the automation "when Hall button gets a double press, turn on Kitchen"
@@ -65,4 +66,25 @@ Feature: Automations
   Scenario: The light must support the command
     Given the dashboard shows "Kitchen" as off
     When I add the automation "when Hall button gets a short press, set the brightness of Kitchen to 40%"
+    Then I am told "Kitchen does not support this command"
+
+  Scenario: One press turns on several lights
+    Given the automation "when Hall button gets a short press, turn on Kitchen and Living room"
+    When "Hall button" gets a short press
+    Then the dashboard shows "Kitchen" as on without a refresh
+    And the dashboard shows "Living room" as on without a refresh
+
+  Scenario: Any of its triggers runs an automation
+    Given the automation "when Hall button gets a short press or Hall button gets a long press, turn on Kitchen"
+    When "Hall button" gets a long press
+    Then the dashboard shows "Kitchen" as on without a refresh
+
+  Scenario: The dashboard lists every trigger and every light of an automation
+    Given the dashboard shows "Kitchen" as off
+    When I add the automation "Evening" doing "when Hall button gets a double press or at 19:00, turn off Kitchen and Living room"
+    Then the dashboard lists "Evening" doing "when Hall button gets a double press or at 19:00, turn off Kitchen and Living room"
+
+  Scenario: Every light must support the command
+    Given the dashboard shows "Kitchen" as off
+    When I add the automation "when Hall button gets a short press, set the brightness of Living room and Kitchen to 40%"
     Then I am told "Kitchen does not support this command"
