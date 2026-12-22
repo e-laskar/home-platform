@@ -1,6 +1,6 @@
 use landlock::{
     ABI, Access, AccessFs, AccessNet, CompatLevel, Compatible, NetPort, Ruleset, RulesetAttr,
-    RulesetCreatedAttr, Scope, path_beneath_rules,
+    RulesetCreatedAttr, Scope, make_bitflags, path_beneath_rules,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -71,7 +71,7 @@ pub fn confine_and_run(confinement: &Confinement) -> String {
         .and_then(|ruleset| {
             ruleset.add_rules(path_beneath_rules(
                 [DISCARDED],
-                AccessFs::ReadFile | AccessFs::WriteFile,
+                make_bitflags!(AccessFs::{ReadFile | WriteFile}),
             ))
         })
         .and_then(|ruleset| {
@@ -155,6 +155,20 @@ mod tests {
         assert_eq!(
             (paths_only.connect, paths_only.read),
             (vec![], vec![PathBuf::from("/opt/porch")])
+        );
+    }
+
+    #[test]
+    fn permissions_that_cannot_be_read_are_told_rather_than_ignored() {
+        let (folder, program) = installed(None);
+        fs::create_dir(folder.path().join("porch.permissions.json")).unwrap();
+
+        let confinement = confinement_of(&program, Path::new("/data/porch"));
+
+        let reason = confinement.unwrap_err();
+        assert!(
+            reason.starts_with("porch.permissions.json is not understood: "),
+            "{reason}"
         );
     }
 
