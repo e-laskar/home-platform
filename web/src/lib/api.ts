@@ -56,6 +56,29 @@ export type Command =
 
 const RETRY_MS = 1000;
 
+export type Access = { password: boolean; loggedIn: boolean };
+
+export async function loadAccess(): Promise<Access> {
+	const response = await send('GET', '/api/access', undefined, 'Opening the home failed');
+	return response.json();
+}
+
+export async function choosePassword(password: string): Promise<void> {
+	await send('POST', '/api/access/setup', { password }, 'Choosing the password failed');
+}
+
+export async function logIn(password: string): Promise<void> {
+	await send('POST', '/api/access/login', { password }, 'Logging in failed');
+}
+
+export async function logOut(): Promise<void> {
+	await send('POST', '/api/access/logout', {}, 'Logging out failed');
+}
+
+export async function logOutEverywhere(): Promise<void> {
+	await send('POST', '/api/access/logout-everywhere', {}, 'Logging out failed');
+}
+
 /** Returns the state the device confirmed. Throws an Error with a readable message if it failed. */
 export async function sendCommand(id: string, command: Command): Promise<Light> {
 	const path = `/api/devices/${encodeURIComponent(id)}/commands`;

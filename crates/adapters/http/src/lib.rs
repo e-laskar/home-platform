@@ -1,5 +1,6 @@
 //! REST and WebSocket API, plus the static files of the dashboard.
 
+mod access;
 mod automations;
 mod devices;
 mod dto;
@@ -10,6 +11,7 @@ mod place;
 #[cfg(test)]
 mod testing;
 
+pub use access::{Gate, require_session};
 pub use host::{OwnNames, refuse_other_websites};
 pub use live::LiveFeed;
 
@@ -27,8 +29,8 @@ struct Api {
     feed: LiveFeed,
 }
 
-pub fn router(home: Arc<Home>, feed: LiveFeed, dashboard: &Path) -> Router {
-    Router::new()
+pub fn router(home: Arc<Home>, feed: LiveFeed, gate: Gate, dashboard: &Path) -> Router {
+    let protected = Router::new()
         .route("/api/devices", get(devices::list_devices))
         .route("/api/devices/{id}/commands", post(devices::send_command))
         .route("/api/devices/{id}/name", put(devices::rename_device))
@@ -44,5 +46,12 @@ pub fn router(home: Arc<Home>, feed: LiveFeed, dashboard: &Path) -> Router {
         .route("/api/history", get(history::list_history))
         .route("/api/live", get(live::live))
         .with_state(Api { home, feed })
+        .merge(access::protected(gate.clone()))
+        .route_layer(axum::middleware::from_fn_with_state(
+            gate.clone(),
+            require_session,
+        ));
+    protected
+        .merge(access::router(gate))
         .fallback_service(ServeDir::new(dashboard))
 }

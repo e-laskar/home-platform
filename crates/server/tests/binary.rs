@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use std::{path::Path, process::Command, time::Duration};
 use testcontainers::{
     ContainerAsync, ContainerRequest, GenericBuildableImage, GenericImage, ImageExt,
-    core::{IntoContainerPort, WaitFor, wait::ExitWaitStrategy},
+    core::{ExecCommand, IntoContainerPort, WaitFor, wait::ExitWaitStrategy},
     runners::{AsyncBuilder, AsyncRunner},
 };
 use tokio::sync::OnceCell;
@@ -65,9 +65,27 @@ fn with_the_built_server(image: GenericImage) -> ContainerRequest<GenericImage> 
     })
 }
 
+async fn logged_in(url: &str) -> reqwest::Client {
+    let response = reqwest::Client::new()
+        .post(format!("{url}/api/access/setup"))
+        .json(&json!({ "password": "the household password" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 204);
+    let cookie = response.headers()["set-cookie"].to_str().unwrap();
+    let session = cookie.split(';').next().unwrap().parse().unwrap();
+    let headers = reqwest::header::HeaderMap::from_iter([(reqwest::header::COOKIE, session)]);
+    reqwest::Client::builder()
+        .default_headers(headers)
+        .build()
+        .unwrap()
+}
+
 struct Server {
     container: ContainerAsync<GenericImage>,
     url: String,
+    client: reqwest::Client,
 }
 
 impl Server {
@@ -82,7 +100,12 @@ impl Server {
             .expect("the server container starts");
         let port = container.get_host_port_ipv4(PORT).await.unwrap();
         let url = format!("http://127.0.0.1:{port}");
-        let server = Self { container, url };
+        let client = logged_in(&url).await;
+        let server = Self {
+            container,
+            url,
+            client,
+        };
         server.wait_for_the_simulated_devices().await;
         server
     }
@@ -90,7 +113,10 @@ impl Server {
     async fn wait_for_the_simulated_devices(&self) {
         let devices = format!("{}/api/devices", self.url);
         let announced = async {
-            while !reqwest::get(&devices)
+            while !self
+                .client
+                .get(&devices)
+                .send()
                 .await
                 .unwrap()
                 .text()
@@ -127,7 +153,11 @@ async fn it_says_where_it_keeps_the_home() {
 async fn it_lists_devices_and_serves_the_dashboard() {
     let server = Server::start().await;
 
-    let response = reqwest::get(format!("{}/api/devices", server.url)).await;
+    let response = server
+        .client
+        .get(format!("{}/api/devices", server.url))
+        .send()
+        .await;
     let mut devices: Value = response.unwrap().json().await.unwrap();
     for light in &mut devices.as_array_mut().unwrap()[1..] {
         assert!(light["reportedAt"].take().as_u64().unwrap() > 0);
@@ -149,7 +179,9 @@ async fn it_lists_devices_and_serves_the_dashboard() {
 async fn it_rejects_a_command_for_an_unknown_device() {
     let server = Server::start().await;
 
-    let response = reqwest::Client::new()
+    let response = server
+        .client
+        .clone()
         .post(format!("{}/api/devices/attic/commands", server.url))
         .json(&json!({ "type": "turn_on" }))
         .send()
@@ -165,7 +197,9 @@ async fn it_rejects_a_command_for_an_unknown_device() {
 async fn it_rejects_dimming_a_light_that_cannot_be_dimmed() {
     let server = Server::start().await;
 
-    let response = reqwest::Client::new()
+    let response = server
+        .client
+        .clone()
         .post(format!("{}/api/devices/kitchen/commands", server.url))
         .json(&json!({ "type": "set_brightness", "percent": 40 }))
         .send()
@@ -184,8 +218,9 @@ async fn it_answers_only_to_its_own_addresses() {
     let port = server.url.rsplit_once(':').unwrap().1;
     let status = |host: String, path: &'static str| {
         let url = format!("{}{path}", server.url);
+        let client = server.client.clone();
         async move {
-            let request = reqwest::Client::new().get(url).header("host", host);
+            let request = client.get(url).header("host", host);
             request.send().await.unwrap().status()
         }
     };
@@ -201,8 +236,9 @@ async fn it_checks_the_device_before_the_brightness() {
     let server = Server::start().await;
     let dim_to_150 = |id: &'static str| {
         let url = format!("{}/api/devices/{id}/commands", server.url);
+        let client = server.client.clone();
         async move {
-            let request = reqwest::Client::new().post(url);
+            let request = client.post(url);
             let body = json!({ "type": "set_brightness", "percent": 150 });
             let response = request.json(&body).send().await.unwrap();
             let status = response.status().as_u16();
@@ -223,7 +259,7 @@ async fn it_explains_a_command_it_does_not_understand() {
     let server = Server::start().await;
     let url = format!("{}/api/devices/living-room/commands", server.url);
     let send = |body: &'static str| {
-        let request = reqwest::Client::new().post(&url);
+        let request = server.client.post(&url);
         let request = request
             .header("content-type", "application/json")
             .body(body);
@@ -271,7 +307,9 @@ async fn it_says_how_long_it_keeps_the_history() {
 async fn it_passes_on_why_an_integration_cannot_simulate_an_action() {
     let server = Server::start().await;
 
-    let response = reqwest::Client::new()
+    let response = server
+        .client
+        .clone()
         .post(format!("{}/api/simulator/kitchen", server.url))
         .json(&json!({ "type": "fly" }))
         .send()
@@ -281,6 +319,34 @@ async fn it_passes_on_why_an_integration_cannot_simulate_an_action() {
     assert_eq!(response.status().as_u16(), 422);
     let expected = json!({ "message": "kitchen cannot simulate fly" });
     assert_eq!(response.json::<Value>().await.unwrap(), expected);
+}
+
+#[tokio::test]
+async fn it_asks_for_a_login_and_forgets_its_password_when_told() {
+    let server = Server::start().await;
+    let devices = format!("{}/api/devices", server.url);
+
+    let stranger = reqwest::get(&devices).await.unwrap();
+    assert_eq!(stranger.status().as_u16(), 401);
+    let forgot = server
+        .container
+        .exec(ExecCommand::new([
+            "/usr/local/bin/server",
+            "forget-password",
+        ]))
+        .await
+        .unwrap()
+        .stdout_to_vec()
+        .await
+        .unwrap();
+    assert_eq!(
+        String::from_utf8(forgot).unwrap(),
+        "The home forgot its password: choose a new one in the dashboard\n"
+    );
+
+    let after = server.client.get(&devices).send().await.unwrap();
+    assert_eq!(after.status().as_u16(), 401);
+    logged_in(&server.url).await;
 }
 
 #[tokio::test]
@@ -332,8 +398,9 @@ async fn it_explains_a_history_query_it_does_not_understand() {
     let server = Server::start().await;
     let ask = |query: &'static str| {
         let url = format!("{}/api/history{query}", server.url);
+        let client = server.client.clone();
         async move {
-            let response = reqwest::get(url).await.unwrap();
+            let response = client.get(url).send().await.unwrap();
             let status = response.status().as_u16();
             (status, response.json::<Value>().await.unwrap())
         }
@@ -357,7 +424,7 @@ async fn it_explains_a_name_it_does_not_understand() {
     let server = Server::start().await;
     let url = format!("{}/api/devices/kitchen/name", server.url);
     let send = |body: &'static str| {
-        let request = reqwest::Client::new().put(&url);
+        let request = server.client.put(&url);
         let request = request
             .header("content-type", "application/json")
             .body(body);
@@ -376,7 +443,7 @@ async fn it_explains_a_name_it_does_not_understand() {
 #[tokio::test]
 async fn it_explains_an_automation_it_does_not_understand_or_does_not_know() {
     let server = Server::start().await;
-    let client = reqwest::Client::new();
+    let client = server.client.clone();
     let post = |body: &'static str| {
         let request = client
             .post(format!("{}/api/automations", server.url))
@@ -411,7 +478,7 @@ async fn it_explains_an_automation_it_does_not_understand_or_does_not_know() {
 #[tokio::test]
 async fn it_explains_a_place_it_does_not_understand() {
     let server = Server::start().await;
-    let client = reqwest::Client::new();
+    let client = server.client.clone();
     let put = |body: &'static str| {
         let request = client
             .put(format!("{}/api/place", server.url))

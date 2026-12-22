@@ -39,6 +39,9 @@ struct World {
     with_porch: bool,
     zigbee: Option<zigbee::FakeZigbee2Mqtt>,
     own_names: Vec<String>,
+    session: Option<String>,
+    other_session: Option<String>,
+    access_by_hand: bool,
 }
 
 fn install(folder: &Path, name: &str, program: &Path) {
@@ -85,10 +88,20 @@ impl World {
             integrations,
             retention: domain::Retention::DEFAULT,
             own_names: self.own_names.clone(),
+            behind_https: false,
         };
         let app = server::app(&settings).unwrap().router;
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         self.server = Some(server);
+        if self.access_by_hand {
+            return;
+        }
+        if self.session.is_none() {
+            self.session = self
+                .enter("/api/access/setup", "the household password")
+                .await;
+            self.reply = None;
+        }
         self.wait_for_the_simulated_devices().await;
     }
 
@@ -125,9 +138,15 @@ impl World {
     }
 
     async fn open_dashboard(&mut self) {
-        let (feed, _) = connect_async(format!("ws://{}/api/live", self.address))
-            .await
+        let mut request = format!("ws://{}/api/live", self.address)
+            .into_client_request()
             .unwrap();
+        if let Some(session) = &self.session {
+            request
+                .headers_mut()
+                .insert("cookie", session.parse().unwrap());
+        }
+        let (feed, _) = connect_async(request).await.unwrap();
         self.feed = Some(feed);
         self.next_update().await;
     }
@@ -293,14 +312,48 @@ impl World {
     }
 
     async fn send(&self, method: reqwest::Method, path: &str, body: Value) -> (u16, Value) {
-        let response = reqwest::Client::new()
+        let (status, body, _) = self
+            .send_as(self.session.as_deref(), method, path, body)
+            .await;
+        (status, body)
+    }
+
+    async fn send_as(
+        &self,
+        session: Option<&str>,
+        method: reqwest::Method,
+        path: &str,
+        body: Value,
+    ) -> (u16, Value, Option<String>) {
+        let mut request = reqwest::Client::new()
             .request(method, format!("http://{}{path}", self.address))
-            .json(&body)
-            .send()
-            .await
-            .unwrap();
+            .json(&body);
+        if let Some(session) = session {
+            request = request.header("cookie", session);
+        }
+        let response = request.send().await.unwrap();
         let status = response.status().as_u16();
-        (status, response.json().await.unwrap_or(Value::Null))
+        let cookie = response
+            .headers()
+            .get("set-cookie")
+            .and_then(|cookie| cookie.to_str().ok())
+            .and_then(|cookie| cookie.split(';').next())
+            .map(str::to_owned);
+        (status, response.json().await.unwrap_or(Value::Null), cookie)
+    }
+
+    async fn enter(&mut self, path: &str, password: &str) -> Option<String> {
+        let body = json!({ "password": password });
+        let (status, reply, cookie) = self.send_as(None, reqwest::Method::POST, path, body).await;
+        self.reply = Some((status, reply));
+        cookie.filter(|_| status == 204)
+    }
+
+    async fn sees_the_home(&self, session: Option<&str>) -> bool {
+        let (status, ..) = self
+            .send_as(session, reqwest::Method::GET, "/api/devices", Value::Null)
+            .await;
+        status == 200
     }
 
     fn as_seen_from(&self, website: &str) -> (String, String) {
@@ -540,11 +593,123 @@ async fn website_turns_on(world: &mut World, website: String, name: String) {
         .post(format!("http://{}{path}", world.address))
         .header("host", host)
         .header("origin", origin)
+        .header("cookie", world.session.clone().unwrap_or_default())
         .json(&json!({ "type": "turn_on" }))
         .send()
         .await
         .unwrap();
     world.website_status = Some(response.status().as_u16());
+}
+
+#[given("the home has no password yet")]
+async fn no_password_yet(world: &mut World) {
+    world.access_by_hand = true;
+    world.start_server().await;
+}
+
+#[given(expr = "the home's password is {string}")]
+async fn password_is(world: &mut World, password: String) {
+    world.access_by_hand = true;
+    world.start_server().await;
+    world.enter("/api/access/setup", &password).await;
+    world.reply = None;
+}
+
+#[given("I am logged in")]
+async fn logged_in(world: &mut World) {
+    password_is(world, "correct horse battery".to_owned()).await;
+    world.session = world
+        .enter("/api/access/login", "correct horse battery")
+        .await;
+}
+
+#[given("I am logged in on another device too")]
+async fn logged_in_elsewhere(world: &mut World) {
+    world.other_session = world
+        .enter("/api/access/login", "correct horse battery")
+        .await;
+}
+
+#[when(expr = "I choose the password {string}")]
+async fn choose_password(world: &mut World, password: String) {
+    world.session = world.enter("/api/access/setup", &password).await;
+}
+
+#[when(expr = "I log in with {string}")]
+async fn log_in(world: &mut World, password: String) {
+    world.session = world.enter("/api/access/login", &password).await;
+}
+
+#[when("I log out")]
+async fn log_out(world: &mut World) {
+    world.reply = Some(world.post("/api/access/logout", Value::Null).await);
+}
+
+#[when("I log out everywhere")]
+async fn log_out_everywhere(world: &mut World) {
+    world.reply = Some(
+        world
+            .post("/api/access/logout-everywhere", Value::Null)
+            .await,
+    );
+}
+
+#[when(expr = "someone who has not logged in asks to turn on {string}")]
+async fn stranger_turns_on(world: &mut World, name: String) {
+    let path = format!("/api/devices/{}/commands", id(&name));
+    let body = json!({ "type": "turn_on" });
+    let (status, reply, _) = world
+        .send_as(None, reqwest::Method::POST, &path, body)
+        .await;
+    world.reply = Some((status, reply));
+}
+
+#[when("someone who has not logged in opens the live feed")]
+async fn stranger_opens_the_live_feed(world: &mut World) {
+    let status = match connect_async(format!("ws://{}/api/live", world.address)).await {
+        Ok((_, response)) => response.status().as_u16(),
+        Err(tungstenite::Error::Http(response)) => {
+            let body = response.body().clone().unwrap_or_default();
+            let reply = serde_json::from_slice(&body).unwrap_or(Value::Null);
+            world.reply = Some((response.status().as_u16(), reply));
+            return;
+        }
+        Err(error) => panic!("the live feed could not be reached: {error}"),
+    };
+    world.reply = Some((status, Value::Null));
+}
+
+#[then("I can see the home")]
+async fn can_see(world: &mut World) {
+    assert!(world.sees_the_home(world.session.as_deref()).await);
+}
+
+#[then("I cannot see the home")]
+async fn cannot_see(world: &mut World) {
+    assert!(!world.sees_the_home(world.session.as_deref()).await);
+}
+
+#[then("the other device cannot see the home")]
+async fn other_cannot_see(world: &mut World) {
+    assert!(!world.sees_the_home(world.other_session.as_deref()).await);
+}
+
+#[then("I am told the password is not the right one")]
+async fn told_wrong_password(world: &mut World) {
+    let expected = json!({ "message": "This is not the password of the home" });
+    assert_eq!(world.reply, Some((401, expected)));
+}
+
+#[then("I am told the home already has a password")]
+async fn told_already_set_up(world: &mut World) {
+    let expected = json!({ "message": "The home already has a password" });
+    assert_eq!(world.reply, Some((409, expected)));
+}
+
+#[then("they are told to log in first")]
+async fn told_to_log_in(world: &mut World) {
+    let expected = json!({ "message": "Log in first" });
+    assert_eq!(world.reply, Some((401, expected)));
 }
 
 #[given(expr = "the home answers to {string}")]
@@ -561,6 +726,11 @@ async fn website_opens_the_live_feed(world: &mut World, website: String) {
     request
         .headers_mut()
         .insert("origin", origin.parse().unwrap());
+    if let Some(session) = &world.session {
+        request
+            .headers_mut()
+            .insert("cookie", session.parse().unwrap());
+    }
     world.website_status = Some(match connect_async(request).await {
         Ok((_, response)) => response.status().as_u16(),
         Err(tungstenite::Error::Http(response)) => response.status().as_u16(),

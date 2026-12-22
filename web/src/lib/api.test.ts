@@ -2,7 +2,12 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import {
 	addAutomation,
 	changeAutomation,
+	choosePassword,
 	followHome,
+	loadAccess,
+	logIn,
+	logOut,
+	logOutEverywhere,
 	loadHistory,
 	pressButton,
 	removeAutomation,
@@ -293,5 +298,44 @@ describe('the place of the home', () => {
 
 		fetchMock.mockResolvedValueOnce(new Response(null, { status: 500 }));
 		await expect(setPlace(paris)).rejects.toThrow(new Error('Saving the location failed'));
+	});
+});
+
+describe('the household password', () => {
+	const json = { method: 'POST', headers: { 'content-type': 'application/json' } };
+
+	test('asks whether a password is chosen and this device logged in', async () => {
+		fetchMock.mockResolvedValue(new Response('{"password":true,"loggedIn":false}'));
+
+		await expect(loadAccess()).resolves.toEqual({ password: true, loggedIn: false });
+
+		expect(fetchMock).toHaveBeenCalledExactlyOnceWith('/api/access', { method: 'GET' });
+	});
+
+	test('sends the password to choose it, to log in, and nothing to log out', async () => {
+		fetchMock.mockImplementation(async () => new Response(null, { status: 204 }));
+
+		await expect(choosePassword('correct horse battery')).resolves.toBeUndefined();
+		await expect(logIn('correct horse battery')).resolves.toBeUndefined();
+		await expect(logOut()).resolves.toBeUndefined();
+		await expect(logOutEverywhere()).resolves.toBeUndefined();
+
+		const password = '{"password":"correct horse battery"}';
+		expect(fetchMock.mock.calls).toEqual([
+			['/api/access/setup', { ...json, body: password }],
+			['/api/access/login', { ...json, body: password }],
+			['/api/access/logout', { ...json, body: '{}' }],
+			['/api/access/logout-everywhere', { ...json, body: '{}' }]
+		]);
+	});
+
+	test('fails with a general message when the server gives no reason', async () => {
+		fetchMock.mockImplementation(async () => new Response(null, { status: 500 }));
+
+		await expect(loadAccess()).rejects.toThrow(new Error('Opening the home failed'));
+		await expect(choosePassword('x')).rejects.toThrow(new Error('Choosing the password failed'));
+		await expect(logIn('x')).rejects.toThrow(new Error('Logging in failed'));
+		await expect(logOut()).rejects.toThrow(new Error('Logging out failed'));
+		await expect(logOutEverywhere()).rejects.toThrow(new Error('Logging out failed'));
 	});
 });

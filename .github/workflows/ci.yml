@@ -106,8 +106,14 @@ jobs:
           docker run -d --name demo -p 8080:8080 \
             -e HOME_PLATFORM_INTEGRATIONS=/usr/local/lib/home-platform/demo \
             "$IMAGE:${{ github.sha }}-${{ matrix.arch }}"
+          for attempt in $(seq 1 30); do
+            curl -sf -c session -H 'content-type: application/json' \
+              -d '{"password":"the household password"}' \
+              http://127.0.0.1:8080/api/access/setup && break
+            sleep 1
+          done
           for attempt in $(seq 1 60); do
-            if curl -sf http://127.0.0.1:8080/api/devices | grep -q hall-button; then
+            if curl -sf -b session http://127.0.0.1:8080/api/devices | grep -q hall-button; then
               exit 0
             fi
             sleep 1

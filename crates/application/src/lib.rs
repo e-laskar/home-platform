@@ -1,6 +1,9 @@
 //! Use cases. Depends only on `domain` and on the ports it defines.
 
+mod access;
 pub mod ports;
+
+pub use access::{Access, AccessError, Token};
 
 use domain::{
     Automation, AutomationId, AutomationRefusal, Cause, CommandRequest, Condition, Device,
@@ -435,6 +438,8 @@ fn refused(device: &Device, refusal: Refusal) -> Error {
     }
 }
 
+#[cfg(test)]
+mod access_tests;
 #[cfg(test)]
 mod automation_tests;
 #[cfg(test)]

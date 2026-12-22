@@ -5,17 +5,22 @@ mod reports;
 mod schedule;
 mod simulator;
 
-use adapter_http::LiveFeed;
+use adapter_http::{Gate, LiveFeed};
 use adapter_integrations::{Integrations, Timing};
+use adapter_secrets::Argon2Secrets;
 use adapter_sqlite::SqliteDevices;
 use application::{
-    Home, Storage,
+    Access, Home, Storage,
     ports::{Clock, StorageFailed},
 };
 use axum::Router;
 use calendar::ZonedCalendar;
 use domain::{DeviceId, InvalidRetention, Press, Retention};
-use std::{path::PathBuf, sync::Arc, time::SystemTime};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::SystemTime,
+};
 
 struct SystemClock;
 
@@ -47,6 +52,7 @@ pub struct Settings {
     pub integrations: PathBuf,
     pub retention: Retention,
     pub own_names: Vec<String>,
+    pub behind_https: bool,
 }
 
 pub struct Started {
@@ -54,9 +60,26 @@ pub struct Started {
     pub integrations: Vec<String>,
 }
 
+pub fn behind_https_from(https: Option<&str>) -> bool {
+    matches!(https.map(str::trim), Some("true" | "1" | "yes"))
+}
+
+fn access_to(devices: &SqliteDevices) -> Access {
+    Access::new(
+        Arc::new(devices.keys()),
+        Arc::new(Argon2Secrets),
+        Arc::new(SystemClock),
+    )
+}
+
+pub fn forget_password(database: &Path) -> Result<(), StorageFailed> {
+    access_to(&SqliteDevices::open(database)?).forget_password()
+}
+
 pub fn app(settings: &Settings) -> Result<Started, StorageFailed> {
     let retention = settings.retention;
     let devices = SqliteDevices::open(&settings.database)?;
+    let gate = Gate::new(Arc::new(access_to(&devices)), settings.behind_https);
     let (reported, mut heard) = tokio::sync::mpsc::unbounded_channel();
     let integrations = Integrations::start(
         &settings.integrations,
@@ -96,8 +119,11 @@ pub fn app(settings: &Settings) -> Result<Started, StorageFailed> {
     });
 
     let names = integrations.names().to_vec();
-    let router = adapter_http::router(home.clone(), feed, &settings.dashboard)
-        .merge(simulator::router(integrations, home, retention))
+    let simulator = simulator::router(integrations, home.clone(), retention).route_layer(
+        axum::middleware::from_fn_with_state(gate.clone(), adapter_http::require_session),
+    );
+    let router = adapter_http::router(home, feed, gate, &settings.dashboard)
+        .merge(simulator)
         .layer(axum::middleware::from_fn_with_state(
             adapter_http::OwnNames::new(settings.own_names.clone()),
             adapter_http::refuse_other_websites,
@@ -126,6 +152,16 @@ mod tests {
             own_names_from(Some(" raspberrypi.local, Home.LAN ,,")),
             ["raspberrypi.local", "home.lan"]
         );
+    }
+
+    #[test]
+    fn it_is_behind_https_only_when_told_so() {
+        for https in ["true", "1", "yes", " true "] {
+            assert!(behind_https_from(Some(https)), "{https}");
+        }
+        for https in [None, Some("false"), Some("0"), Some(""), Some("TRUE-ish")] {
+            assert!(!behind_https_from(https), "{https:?}");
+        }
     }
 
     #[test]

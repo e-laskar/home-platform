@@ -1,6 +1,6 @@
 # Install on a Raspberry Pi
 
-The home runs with Docker Compose, next to [Mosquitto](https://mosquitto.org), an MQTT broker, and [Zigbee2MQTT](https://www.zigbee2mqtt.io), which drives a Zigbee USB stick. [ADR 0010](adr/0010-docker-compose-on-a-raspberry-pi.md) says why.
+The home runs with Docker Compose, next to [Mosquitto](https://mosquitto.org), an MQTT broker, [Zigbee2MQTT](https://www.zigbee2mqtt.io), which drives a Zigbee USB stick, and [Caddy](https://caddyserver.com), which serves them over HTTPS. [ADR 0010](adr/0010-docker-compose-on-a-raspberry-pi.md) and [ADR 0011](adr/0011-household-password.md) say why.
 
 ## What you need
 
@@ -8,7 +8,7 @@ The home runs with Docker Compose, next to [Mosquitto](https://mosquitto.org), a
 - A Zigbee USB stick that Zigbee2MQTT supports, such as a Sonoff ZBDongle-E or ZBDongle-P. Plug it into a USB 2 port, or use a short extension cable: USB 3 ports disturb Zigbee.
 - Zigbee lights and buttons. [The list of devices Zigbee2MQTT supports](https://www.zigbee2mqtt.io/supported-devices/) says which ones.
 
-There is no login yet: anyone on your network can control the home. Do not open its port to the internet.
+The home asks for a password, but it is meant for your home network: do not open its ports to the internet.
 
 ## Install
 
@@ -39,7 +39,7 @@ There is no login yet: anyone on your network can control the home. Do not open 
    ls /dev/serial/by-id/
    ```
 
-   Put its full path in `ZIGBEE_STICK`, in `.env`. If the Pi is not reached as `raspberrypi.local`, put its name in `HOME_PLATFORM_HOSTS`; several names are separated by commas. Its IP address always works.
+   Put its full path in `ZIGBEE_STICK`, in `.env`. If the Pi is not reached as `raspberrypi.local`, put its name in `HOME_PLATFORM_NAME`. Put a long password of your own in `ZIGBEE2MQTT_PASSWORD`: the Zigbee2MQTT page asks for it.
 
 4. Zigbee2MQTT may need to be told which kind of stick it is. Its [adapter settings](https://www.zigbee2mqtt.io/guide/configuration/adapter-settings.html) say whether to add `adapter: ember` or `adapter: zstack` under `serial` in `zigbee2mqtt/configuration.yaml`.
 
@@ -49,11 +49,31 @@ There is no login yet: anyone on your network can control the home. Do not open 
    docker compose up -d
    ```
 
-   The home is at <http://raspberrypi.local:8080>, and Zigbee2MQTT at <http://raspberrypi.local:8081>.
+   The home is at <https://raspberrypi.local>, and Zigbee2MQTT at <https://raspberrypi.local:8443>.
+
+6. Open the home right away and choose its password: until then, anyone on the network could choose it. Everyone in the household logs in with it, once per device.
+
+## Trust the certificate
+
+Caddy makes a certificate of its own for the Pi, which browsers do not know: they warn about it until its root certificate is installed. It is in `~/home-platform/caddy/caddy/pki/authorities/local/root.crt`. Copy it to each phone and computer, and install it as a trusted certificate authority:
+
+- Android: Settings, Security, Encryption and credentials, Install a certificate, CA certificate.
+- iPhone: send it to yourself, open it, install the profile in Settings, then turn on full trust in Settings, General, About, Certificate Trust Settings.
+- Windows: open it, Install Certificate, Trusted Root Certification Authorities.
+- macOS: open it in Keychain Access, in System, and set it to Always Trust.
+
+## Forgot the password
+
+```bash
+cd ~/home-platform
+docker compose exec home-platform server forget-password
+```
+
+Every device is logged out, and the home asks for a new password.
 
 ## Pair a device
 
-In Zigbee2MQTT, at port 8081, click **Permit join**, then put the device in pairing mode, as its manual says. It appears in the home under the name Zigbee2MQTT gives it, which you can change in either place. A light appears once it has told its state.
+In Zigbee2MQTT, at port 8443, click **Permit join**, then put the device in pairing mode, as its manual says. It appears in the home under the name Zigbee2MQTT gives it, which you can change in either place. A light appears once it has told its state.
 
 ## Update
 
