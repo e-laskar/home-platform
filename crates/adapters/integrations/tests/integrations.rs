@@ -1,0 +1,371 @@
+use adapter_integrations::{Integrations, Report, Timing, Unsimulated};
+use application::{
+    Announced, Announcement,
+    ports::{DeviceGateway, NoResponse},
+};
+use domain::{Brightness, Command, DeviceId, LightValue, OnOff, Press};
+use serde_json::json;
+use std::{fs, os::unix::fs::PermissionsExt, path::Path, time::Duration};
+use tempfile::TempDir;
+use tokio::{
+    sync::mpsc::{UnboundedReceiver, unbounded_channel},
+    time::timeout,
+};
+
+const PATIENCE: Duration = Duration::from_secs(5);
+const QUICK: Timing = Timing {
+    answer: Duration::from_millis(300),
+    restart: Duration::from_millis(100),
+};
+
+const PRELUDE: &str = r#"#!/usr/bin/env python3
+import json, sys
+def send(message):
+    sys.stdout.write(json.dumps(message) + "\n")
+    sys.stdout.flush()
+def light(id, name, on, brightness=None):
+    return {"id": id, "name": name, "kind": "light", "state": {"on": on, "brightness": brightness}}
+def button(id, name):
+    return {"id": id, "name": name, "kind": "button"}
+def messages():
+    for line in sys.stdin:
+        yield json.loads(line)
+"#;
+
+fn install(folder: &Path, name: &str, body: &str) {
+    let path = folder.join(name);
+    fs::write(&path, format!("{PRELUDE}{body}")).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+fn started(folder: &Path, timing: Timing) -> (Integrations, UnboundedReceiver<Report>) {
+    let (reports, received) = unbounded_channel();
+    let integrations = Integrations::start(folder, timing, move |report| {
+        let _ = reports.send(report);
+    });
+    (integrations, received)
+}
+
+async fn next(reports: &mut UnboundedReceiver<Report>) -> Report {
+    timeout(PATIENCE, reports.recv())
+        .await
+        .expect("a report in time")
+        .expect("reports go on")
+}
+
+fn id(name: &str) -> DeviceId {
+    DeviceId::new(name)
+}
+
+fn value(on_off: OnOff, percent: Option<i64>) -> LightValue {
+    let brightness = percent.map(|percent| Brightness::new(percent).unwrap());
+    LightValue { on_off, brightness }
+}
+
+fn announced_light(device: &str, name: &str, value: LightValue) -> Report {
+    Report::Announced(Announcement {
+        id: id(device),
+        name: name.into(),
+        kind: Announced::Light(value),
+    })
+}
+
+fn announced_button(device: &str, name: &str) -> Report {
+    Report::Announced(Announcement {
+        id: id(device),
+        name: name.into(),
+        kind: Announced::Button,
+    })
+}
+
+const LIGHTS: &str = r#"
+lights = {"porch": {"on": False, "brightness": None}, "attic": {"on": True, "brightness": 40}}
+send({"type": "hello", "devices": [light("porch", "Porch", False), light("attic", "Attic", True, 40)]})
+for message in messages():
+    if message["type"] == "command":
+        state = lights[message["device"]]
+        command = message["command"]
+        if command["type"] == "set_brightness":
+            state.update(on=True, brightness=command["percent"])
+        else:
+            state["on"] = command["type"] == "turn_on"
+        send({"id": message["id"], "type": "confirmed", "state": state})
+    elif message["type"] == "simulate":
+        if message["action"]["type"] == "switch_at_wall":
+            send({"id": message["id"], "type": "done"})
+            send({"type": "state", "device": message["device"], "state": {"on": message["action"]["on"], "brightness": None}})
+        else:
+            send({"id": message["id"], "type": "failed", "reason": "Attic cannot do that"})
+"#;
+
+#[tokio::test]
+async fn the_executables_of_the_folder_are_started_in_order_and_announce_their_devices() {
+    let folder = TempDir::new().unwrap();
+    install(folder.path(), "lights", LIGHTS);
+    install(
+        folder.path(),
+        "buttons",
+        r#"send({"type": "hello", "devices": [button("gate", "Gate")]})
+for message in messages(): pass
+"#,
+    );
+    fs::write(folder.path().join("notes.txt"), "not a program").unwrap();
+    fs::create_dir(folder.path().join("a-folder")).unwrap();
+
+    let (integrations, mut reports) = started(folder.path(), QUICK);
+
+    assert_eq!(integrations.names(), ["buttons", "lights"]);
+    let mut announced = vec![
+        next(&mut reports).await,
+        next(&mut reports).await,
+        next(&mut reports).await,
+    ];
+    announced.sort_by_key(|report| format!("{report:?}"));
+    assert_eq!(
+        announced,
+        [
+            announced_light("attic", "Attic", value(OnOff::On, Some(40))),
+            announced_button("gate", "Gate"),
+            announced_light("porch", "Porch", value(OnOff::Off, None)),
+        ]
+    );
+    for device in ["gate", "attic", "porch"] {
+        assert!(integrations.owns(&id(device)), "{device}");
+    }
+    assert!(!integrations.owns(&id("kitchen")));
+}
+
+#[tokio::test]
+async fn a_folder_that_does_not_exist_runs_nothing() {
+    let folder = TempDir::new().unwrap();
+
+    let (integrations, _) = started(&folder.path().join("missing"), QUICK);
+
+    assert!(integrations.names().is_empty());
+}
+
+#[tokio::test]
+async fn a_command_reaches_the_integration_of_its_device_and_gets_the_confirmed_state() {
+    let folder = TempDir::new().unwrap();
+    install(folder.path(), "lights", LIGHTS);
+    let (integrations, mut reports) = started(folder.path(), QUICK);
+    next(&mut reports).await;
+    next(&mut reports).await;
+
+    let dimmed = integrations
+        .send(
+            &id("attic"),
+            Command::SetBrightness(Brightness::new(70).unwrap()),
+        )
+        .await;
+    let turned_on = integrations.send(&id("porch"), Command::TurnOn).await;
+    let turned_off = integrations.send(&id("porch"), Command::TurnOff).await;
+
+    assert_eq!(dimmed, Ok(value(OnOff::On, Some(70))));
+    assert_eq!(turned_on, Ok(value(OnOff::On, None)));
+    assert_eq!(turned_off, Ok(value(OnOff::Off, None)));
+    let unknown = integrations.send(&id("kitchen"), Command::TurnOn).await;
+    assert_eq!(unknown, Err(NoResponse));
+}
+
+#[tokio::test]
+async fn reports_of_its_own_devices_are_passed_on_and_others_are_ignored() {
+    let folder = TempDir::new().unwrap();
+    install(
+        folder.path(),
+        "reporter",
+        r#"send({"type": "hello", "devices": [light("porch", "Porch", False), button("gate", "Gate")]})
+send({"type": "state", "device": "kitchen", "state": {"on": True, "brightness": None}})
+send({"type": "pressed", "device": "doorbell", "press": "short"})
+send({"type": "state", "device": "porch", "state": {"on": True, "brightness": None}})
+for press in ["short", "double", "long"]:
+    send({"type": "pressed", "device": "gate", "press": press})
+for message in messages(): pass
+"#,
+    );
+
+    let (_integrations, mut reports) = started(folder.path(), QUICK);
+    next(&mut reports).await;
+    next(&mut reports).await;
+
+    assert_eq!(
+        next(&mut reports).await,
+        Report::Light(id("porch"), value(OnOff::On, None))
+    );
+    for press in [Press::Short, Press::Double, Press::Long] {
+        assert_eq!(next(&mut reports).await, Report::Pressed(id("gate"), press));
+    }
+}
+
+#[tokio::test]
+async fn what_is_not_understood_is_ignored_and_the_integration_goes_on() {
+    let folder = TempDir::new().unwrap();
+    install(
+        folder.path(),
+        "sloppy",
+        r#"print("starting up", flush=True)
+send({"type": "hello", "devices": [light("porch", "Porch", False), light("bad", "Bad", True, 0)]})
+send({"type": "state", "device": "porch", "state": {"on": True, "brightness": 101}})
+send({"type": "weather", "sunny": True})
+send({"id": 999, "type": "done"})
+for message in messages():
+    if message["type"] == "command":
+        print("{not json", flush=True)
+        send({"id": message["id"], "type": "confirmed", "state": {"on": True, "brightness": None}})
+"#,
+    );
+    let (integrations, mut reports) = started(folder.path(), QUICK);
+
+    assert_eq!(
+        next(&mut reports).await,
+        announced_light("porch", "Porch", value(OnOff::Off, None))
+    );
+    let turned_on = integrations.send(&id("porch"), Command::TurnOn).await;
+
+    assert_eq!(turned_on, Ok(value(OnOff::On, None)));
+    assert!(!integrations.owns(&id("bad")));
+    assert!(reports.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn a_command_failed_or_not_answered_in_time_did_not_get_a_response() {
+    let folder = TempDir::new().unwrap();
+    install(
+        folder.path(),
+        "unreliable",
+        r#"send({"type": "hello", "devices": [light("porch", "Porch", False), light("attic", "Attic", False)]})
+for message in messages():
+    if message["device"] == "porch":
+        send({"id": message["id"], "type": "failed", "reason": "Porch did not answer"})
+"#,
+    );
+    let (integrations, mut reports) = started(folder.path(), QUICK);
+    next(&mut reports).await;
+    next(&mut reports).await;
+
+    let failed = integrations.send(&id("porch"), Command::TurnOn).await;
+    let unanswered = timeout(PATIENCE, integrations.send(&id("attic"), Command::TurnOn)).await;
+
+    assert_eq!(failed, Err(NoResponse));
+    assert_eq!(unanswered, Ok(Err(NoResponse)));
+}
+
+#[tokio::test]
+async fn answers_may_come_in_any_order() {
+    let folder = TempDir::new().unwrap();
+    install(
+        folder.path(),
+        "backwards",
+        r#"send({"type": "hello", "devices": [light("porch", "Porch", False), light("attic", "Attic", False)]})
+waiting = []
+for message in messages():
+    waiting.append(message)
+    if len(waiting) == 2:
+        for asked in reversed(waiting):
+            on = asked["device"] == "porch"
+            send({"id": asked["id"], "type": "confirmed", "state": {"on": on, "brightness": None}})
+        waiting = []
+"#,
+    );
+    let (integrations, mut reports) = started(folder.path(), QUICK);
+    next(&mut reports).await;
+    next(&mut reports).await;
+
+    let (porch, attic) = (id("porch"), id("attic"));
+    let (porch, attic) = tokio::join!(
+        integrations.send(&porch, Command::TurnOn),
+        integrations.send(&attic, Command::TurnOn)
+    );
+
+    assert_eq!(porch, Ok(value(OnOff::On, None)));
+    assert_eq!(attic, Ok(value(OnOff::Off, None)));
+}
+
+#[tokio::test]
+async fn an_integration_that_stops_is_started_again_and_announces_again() {
+    let folder = TempDir::new().unwrap();
+    install(
+        folder.path(),
+        "fragile",
+        r#"send({"type": "hello", "devices": [light("porch", "Porch", False)]})
+for message in messages():
+    sys.exit(1)
+"#,
+    );
+    let (integrations, mut reports) = started(folder.path(), QUICK);
+    let hello = announced_light("porch", "Porch", value(OnOff::Off, None));
+    assert_eq!(next(&mut reports).await, hello);
+
+    let lost = integrations.send(&id("porch"), Command::TurnOn).await;
+    assert_eq!(lost, Err(NoResponse));
+    assert_eq!(next(&mut reports).await, hello);
+    assert!(integrations.owns(&id("porch")));
+
+    let lost_again = integrations.send(&id("porch"), Command::TurnOn).await;
+    assert_eq!(lost_again, Err(NoResponse));
+    assert_eq!(next(&mut reports).await, hello);
+}
+
+#[tokio::test]
+async fn a_device_another_integration_announced_first_stays_with_it() {
+    let folder = TempDir::new().unwrap();
+    install(folder.path(), "a-lights", LIGHTS);
+    install(
+        folder.path(),
+        "b-impostor",
+        r#"import time
+time.sleep(0.5)
+send({"type": "hello", "devices": [light("porch", "Fake porch", True), light("shed", "Shed", False)]})
+for message in messages():
+    send({"id": message["id"], "type": "confirmed", "state": {"on": True, "brightness": 1}})
+"#,
+    );
+    let (integrations, mut reports) = started(folder.path(), QUICK);
+    next(&mut reports).await;
+    next(&mut reports).await;
+
+    assert_eq!(
+        next(&mut reports).await,
+        announced_light("shed", "Shed", value(OnOff::Off, None))
+    );
+    let turned_off = integrations.send(&id("porch"), Command::TurnOff).await;
+    assert_eq!(turned_off, Ok(value(OnOff::Off, None)));
+}
+
+#[tokio::test]
+async fn simulating_asks_the_integration_of_the_device() {
+    let folder = TempDir::new().unwrap();
+    install(folder.path(), "lights", LIGHTS);
+    install(
+        folder.path(),
+        "silent",
+        r#"send({"type": "hello", "devices": [light("shed", "Shed", False)]})
+for message in messages(): pass
+"#,
+    );
+    let (integrations, mut reports) = started(folder.path(), QUICK);
+    for _ in 0..3 {
+        next(&mut reports).await;
+    }
+
+    let switched = json!({ "type": "switch_at_wall", "on": true });
+    assert_eq!(
+        integrations.simulate(&id("porch"), switched.clone()).await,
+        Ok(())
+    );
+    assert_eq!(
+        next(&mut reports).await,
+        Report::Light(id("porch"), value(OnOff::On, None))
+    );
+    let refused = integrations
+        .simulate(&id("attic"), json!({ "type": "fly" }))
+        .await;
+    assert_eq!(
+        refused,
+        Err(Unsimulated::Failed("Attic cannot do that".into()))
+    );
+    let silent = integrations.simulate(&id("shed"), switched.clone()).await;
+    assert_eq!(silent, Err(Unsimulated::NoResponse));
+    let unknown = integrations.simulate(&id("kitchen"), switched).await;
+    assert_eq!(unknown, Err(Unsimulated::UnknownDevice));
+}
