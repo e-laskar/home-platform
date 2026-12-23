@@ -20,9 +20,14 @@ export type Light = {
 	on: boolean;
 	/** Percentage, or null if the light cannot be dimmed. */
 	brightness: number | null;
+	/** Its white, or null (or left out) if it has no white tones to set. */
+	white?: White | null;
 	/** Milliseconds since the Unix epoch. */
 	reportedAt: number;
 };
+
+/** The color temperature of a light and the range it takes, in kelvins. */
+export type White = { kelvin: number; warmest: number; coolest: number };
 
 export type Plug = {
 	id: string;
@@ -104,7 +109,7 @@ export type Home = {
 };
 
 export type Change =
-	| { type: 'light'; on: boolean; brightness: number | null }
+	| { type: 'light'; on: boolean; brightness: number | null; kelvin?: number | null }
 	| { type: 'plug'; on: boolean }
 	| { type: 'cover'; open: boolean; position: number | null }
 	| { type: 'thermostat'; target: number }
@@ -124,7 +129,8 @@ export type Command =
 	| { type: 'close' }
 	| { type: 'stop' }
 	| { type: 'set_position'; percent: number }
-	| { type: 'set_target'; target: number };
+	| { type: 'set_target'; target: number }
+	| { type: 'set_color_temperature'; kelvin: number; percent?: number };
 
 const RETRY_MS = 1000;
 

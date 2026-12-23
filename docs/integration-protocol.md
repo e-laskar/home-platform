@@ -18,6 +18,7 @@ The first message of an integration lists its devices, with their actual state:
 {"type":"hello","devices":[
   {"id":"porch","name":"Porch","kind":"light","state":{"on":false,"brightness":null}},
   {"id":"porch-dimmer","name":"Porch dimmer","kind":"light","state":{"on":true,"brightness":40}},
+  {"id":"desk","name":"Desk","kind":"light","state":{"on":true,"brightness":60,"white":{"kelvin":2700,"warmest":2200,"coolest":4000}}},
   {"id":"coffee-machine","name":"Coffee machine","kind":"plug","state":{"on":false}},
   {"id":"shutters","name":"Shutters","kind":"cover","state":{"open":true,"position":40}},
   {"id":"heating","name":"Heating","kind":"thermostat","state":{"target":19.5},"levels":{"temperature":18.2}},
@@ -31,6 +32,7 @@ The first message of an integration lists its devices, with their actual state:
 - `id` names the device for good. It is kept with its automations and history, so it must not change.
 - `name` is used only for a device the home does not know yet. Once known, the device keeps the name it has, which may have been changed from the dashboard.
 - `brightness` is between 1 and 100 for a light that can be dimmed, and `null` for one that cannot.
+- `white` is told by a light whose white can go from warm to cool, and left out by the others. `kelvin` is its color temperature, and `warmest` and `coolest` the range it takes, all in kelvins between 1000 and 10000, with `warmest` no higher than `coolest`. The integration tells a `kelvin` within that range.
 - A `cover` is a shutter, a blind or a curtain. `position` goes from 0, closed, to 100, open, and is `null` for a cover that only opens, closes and stops.
 - `target` is the temperature a `thermostat` is set to, in °C, between 5 and 35.
 - `reading` is what a sensor last reported: `open` or `closed` for a `contact` sensor, `motion` or `no_motion` for a `motion` sensor. It is `null` when the integration does not know it yet, as with a battery sensor that sleeps between reports: the home then keeps the last reading it has. Announcing a reading runs no automation.
@@ -51,9 +53,11 @@ The server sends a command with an `id` it never reuses while it runs:
 {"id":9,"type":"command","device":"porch","command":{"type":"turn_off"}}
 {"id":10,"type":"command","device":"shutters","command":{"type":"set_position","percent":40}}
 {"id":11,"type":"command","device":"heating","command":{"type":"set_target","target":21.5}}
+{"id":12,"type":"command","device":"desk","command":{"type":"set_color_temperature","kelvin":4000}}
+{"id":13,"type":"command","device":"desk","command":{"type":"set_color_temperature","kelvin":2700,"percent":30}}
 ```
 
-A light and a plug take `turn_on` and `turn_off`, a light that can be dimmed `set_brightness`, a cover `open`, `close` and `stop`, a cover that has a position `set_position`, and a thermostat `set_target`.
+A light and a plug take `turn_on` and `turn_off`, a light that can be dimmed `set_brightness`, a light with white tones `set_color_temperature`, which also turns it on, with a `percent` too when it can be dimmed and a scene sets both at once, a cover `open`, `close` and `stop`, a cover that has a position `set_position`, and a thermostat `set_target`.
 
 The integration answers with the same `id` and the state the device confirmed:
 

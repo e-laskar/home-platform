@@ -54,8 +54,10 @@
 			return change.position === null ? 'opened' : `opened at ${change.position}%`;
 		}
 		if (!change.on) return 'turned off';
-		if (change.type === 'plug' || change.brightness === null) return 'turned on';
-		return `turned on at ${change.brightness}%`;
+		if (change.type === 'plug') return 'turned on';
+		const brightness = change.brightness === null ? [] : [`${change.brightness}%`];
+		const told = [...brightness, ...(change.kelvin ? [`${change.kelvin} K`] : [])].join(' and ');
+		return told ? `turned on at ${told}` : 'turned on';
 	}
 
 	function told({ device: id, change, cause }: HistoryEntry) {

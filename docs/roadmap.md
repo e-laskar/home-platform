@@ -80,3 +80,7 @@ Plugs, covers such as shutters, and thermostats, simulated and through Zigbee2MQ
 
 1. Devices grouped by room on the dashboard. A device is put in a room from its card, and a room exists as long as a device is in it. Done.
 2. Scenes: several settings applied at once, such as "Evening": Living room at 40%, Kitchen off. From the dashboard, and by automations. When a device of a scene does not respond, the others are still set. Done.
+
+## 14. Color temperature
+
+A light whose white goes from warm to cool shows its color temperature on the dashboard, with a slider over the range it takes, such as 2200 K to 6500 K. Automations and scenes set it too, as in "at 21:00, set Living room to 2200 K" or "set Living room to 40% at 2700 K". The simulated Living room has white tones, and Zigbee lights tell theirs in mireds, turned into kelvins to the nearest 50 K. Done.
