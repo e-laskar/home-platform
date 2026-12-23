@@ -422,8 +422,11 @@ impl World {
     }
 
     /// Whether the light is on at this color temperature, and at this brightness if given.
+    /// False until the device is listed: a Zigbee light is, only once it has told its state.
     fn shows_white(&self, name: &str, percent: Option<i64>, kelvin: i64) -> bool {
-        let device = self.device(name);
+        let Some(device) = self.listed(name) else {
+            return false;
+        };
         self.shows(name, "on")
             && percent.is_none_or(|percent| device["brightness"] == json!(percent))
             && device["white"]["kelvin"] == json!(kelvin)
