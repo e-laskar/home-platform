@@ -18,7 +18,7 @@
 		type Trigger,
 		type Weekday
 	} from './api';
-	import { COMMAND_TYPES, COMMANDS, TAKES, commandOf, ordered } from './commands';
+	import { COMMAND_TYPES, COMMANDS, TAKES, WARM_WHITE, commandOf, hasWhiteTones, ordered } from './commands';
 	import { capitalized, measuredBy, withUnit } from './levels';
 	import { HIGHEST, LOWEST } from './Thermostat.svelte';
 
@@ -67,9 +67,14 @@
 	);
 	let lights = $derived(devices.filter((device) => device.kind === 'light' || device.kind === 'plug'));
 
-	const taking = (type: Command['type']) => devices.filter((device) => TAKES[type].includes(device.kind));
+	const taking = (type: Command['type']) =>
+		devices.filter(
+			(device) => TAKES[type].includes(device.kind) && (type !== 'set_color_temperature' || hasWhiteTones(device))
+		);
 	let possible = $derived(
-		COMMAND_TYPES.filter((type) => TAKES[type].includes('light') || taking(type).length)
+		COMMAND_TYPES.filter(
+			(type) => (TAKES[type].includes('light') && type !== 'set_color_temperature') || taking(type).length
+		)
 	);
 
 	type Only = { between: boolean; light: boolean; sensor: boolean; level: boolean; days: boolean };
@@ -203,6 +208,10 @@
 		return initial?.type === 'set_target' ? initial.target : 20;
 	}
 
+	function kelvinOf(initial?: Command) {
+		return initial?.type === 'set_color_temperature' ? initial.kelvin : WARM_WHITE;
+	}
+
 	function automationFrom(form: HTMLFormElement): Automation {
 		const fields = new FormData(form);
 		const field = (name: string) => String(fields.get(name));
@@ -226,7 +235,7 @@
 			triggers: triggers.map(triggerFrom),
 			action: {
 				devices: fields.getAll('device') as string[],
-				command: commandOf(command, Number(field('percent')), Number(field('target'))),
+				command: commandOf(command, Number(field('percent')), Number(field('target')), Number(field('kelvin'))),
 				alert: field('alert') || undefined,
 				scene: Number(fields.get('scene')) || undefined
 			},
@@ -415,6 +424,17 @@
 					max={HIGHEST}
 					step="0.5"
 					value={targetOf(editing.automation?.action.command)}
+				/>
+			{:else if command === 'set_color_temperature'}
+				<label for="automation-kelvin">Color temperature</label>
+				<input
+					id="automation-kelvin"
+					type="number"
+					name="kelvin"
+					min="1000"
+					max="10000"
+					step="100"
+					value={kelvinOf(editing.automation?.action.command)}
 				/>
 			{/if}
 			{#if scenes.length}

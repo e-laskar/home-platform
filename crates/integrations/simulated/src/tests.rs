@@ -48,6 +48,16 @@ fn state(on: bool, brightness: Option<u8>) -> Value {
     json!({ "on": on, "brightness": brightness })
 }
 
+/// The state of Living room, which has white tones, at 4000 K unless set otherwise.
+fn living(on: bool, brightness: Option<u8>) -> Value {
+    white(on, brightness, 4000)
+}
+
+fn white(on: bool, brightness: Option<u8>, kelvin: u64) -> Value {
+    let white = json!({ "kelvin": kelvin, "warmest": 2200, "coolest": 6500 });
+    json!({ "on": on, "brightness": brightness, "white": white })
+}
+
 fn command(id: u64, device: &str, command: Value) -> Value {
     json!({ "id": id, "type": "command", "device": device, "command": command })
 }
@@ -74,7 +84,7 @@ fn it_announces_its_devices_the_first_time() {
 
     assert_eq!(
         said(&folder, &[]),
-        [hello(state(false, None), state(false, Some(100)))]
+        [hello(state(false, None), living(false, Some(100)))]
     );
 }
 
@@ -100,14 +110,14 @@ fn commands_are_confirmed_and_the_lights_are_kept_for_the_next_start() {
         first[1..],
         [
             confirmed(1, state(true, None)),
-            confirmed(2, state(true, Some(40))),
-            confirmed(3, state(false, Some(40))),
-            confirmed(4, state(true, Some(40))),
+            confirmed(2, living(true, Some(40))),
+            confirmed(3, living(false, Some(40))),
+            confirmed(4, living(true, Some(40))),
         ]
     );
     assert_eq!(
         said(&folder, &[]),
-        [hello(state(true, None), state(true, Some(40)))]
+        [hello(state(true, None), living(true, Some(40)))]
     );
 }
 
@@ -137,12 +147,12 @@ fn a_switch_on_the_wall_is_reported_and_kept() {
             done(1),
             json!({ "type": "state", "device": "kitchen", "state": state(true, None) }),
             done(2),
-            json!({ "type": "state", "device": "living-room", "state": state(true, Some(100)) }),
+            json!({ "type": "state", "device": "living-room", "state": living(true, Some(100)) }),
         ]
     );
     assert_eq!(
         said(&folder, &[]),
-        [hello(state(true, None), state(true, Some(100)))]
+        [hello(state(true, None), living(true, Some(100)))]
     );
 }
 
@@ -353,7 +363,7 @@ fn lights_that_cannot_be_read_back_start_off() {
 
     assert_eq!(
         said(&folder, &[]),
-        [hello(state(false, None), state(false, Some(100)))]
+        [hello(state(false, None), living(false, Some(100)))]
     );
 }
 
@@ -404,7 +414,7 @@ fn the_plug_the_shutters_and_the_heating_are_controlled_and_kept() {
         said(&folder, &[]),
         [hello_with(
             state(false, None),
-            state(false, Some(100)),
+            living(false, Some(100)),
             others
         )]
     );
@@ -413,11 +423,79 @@ fn the_plug_the_shutters_and_the_heating_are_controlled_and_kept() {
 #[test]
 fn lights_kept_before_there_were_other_devices_are_read_back() {
     let folder = TempDir::new().unwrap();
-    let kept = json!({ "kitchen": state(true, None), "living_room": state(true, Some(40)) });
+    let kept = json!({ "kitchen": state(true, None), "living_room": living(true, Some(40)) });
     fs::write(folder.path().join("lights.json"), kept.to_string()).unwrap();
 
     assert_eq!(
         said(&folder, &[]),
-        [hello(state(true, None), state(true, Some(40)))]
+        [hello(state(true, None), living(true, Some(40)))]
+    );
+}
+
+#[test]
+fn living_room_takes_a_color_temperature_within_its_white_tones_and_keeps_it() {
+    let folder = TempDir::new().unwrap();
+    let warm = |id, said: Value| command(id, "living-room", said);
+
+    let said_first = said(
+        &folder,
+        &[
+            warm(
+                1,
+                json!({ "type": "set_color_temperature", "kelvin": 2700 }),
+            ),
+            warm(
+                2,
+                json!({ "type": "set_color_temperature", "kelvin": 2200, "percent": 40 }),
+            ),
+            warm(
+                3,
+                json!({ "type": "set_color_temperature", "kelvin": 2199 }),
+            ),
+            warm(
+                4,
+                json!({ "type": "set_color_temperature", "kelvin": 6501 }),
+            ),
+            warm(5, json!({ "type": "set_color_temperature" })),
+            command(
+                6,
+                "kitchen",
+                json!({ "type": "set_color_temperature", "kelvin": 2700 }),
+            ),
+            warm(
+                7,
+                json!({ "type": "set_color_temperature", "kelvin": 6500, "percent": 300 }),
+            ),
+        ],
+    );
+
+    assert_eq!(
+        said_first[1..],
+        [
+            confirmed(1, white(true, Some(100), 2700)),
+            confirmed(2, white(true, Some(40), 2200)),
+            failed(3, "Living room cannot take that white"),
+            failed(4, "Living room cannot take that white"),
+            failed(5, "Living room cannot take that white"),
+            failed(6, "Kitchen cannot take that white"),
+            confirmed(7, white(true, Some(40), 6500)),
+        ]
+    );
+    assert_eq!(
+        said(&folder, &[]),
+        [hello(state(false, None), white(true, Some(40), 6500))]
+    );
+}
+
+#[test]
+fn living_room_gets_its_white_tones_back_from_lights_kept_without_them() {
+    let folder = TempDir::new().unwrap();
+    let light = json!({ "on": true, "brightness": 40 });
+    let kept = json!({ "kitchen": { "on": false, "brightness": null }, "living_room": light });
+    fs::write(folder.path().join("lights.json"), kept.to_string()).unwrap();
+
+    assert_eq!(
+        said(&folder, &[]),
+        [hello(state(false, None), living(true, Some(40)))]
     );
 }

@@ -85,6 +85,7 @@ mod tests {
             let value = Setting::Light(LightValue {
                 on_off: OnOff::Off,
                 brightness: None,
+                white: None,
             });
             let reported_at = SystemTime::UNIX_EPOCH;
             Device::controlled(DeviceId::new(id), id, State { value, reported_at })

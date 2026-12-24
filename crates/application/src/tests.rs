@@ -13,10 +13,12 @@ use std::{
 const ON: Setting = Setting::Light(LightValue {
     on_off: OnOff::On,
     brightness: None,
+    white: None,
 });
 const OFF: Setting = Setting::Light(LightValue {
     on_off: OnOff::Off,
     brightness: None,
+    white: None,
 });
 
 struct FakeGateway(Result<Setting, NoResponse>);
@@ -248,6 +250,7 @@ fn a_brightness_out_of_range_is_not_sent() {
     let dimmable_off = Setting::Light(LightValue {
         on_off: OnOff::Off,
         brightness: Some(Brightness::FULL),
+        white: None,
     });
     let (home, events) = home_with(dimmable_off, Ok(ON));
 

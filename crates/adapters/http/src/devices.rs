@@ -76,6 +76,7 @@ pub(crate) fn status_of(error: &Error) -> StatusCode {
         | Error::InvalidBrightness(_)
         | Error::InvalidPosition(_)
         | Error::InvalidTarget(_)
+        | Error::OutOfWhiteTones { .. }
         | Error::InvalidName(_)
         | Error::UnknownTimeZone(_)
         | Error::NoPlace

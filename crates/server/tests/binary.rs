@@ -189,8 +189,9 @@ async fn it_lists_devices_and_serves_the_dashboard() {
                 "id": "heating", "name": "Heating", "kind": "thermostat", "target": 19.0, "reportedAt": null,
                 "levels": { "temperature": null }
             },
-            { "id": "kitchen", "name": "Kitchen", "kind": "light", "on": false, "brightness": null, "reportedAt": null },
-            { "id": "living-room", "name": "Living room", "kind": "light", "on": false, "brightness": 100, "reportedAt": null },
+            { "id": "kitchen", "name": "Kitchen", "kind": "light", "on": false, "brightness": null, "white": null, "reportedAt": null },
+            { "id": "living-room", "name": "Living room", "kind": "light", "on": false, "brightness": 100,
+              "white": { "kelvin": 4000, "warmest": 2200, "coolest": 6500 }, "reportedAt": null },
             { "id": "shutters", "name": "Shutters", "kind": "cover", "open": false, "position": 0, "reportedAt": null }
         ])
     );

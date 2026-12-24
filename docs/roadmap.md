@@ -16,6 +16,8 @@ Each step ends with something a user can try from the dashboard. Steps are done 
 | 10 | Alerts on the phone | Done |
 | 11 | More devices to control | Done |
 | 12 | Rooms and scenes | Done |
+| 13 | Backups | Done |
+| 14 | Color temperature | Done |
 
 ## 1. A simulated light
 
@@ -85,3 +87,7 @@ Plugs, covers such as shutters, and thermostats, simulated and through Zigbee2MQ
 
 1. Every night at 03:00, the home is backed up to a USB drive, and the 14 newest backups are kept. The dashboard tells when the last one was made, or why it failed, and downloads one on demand. A failed backup is sent to the phones ([ADR 0014](adr/0014-nightly-backups-to-a-usb-drive.md)). Done.
 2. A backup restored from the command line, such as on a new SD card: the devices keep their names, and Zigbee devices need no pairing again. The home as it was is saved first, and a backup that is damaged or from a newer version changes nothing ([ADR 0015](adr/0015-restore-from-the-command-line.md)). Done.
+
+## 14. Color temperature
+
+A light whose white goes from warm to cool shows its color temperature on the dashboard, with a slider over the range it takes, such as 2200 K to 6500 K. Automations and scenes set it too, as in "at 21:00, set Living room to 2200 K" or "set Living room to 40% at 2700 K". The simulated Living room has white tones, and Zigbee lights tell theirs in mireds, turned into kelvins to the nearest 50 K. Done.

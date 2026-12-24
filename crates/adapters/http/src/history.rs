@@ -40,13 +40,32 @@ struct EntryDto {
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum ChangeDto {
-    Light { on: bool, brightness: Option<u8> },
-    Plug { on: bool },
-    Cover { open: bool, position: Option<u8> },
-    Thermostat { target: f64 },
-    Press { press: PressDto },
-    Reading { reading: ReadingDto },
-    Level { measure: &'static str, value: f64 },
+    Light {
+        on: bool,
+        brightness: Option<u8>,
+        /// The color temperature in kelvins, or null if the light has no white tones.
+        kelvin: Option<u16>,
+    },
+    Plug {
+        on: bool,
+    },
+    Cover {
+        open: bool,
+        position: Option<u8>,
+    },
+    Thermostat {
+        target: f64,
+    },
+    Press {
+        press: PressDto,
+    },
+    Reading {
+        reading: ReadingDto,
+    },
+    Level {
+        measure: &'static str,
+        value: f64,
+    },
 }
 
 #[derive(Serialize)]
@@ -102,6 +121,7 @@ impl From<(u64, Entry)> for EntryDto {
             Change::Setting(Setting::Light(value)) => ChangeDto::Light {
                 on: value.on_off == OnOff::On,
                 brightness: value.brightness.map(|brightness| brightness.percent()),
+                kelvin: value.white.map(|white| white.temperature.kelvin()),
             },
             Change::Setting(Setting::Plug(on_off)) => ChangeDto::Plug {
                 on: on_off == OnOff::On,
@@ -205,10 +225,19 @@ mod tests {
         let dimmed = Setting::Light(LightValue {
             on_off: OnOff::On,
             brightness: Some(Brightness::new(40).unwrap()),
+            white: Some(domain::White {
+                tones: domain::WhiteTones::new(
+                    domain::ColorTemperature::new(2200).unwrap(),
+                    domain::ColorTemperature::new(6500).unwrap(),
+                )
+                .unwrap(),
+                temperature: domain::ColorTemperature::new(2700).unwrap(),
+            }),
         });
         let off = Setting::Light(LightValue {
             on_off: OnOff::Off,
             brightness: None,
+            white: None,
         });
         let entries = vec![
             (
@@ -268,7 +297,7 @@ mod tests {
                 "id": 9,
                 "device": "living-room",
                 "at": 1_797_548_000_123_u64,
-                "change": { "type": "light", "on": true, "brightness": 40 },
+                "change": { "type": "light", "on": true, "brightness": 40, "kelvin": 2700 },
                 "cause": { "type": "automation", "id": 3, "name": "Hall light" }
             },
             {
@@ -296,7 +325,7 @@ mod tests {
                 "id": 7,
                 "device": "kitchen",
                 "at": 1_797_548_000_000_u64,
-                "change": { "type": "light", "on": false, "brightness": null },
+                "change": { "type": "light", "on": false, "brightness": null, "kelvin": null },
                 "cause": { "type": "dashboard" }
             }
         ]});

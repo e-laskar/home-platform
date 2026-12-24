@@ -17,6 +17,9 @@ const PLACES: Places = Places {
     is_open: 13,
     position: 14,
     target: 15,
+    kelvin: 16,
+    warmest: 17,
+    coolest: 18,
 };
 
 pub struct SqliteHistory(Arc<Mutex<Connection>>);
@@ -55,8 +58,9 @@ impl History for SqliteHistory {
             .execute(
                 "INSERT INTO history (device, at_ms, kind, is_on, brightness, press, cause,
                                       automation, automation_name, reading, measure, level,
-                                      is_open, position, target)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                                      is_open, position, target, kelvin, warmest, coolest)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
+                         ?17, ?18)",
                 params![
                     entry.device.as_str(),
                     at,
@@ -72,7 +76,10 @@ impl History for SqliteHistory {
                     level.map(Level::tenths),
                     setting.is_open,
                     setting.position,
-                    setting.target
+                    setting.target,
+                    setting.kelvin,
+                    setting.warmest,
+                    setting.coolest
                 ],
             )
             .map_err(failed)?;
@@ -84,7 +91,8 @@ impl History for SqliteHistory {
         let mut statement = connection
             .prepare(
                 "SELECT id, device, at_ms, kind, is_on, brightness, press, cause, automation,
-                        automation_name, reading, measure, level, is_open, position, target
+                        automation_name, reading, measure, level, is_open, position, target,
+                        kelvin, warmest, coolest
                  FROM history
                  WHERE (?1 IS NULL OR device = ?1) AND (?2 IS NULL OR id < ?2)
                  ORDER BY id DESC
@@ -160,7 +168,11 @@ mod tests {
         Entry {
             device: DeviceId::new(device),
             at: at(millis),
-            change: Change::Setting(Setting::Light(LightValue { on_off, brightness })),
+            change: Change::Setting(Setting::Light(LightValue {
+                on_off,
+                brightness,
+                white: None,
+            })),
             cause: Cause::Dashboard,
         }
     }
@@ -237,6 +249,21 @@ mod tests {
                 change: Change::Level(Level::new(Measure::Temperature, -3.5).unwrap()),
                 ..pressed(8_000, Press::Long)
             },
+            Entry {
+                change: Change::Setting(Setting::Light(LightValue {
+                    on_off: OnOff::On,
+                    brightness: Brightness::new(40).ok(),
+                    white: Some(domain::White {
+                        tones: domain::WhiteTones::new(
+                            domain::ColorTemperature::new(2200).unwrap(),
+                            domain::ColorTemperature::new(6500).unwrap(),
+                        )
+                        .unwrap(),
+                        temperature: domain::ColorTemperature::new(2700).unwrap(),
+                    }),
+                })),
+                ..pressed(9_000, Press::Long)
+            },
         ];
         let history = SqliteDevices::open(&path).unwrap().history();
         for entry in entries.clone() {
@@ -247,7 +274,7 @@ mod tests {
         let history = SqliteDevices::open(&path).unwrap().history();
         let latest = history.latest(&everything(20)).unwrap();
         let ids: Vec<_> = latest.iter().map(|(id, _)| *id).collect();
-        assert_eq!(ids, [11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1]);
+        assert_eq!(ids, [12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1]);
         let mut newest_first = entries.to_vec();
         newest_first.reverse();
         assert_eq!(kept(&history, &everything(20)), newest_first);

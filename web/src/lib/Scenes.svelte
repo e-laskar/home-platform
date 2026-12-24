@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { addScene, applyScene, changeScene, removeScene, type Device, type SavedScene, type Scene } from './api';
-	import { COMMANDS, commandOf, commandsOf, ordered, type CommandType } from './commands';
+	import { COMMANDS, WARM_WHITE, commandOf, commandsOf, ordered, whiteOf, type CommandType } from './commands';
 	import { capitalized } from './levels';
 	import { HIGHEST, LOWEST } from './Thermostat.svelte';
 
@@ -12,7 +12,7 @@
 	};
 	let { scenes, devices, connected, onerror }: Props = $props();
 
-	type Draft = { device: string; type: CommandType | ''; percent: number; target: number };
+	type Draft = { device: string; type: CommandType | ''; percent: number; target: number; kelvin: number };
 	let editing = $state<{ id?: number; name: string; drafts: Draft[] }>();
 	let applying = $state<number>();
 
@@ -29,7 +29,7 @@
 	function edit(scene?: SavedScene) {
 		const drafts = controlled.map(({ id }) => {
 			const command = scene?.steps.find((step) => step.device === id)?.command;
-			return { device: id, type: '', percent: 100, target: 20, ...command } satisfies Draft;
+			return { device: id, type: '', percent: 100, target: 20, kelvin: WARM_WHITE, ...command } satisfies Draft;
 		});
 		editing = { id: scene?.id, name: scene?.name ?? '', drafts };
 	}
@@ -48,8 +48,8 @@
 	async function save(event: SubmitEvent) {
 		event.preventDefault();
 		const { id, name, drafts } = editing!;
-		const steps = drafts.flatMap(({ device, type, percent, target }) =>
-			type ? [{ device, command: commandOf(type, percent, target) }] : []
+		const steps = drafts.flatMap(({ device, type, percent, target, kelvin }) =>
+			type ? [{ device, command: commandOf(type, percent, target, kelvin) }] : []
 		);
 		const scene = { name, steps };
 		if (await attempt(() => (id === undefined ? addScene(scene) : changeScene(id, scene)))) editing = undefined;
@@ -101,6 +101,7 @@
 			<input id="scene-name" type="text" bind:value={editing.name} />
 			{#each controlled as device, index (device.id)}
 				{@const draft = editing.drafts.find((draft) => draft.device === device.id)}
+				{@const white = whiteOf(device)}
 				{#if draft}
 					<label for="scene-device-{index}">{device.name}</label>
 					<div class="setting">
@@ -128,6 +129,16 @@
 								step="0.5"
 								required
 								bind:value={draft.target}
+							/>
+						{:else if draft.type === 'set_color_temperature' && white}
+							<input
+								type="number"
+								aria-label="{device.name} color temperature"
+								min={white.warmest}
+								max={white.coolest}
+								step="100"
+								required
+								bind:value={draft.kelvin}
 							/>
 						{/if}
 					</div>

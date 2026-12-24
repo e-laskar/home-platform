@@ -8,11 +8,15 @@
 	type Props = {
 		value: number;
 		min: number;
+		max?: number;
+		step?: number;
 		label: string;
 		disabled: boolean;
-		send: (percent: number) => Promise<number>;
+		/** Styles it as a scale from warm to cool white. */
+		warmth?: boolean;
+		send: (value: number) => Promise<number>;
 	};
-	let { value, min, label, disabled, send }: Props = $props();
+	let { value, min, max = 100, step = 1, label, disabled, warmth = false, send }: Props = $props();
 
 	let settling: ReturnType<typeof setTimeout> | undefined;
 
@@ -32,8 +36,10 @@
 <input
 	type="range"
 	{min}
-	max="100"
+	{max}
+	{step}
 	{value}
+	class:warmth
 	aria-label={label}
 	{disabled}
 	onchange={(event) => moveOnceSettled(event.currentTarget)}
@@ -43,5 +49,11 @@
 	input {
 		width: 100%;
 		margin: 0.25rem 0;
+	}
+	.warmth {
+		accent-color: #f5b25c;
+		background: linear-gradient(to right, #ffb35c, #fff3e0, #cfe3ff);
+		border-radius: 999px;
+		height: 0.5rem;
 	}
 </style>

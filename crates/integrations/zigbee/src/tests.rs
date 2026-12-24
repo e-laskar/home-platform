@@ -923,3 +923,222 @@ fn a_thermostat_that_measures_the_temperature_by_itself_tells_it_once() {
         )]
     );
 }
+
+const SPOT: &str = "0x0017880100aabbcc";
+
+/// A light with white tones from 2200 K to 4000 K, told in mireds: 455 to 250.
+fn spot(color_temp: Value) -> Value {
+    let mut exposes = light_exposes(true);
+    exposes[0]["features"]
+        .as_array_mut()
+        .unwrap()
+        .push(color_temp);
+    device(SPOT, "Spot", exposes)
+}
+
+fn white_tones(fewest: u64, most: u64) -> Value {
+    json!({ "type": "numeric", "name": "color_temp", "property": "color_temp",
+            "unit": "mired", "value_min": fewest, "value_max": most })
+}
+
+fn white_state(on: bool, brightness: u8, kelvin: u64) -> Value {
+    let white = json!({ "kelvin": kelvin, "warmest": 2200, "coolest": 4000 });
+    json!({ "on": on, "brightness": brightness, "white": white })
+}
+
+#[test]
+fn a_light_with_white_tones_is_announced_with_its_range_in_kelvins() {
+    let (mut translator, _) = paired(json!([spot(white_tones(250, 455))]));
+
+    let said = heard(
+        &mut translator,
+        "zigbee2mqtt/Spot",
+        json!({ "state": "ON", "brightness": 152, "color_temp": 370 }),
+    );
+
+    assert_eq!(
+        said,
+        [home(json!({ "type": "hello", "devices": [
+            { "id": SPOT, "name": "Spot", "kind": "light", "state": white_state(true, 60, 2700) }
+        ]}))]
+    );
+}
+
+#[test]
+fn a_light_with_white_tones_that_does_not_tell_one_keeps_the_last_or_its_coolest() {
+    let (mut translator, _) = paired(json!([spot(white_tones(250, 455))]));
+
+    let first = heard(
+        &mut translator,
+        "zigbee2mqtt/Spot",
+        json!({ "state": "ON", "brightness": 152 }),
+    );
+    heard(
+        &mut translator,
+        "zigbee2mqtt/Spot",
+        json!({ "state": "ON", "brightness": 152, "color_temp": 455 }),
+    );
+    let after = heard(
+        &mut translator,
+        "zigbee2mqtt/Spot",
+        json!({ "state": "OFF", "color_temp": 0 }),
+    );
+    let beyond = heard(
+        &mut translator,
+        "zigbee2mqtt/Spot",
+        json!({ "state": "OFF", "brightness": 152, "color_temp": 100 }),
+    );
+
+    let hello = home(json!({ "type": "hello", "devices": [
+        { "id": SPOT, "name": "Spot", "kind": "light", "state": white_state(true, 60, 4000) }
+    ]}));
+    assert_eq!(first, [hello]);
+    let state = |state| home(json!({ "type": "state", "device": SPOT, "state": state }));
+    assert_eq!(after, [state(white_state(false, 60, 2200))]);
+    assert_eq!(beyond, [state(white_state(false, 60, 4000))]);
+}
+
+#[test]
+fn a_light_tells_its_white_tones_whichever_way_round_or_takes_common_ones() {
+    for (color_temp, warmest, coolest) in [
+        (white_tones(455, 250), 2200, 4000),
+        (
+            json!({ "type": "numeric", "name": "color_temp", "property": "color_temp" }),
+            2000,
+            6650,
+        ),
+        (white_tones(0, 0), 2000, 6650),
+    ] {
+        let (mut translator, _) = paired(json!([spot(color_temp)]));
+        let said = heard(
+            &mut translator,
+            "zigbee2mqtt/Spot",
+            json!({ "state": "ON", "brightness": 254, "color_temp": 300 }),
+        );
+        let white = json!({ "kelvin": 3350, "warmest": warmest, "coolest": coolest });
+        assert_eq!(
+            said,
+            [home(json!({ "type": "hello", "devices": [
+                { "id": SPOT, "name": "Spot", "kind": "light",
+                  "state": { "on": true, "brightness": 100, "white": white } }
+            ]}))]
+        );
+    }
+}
+
+#[test]
+fn a_color_temperature_is_sent_in_mireds_with_a_brightness_if_asked() {
+    let (mut translator, _) = paired(json!([spot(white_tones(250, 455)), bulb()]));
+    heard(
+        &mut translator,
+        "zigbee2mqtt/Spot",
+        json!({ "state": "ON", "brightness": 152, "color_temp": 370 }),
+    );
+    heard(
+        &mut translator,
+        "zigbee2mqtt/Bulb",
+        json!({ "state": "OFF" }),
+    );
+
+    let warm = |id, command_said: Value| command(id, SPOT, command_said);
+    let cool = told(
+        &mut translator,
+        warm(
+            1,
+            json!({ "type": "set_color_temperature", "kelvin": 4000 }),
+        ),
+    );
+    let confirmed = heard(
+        &mut translator,
+        "zigbee2mqtt/Spot",
+        json!({ "state": "ON", "brightness": 152, "color_temp": 250 }),
+    );
+    let dim = told(
+        &mut translator,
+        warm(
+            2,
+            json!({ "type": "set_color_temperature", "kelvin": 2700, "percent": 25 }),
+        ),
+    );
+    let without_kelvin = told(
+        &mut translator,
+        warm(3, json!({ "type": "set_color_temperature", "kelvin": 0 })),
+    );
+    let bulb = told(
+        &mut translator,
+        command(
+            4,
+            BULB,
+            json!({ "type": "set_color_temperature", "kelvin": 2700 }),
+        ),
+    );
+
+    assert_eq!(
+        cool,
+        [mqtt(
+            "zigbee2mqtt/Spot/set",
+            json!({ "state": "ON", "color_temp": 250 })
+        )]
+    );
+    assert_eq!(
+        confirmed,
+        [home(
+            json!({ "id": 1, "type": "confirmed", "state": white_state(true, 60, 4000) })
+        )]
+    );
+    assert_eq!(
+        dim,
+        [mqtt(
+            "zigbee2mqtt/Spot/set",
+            json!({ "state": "ON", "color_temp": 370, "brightness": 64 })
+        )]
+    );
+    let failed = |id, reason: &str| home(json!({ "id": id, "type": "failed", "reason": reason }));
+    assert_eq!(
+        without_kelvin,
+        [failed(3, "Spot does not know this command")]
+    );
+    assert_eq!(bulb, [failed(4, "Bulb has no white tones")]);
+}
+
+#[test]
+fn a_light_with_white_tones_that_cannot_be_dimmed_takes_no_brightness_with_them() {
+    let exposes = json!([{ "type": "light", "features": [
+        { "type": "binary", "name": "state", "property": "state" },
+        white_tones(250, 455)
+    ]}]);
+    let (mut translator, _) = paired(json!([device(SPOT, "Spot", exposes)]));
+    heard(
+        &mut translator,
+        "zigbee2mqtt/Spot",
+        json!({ "state": "OFF" }),
+    );
+
+    let said = told(
+        &mut translator,
+        command(
+            1,
+            SPOT,
+            json!({ "type": "set_color_temperature", "kelvin": 2200, "percent": 40 }),
+        ),
+    );
+
+    assert_eq!(
+        said,
+        [mqtt(
+            "zigbee2mqtt/Spot/set",
+            json!({ "state": "ON", "color_temp": 455 })
+        )]
+    );
+}
+
+#[test]
+fn kelvins_and_mireds_are_turned_into_each_other_to_the_nearest_50_kelvins() {
+    for (kelvin, mired) in [(2200, 455), (2700, 370), (4000, 250), (6500, 154)] {
+        assert_eq!(mired_of(kelvin), mired);
+        assert_eq!(kelvin_of(mired), kelvin);
+    }
+    assert_eq!(kelvin_of(0), 10_000);
+    assert_eq!(kelvin_of(2000), 1000);
+    assert_eq!(mired_of(0), 1_000_000);
+}

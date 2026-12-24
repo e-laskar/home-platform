@@ -2,6 +2,7 @@
 	import { sendCommand, type Command, type Light, type Plug } from './api';
 	import DeviceCard from './DeviceCard.svelte';
 	import Slider from './Slider.svelte';
+	import { whiteOf } from './commands';
 
 	type Props = {
 		light: Light | Plug;
@@ -13,6 +14,12 @@
 
 	let switching = $state(false);
 	let brightness = $derived(light.kind === 'light' ? light.brightness : null);
+	let white = $derived(whiteOf(light as Light));
+	let shown = $derived.by(() => {
+		if (!light.on) return 'Off';
+		const at = brightness === null ? 'On' : `On at ${brightness}%`;
+		return white === null ? at : `${at} · ${white.kelvin} K`;
+	});
 
 	/** The light shown here is left alone: only the live feed says what is true. */
 	async function send(command: Command): Promise<Light | Plug | undefined> {
@@ -34,12 +41,18 @@
 		const confirmed = await send({ type: 'set_brightness', percent });
 		return ((confirmed ?? light) as Light).brightness!;
 	}
+
+	/** Setting the color temperature also turns the light on, so it is offered while off too. */
+	async function warm(kelvin: number) {
+		const confirmed = await send({ type: 'set_color_temperature', kelvin });
+		return ((confirmed ?? light) as Light).white!.kelvin;
+	}
 </script>
 
 <DeviceCard device={light} {connected} {onerror}>
 	{#snippet controls()}
 		<span class="state">
-			{#if !light.on}Off{:else if brightness === null}On{:else}On at {brightness}%{/if}
+			{shown}
 		</span>
 		<button
 			role="switch"
@@ -54,6 +67,18 @@
 	{/snippet}
 	{#if brightness !== null}
 		<Slider value={brightness} min={1} label="{light.name} brightness" disabled={!connected || !light.on} send={dim} />
+	{/if}
+	{#if white !== null}
+		<Slider
+			value={white.kelvin}
+			min={white.warmest}
+			max={white.coolest}
+			step={100}
+			warmth
+			label="{light.name} color temperature"
+			disabled={!connected}
+			send={warm}
+		/>
 	{/if}
 </DeviceCard>
 

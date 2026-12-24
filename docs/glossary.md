@@ -9,6 +9,8 @@ Code, scenarios and the dashboard use these words with exactly these meanings.
 | **Cover** | A shutter, a blind or a curtain: open or closed, some of them at a position from 0%, closed, to 100%, open |
 | **Thermostat** | A device set to a temperature to reach, its target, between 5 °C and 35 °C |
 | **Room** | Where a device is, such as "Ground floor". A device is in one room at most, and a room exists as long as a device is in it |
+| **Color temperature** | How warm or cool the white of a light is, in kelvins: about 2200 K for the orange of a candle, 2700 K for a usual bulb at home, 6500 K for daylight |
+| **White tones** | The color temperatures a light takes, from its warmest to its coolest, such as 2200 K to 4000 K. A light without them has one white only |
 | **Capability** | What it can do or report, such as being on or off, or its brightness |
 | **State** | Last known value of a capability, with its timestamp |
 | **Command** | A request to change something; it may fail |
@@ -19,7 +21,7 @@ Code, scenarios and the dashboard use these words with exactly these meanings.
 | **Location** | Where the home is: a latitude, a longitude and a time zone. Times of day are in its time zone, and sunrise and sunset are computed from it |
 | **Condition** | What must hold for an automation to act, checked in the home's local time: a time window such as "only between 22:00 and 06:00", which can cross midnight, the state of a light or a plug such as "only if Kitchen is off", what a sensor last reported such as "only if Front door is closed", a level such as "only if Bedroom temperature is below 18 °C", or days of the week such as "only on Saturday and Sunday" |
 | **Action** | A command an automation sends to one or more devices that take it, such as "turn on Kitchen and Living room" or "set Heating to 19.5 °C", a scene it applies, an alert, or several of these |
-| **Scene** | A named set of commands, one per device at most, applied at once from the dashboard or by an automation, such as "Evening": set Living room to 40%, turn off Kitchen |
+| **Scene** | A named set of commands, one per device at most, applied at once from the dashboard or by an automation, such as "Evening": set Living room to 40% at 2700 K, turn off Kitchen |
 | **Alert** | A message an automation sends to the phones of the home, such as "Close the door" |
 | **History** | What happened to the devices: a light that changed or a button that got a press, with when and its cause. Kept for 30 days unless set otherwise |
 | **Cause** | What made a device change: the dashboard, an automation (kept with its name at that time), or the device itself, such as a switch on the wall |

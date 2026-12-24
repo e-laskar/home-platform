@@ -1,5 +1,8 @@
 use crate::unreadable;
-use domain::{Brightness, CoverValue, LightValue, OnOff, Position, Setting, Target};
+use domain::{
+    Brightness, ColorTemperature, CoverValue, LightValue, OnOff, Position, Setting, Target, White,
+    WhiteTones,
+};
 use rusqlite::Row;
 
 #[derive(Default)]
@@ -10,15 +13,25 @@ pub(crate) struct SettingColumns {
     pub(crate) is_open: Option<bool>,
     pub(crate) position: Option<u8>,
     pub(crate) target: Option<i16>,
+    pub(crate) kelvin: Option<u16>,
+    pub(crate) warmest: Option<u16>,
+    pub(crate) coolest: Option<u16>,
 }
 
 impl From<Setting> for SettingColumns {
     fn from(setting: Setting) -> Self {
         match setting {
-            Setting::Light(LightValue { on_off, brightness }) => Self {
+            Setting::Light(LightValue {
+                on_off,
+                brightness,
+                white,
+            }) => Self {
                 kind: "light",
                 is_on: Some(on_off == OnOff::On),
                 brightness: brightness.map(Brightness::percent),
+                kelvin: white.map(|white| white.temperature.kelvin()),
+                warmest: white.map(|white| white.tones.warmest().kelvin()),
+                coolest: white.map(|white| white.tones.coolest().kelvin()),
                 ..Self::default()
             },
             Setting::Plug(on_off) => Self {
@@ -47,6 +60,9 @@ pub(crate) struct Places {
     pub(crate) is_open: usize,
     pub(crate) position: usize,
     pub(crate) target: usize,
+    pub(crate) kelvin: usize,
+    pub(crate) warmest: usize,
+    pub(crate) coolest: usize,
 }
 
 pub(crate) fn setting_from(
@@ -66,7 +82,12 @@ pub(crate) fn setting_from(
                 .transpose()
                 .map_err(|invalid| unreadable(places.brightness, invalid))?;
             let on_off = on_off()?;
-            Setting::Light(LightValue { on_off, brightness })
+            let white = white_from(row, places)?;
+            Setting::Light(LightValue {
+                on_off,
+                brightness,
+                white,
+            })
         }
         "plug" => Setting::Plug(on_off()?),
         "cover" => {
@@ -86,4 +107,20 @@ pub(crate) fn setting_from(
         _ => return Ok(None),
     };
     Ok(Some(setting))
+}
+
+/// The white of a light, if it has white tones: its color temperature and the range it takes.
+fn white_from(row: &Row, places: &Places) -> rusqlite::Result<Option<White>> {
+    let Some(kelvin) = row.get::<_, Option<i64>>(places.kelvin)? else {
+        return Ok(None);
+    };
+    let temperature_at = |place: usize, kelvin: i64| {
+        ColorTemperature::new(kelvin).map_err(|invalid| unreadable(place, invalid))
+    };
+    let temperature = temperature_at(places.kelvin, kelvin)?;
+    let warmest = temperature_at(places.warmest, row.get(places.warmest)?)?;
+    let coolest = temperature_at(places.coolest, row.get(places.coolest)?)?;
+    let tones =
+        WhiteTones::new(warmest, coolest).map_err(|invalid| unreadable(places.warmest, invalid))?;
+    Ok(Some(White { tones, temperature }))
 }

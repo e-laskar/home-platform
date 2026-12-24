@@ -13,6 +13,16 @@ use std::{
 struct Light {
     on: bool,
     brightness: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    white: Option<White>,
+}
+
+/// The white of a light with white tones, in kelvins.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+struct White {
+    kelvin: u64,
+    warmest: u64,
+    coolest: u64,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -40,14 +50,21 @@ impl Kept {
         kitchen: Light {
             on: false,
             brightness: None,
+            white: None,
         },
         living_room: Light {
             on: false,
             brightness: Some(100),
+            white: Some(White {
+                kelvin: 4000,
+                warmest: 2200,
+                coolest: 6500,
+            }),
         },
         coffee_machine: Light {
             on: false,
             brightness: None,
+            white: None,
         },
         shutters: 0,
         heating: 19.0,
@@ -57,6 +74,13 @@ impl Kept {
         fs::read_to_string(path)
             .ok()
             .and_then(|kept| serde_json::from_str(&kept).ok())
+            .map(|mut kept: Self| {
+                // Kept by a version whose Living room had no white tones yet.
+                if kept.living_room.white.is_none() {
+                    kept.living_room.white = Self::FIRST.living_room.white;
+                }
+                kept
+            })
             .unwrap_or(Self::FIRST)
     }
 }
@@ -159,6 +183,30 @@ impl<W: Write> Home<'_, W> {
         };
         if !*reachable {
             return Ok(failed(&format!("{name} did not answer")));
+        }
+        if kind == "set_color_temperature" {
+            let kelvin = command["kelvin"].as_u64();
+            let percent = command["percent"]
+                .as_u64()
+                .and_then(|p| u8::try_from(p).ok());
+            let taken = |white: &White| {
+                kelvin.filter(|kelvin| (white.warmest..=white.coolest).contains(kelvin))
+            };
+            let Some((white, kelvin)) = light
+                .white
+                .as_mut()
+                .and_then(|white| taken(white).map(|kelvin| (white, kelvin)))
+            else {
+                return Ok(failed(&format!("{name} cannot take that white")));
+            };
+            white.kelvin = kelvin;
+            light.on = true;
+            if let (Some(percent), Some(brightness)) = (percent, light.brightness.as_mut()) {
+                *brightness = percent;
+            }
+            let light = *light;
+            self.keep()?;
+            return Ok(json!({ "type": "confirmed", "state": light }));
         }
         match (kind, light.brightness) {
             ("turn_on", _) => light.on = true,

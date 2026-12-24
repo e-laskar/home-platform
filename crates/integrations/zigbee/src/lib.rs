@@ -15,13 +15,23 @@ pub enum Said {
 }
 
 enum Kind {
-    Light { dimmable: bool },
+    Light {
+        dimmable: bool,
+        /// The warmest and coolest color temperatures, in kelvins, of a light with white tones.
+        white: Option<(u64, u64)>,
+    },
     Plug,
-    Cover { positioned: bool },
-    Thermostat { setpoint: &'static str },
+    Cover {
+        positioned: bool,
+    },
+    Thermostat {
+        setpoint: &'static str,
+    },
     Button,
     Contact,
-    Motion { property: &'static str },
+    Motion {
+        property: &'static str,
+    },
     Climate,
 }
 
@@ -164,11 +174,30 @@ impl Translator {
                 let set = match (&device.kind, kind, percent) {
                     (Kind::Light { .. } | Kind::Plug, "turn_on", _) => json!({ "state": "ON" }),
                     (Kind::Light { .. } | Kind::Plug, "turn_off", _) => json!({ "state": "OFF" }),
-                    (Kind::Light { dimmable: false }, "set_brightness", _) => {
+                    (
+                        Kind::Light {
+                            dimmable: false, ..
+                        },
+                        "set_brightness",
+                        _,
+                    ) => {
                         return failed(format!("{} cannot be dimmed", device.name));
                     }
                     (Kind::Light { .. }, "set_brightness", Some(percent)) => {
                         json!({ "state": "ON", "brightness": brightness_of(percent) })
+                    }
+                    (Kind::Light { white: None, .. }, "set_color_temperature", _) => {
+                        return failed(format!("{} has no white tones", device.name));
+                    }
+                    (Kind::Light { dimmable, .. }, "set_color_temperature", _)
+                        if command["kelvin"].as_u64().is_some_and(|kelvin| kelvin > 0) =>
+                    {
+                        let kelvin = command["kelvin"].as_u64().unwrap_or(1);
+                        let mut set = json!({ "state": "ON", "color_temp": mired_of(kelvin) });
+                        if let (true, Some(percent)) = (*dimmable, percent) {
+                            set["brightness"] = json!(brightness_of(percent));
+                        }
+                        set
                     }
                     (Kind::Cover { .. }, "open", _) => json!({ "state": "OPEN" }),
                     (Kind::Cover { .. }, "close", _) => json!({ "state": "CLOSE" }),
@@ -283,14 +312,27 @@ impl Device {
             _ => None,
         };
         match self.kind {
-            Kind::Light { dimmable } => {
+            Kind::Light { dimmable, white } => {
                 let on = on()?;
                 let told = payload["brightness"]
                     .as_u64()
                     .map(percent_of)
                     .map(u64::from);
                 let brightness = dimmable.then(|| percent(told, "brightness"));
-                Some(json!({ "on": on, "brightness": brightness }))
+                let mut light = json!({ "on": on, "brightness": brightness });
+                if let Some((warmest, coolest)) = white {
+                    let last_kelvin = || self.last.as_ref()?["white"]["kelvin"].as_u64();
+                    let kelvin = payload["color_temp"]
+                        .as_u64()
+                        .filter(|mired| *mired > 0)
+                        .map(kelvin_of)
+                        .or_else(last_kelvin)
+                        .unwrap_or(coolest)
+                        .clamp(warmest, coolest);
+                    light["white"] =
+                        json!({ "kelvin": kelvin, "warmest": warmest, "coolest": coolest });
+                }
+                Some(light)
             }
             Kind::Plug => Some(json!({ "on": on()? })),
             Kind::Cover { positioned: true } => {
@@ -383,6 +425,7 @@ fn usable(device: &Value) -> Option<(String, String, Kind, Vec<Measured>)> {
     let kind = if let Some(light) = of_type("light") {
         Kind::Light {
             dimmable: named(&light["features"], "brightness"),
+            white: white_tones_of(&light["features"]),
         }
     } else if let Some(cover) = of_type("cover") {
         Kind::Cover {
@@ -422,6 +465,30 @@ fn usable(device: &Value) -> Option<(String, String, Kind, Vec<Measured>)> {
     let ieee_address = device["ieee_address"].as_str()?.to_owned();
     let name = device["friendly_name"].as_str()?.to_owned();
     Some((ieee_address, name, kind, measures))
+}
+
+/// The warmest and coolest color temperatures of a light, in kelvins, from its `color_temp`
+/// feature in mireds, where the warmest has the most.
+fn white_tones_of(features: &Value) -> Option<(u64, u64)> {
+    let features = features.as_array()?;
+    let color_temp = features
+        .iter()
+        .find(|feature| feature["name"] == "color_temp")?;
+    let fewest = color_temp["value_min"].as_u64().filter(|mired| *mired > 0);
+    let most = color_temp["value_max"].as_u64().filter(|mired| *mired > 0);
+    let (fewest, most) = (fewest.unwrap_or(150), most.unwrap_or(500));
+    Some((kelvin_of(most.max(fewest)), kelvin_of(fewest.min(most))))
+}
+
+/// Kelvins from mireds, to the nearest 50 K, so that 2700 K, sent as 370 mireds, comes back
+/// as 2700 K, not 2703 K.
+pub fn kelvin_of(mired: u64) -> u64 {
+    let kelvin = 1_000_000 / mired.max(1);
+    ((kelvin + 25) / 50 * 50).clamp(1000, 10_000)
+}
+
+pub fn mired_of(kelvin: u64) -> u64 {
+    (1_000_000 + kelvin / 2) / kelvin.max(1)
 }
 
 pub fn percent_of(brightness: u64) -> u8 {

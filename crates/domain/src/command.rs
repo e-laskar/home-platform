@@ -1,4 +1,7 @@
-use crate::{Brightness, InvalidBrightness, InvalidPosition, InvalidTarget, Position, Target};
+use crate::{
+    Brightness, ColorTemperature, InvalidBrightness, InvalidPosition, InvalidTarget, Position,
+    Target, WhiteTones,
+};
 
 /// A request to change a device. It may fail, so it never changes state itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -12,6 +15,11 @@ pub enum Command {
     Stop,
     SetPosition(Position),
     SetTarget(Target),
+    /// Also turns the light on, and sets its brightness too if given.
+    SetColorTemperature {
+        temperature: ColorTemperature,
+        brightness: Option<Brightness>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +32,7 @@ pub enum CommandRequest {
     Stop,
     SetPosition { percent: i64 },
     SetTarget { tenths: i64 },
+    SetColorTemperature { kelvin: i64, percent: Option<i64> },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,4 +41,6 @@ pub enum Refusal {
     InvalidBrightness(InvalidBrightness),
     InvalidPosition(InvalidPosition),
     InvalidTarget(InvalidTarget),
+    /// The light does not take this color temperature: these are the ones it takes.
+    OutOfWhiteTones(WhiteTones),
 }
