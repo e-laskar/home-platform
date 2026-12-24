@@ -106,6 +106,16 @@ export type Home = {
 	scenes: SavedScene[];
 	place: Place | null;
 	alerts: boolean;
+	backups: BackupStatus;
+};
+
+export type BackupStatus = {
+	/** Whether nightly backups have a folder to go to. */
+	drive: boolean;
+	/** The day of the newest nightly backup, as YYYY-MM-DD. */
+	lastGood: string | null;
+	/** The last nightly backup, if it failed. `at` is in milliseconds since the Unix epoch. */
+	lastFailure: { at: number; reason: string } | null;
 };
 
 export type Change =

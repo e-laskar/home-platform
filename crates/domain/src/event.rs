@@ -43,6 +43,8 @@ pub enum Event {
         id: SceneId,
     },
     PlaceChanged,
+    /// A backup was made, or failed.
+    BackupChanged,
     Appeared {
         device: DeviceId,
     },

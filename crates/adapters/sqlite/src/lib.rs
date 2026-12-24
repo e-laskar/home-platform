@@ -29,6 +29,9 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+/// The version of the schema this version of the home makes and reads.
+pub const SCHEMA_VERSION: u32 = SCHEMA_CHANGES.len() as u32;
+
 const SCHEMA_CHANGES: [&str; 17] = [
     "CREATE TABLE devices (
         id TEXT PRIMARY KEY,
@@ -219,6 +222,7 @@ const PLACES: Places = Places {
     coolest: 14,
 };
 
+#[derive(Clone)]
 pub struct SqliteDevices(Arc<Mutex<Connection>>);
 
 impl SqliteDevices {
@@ -229,6 +233,24 @@ impl SqliteDevices {
             .map_err(failed)?;
         apply_schema_changes(&mut connection)?;
         Ok(Self(Arc::new(Mutex::new(connection))))
+    }
+
+    /// Copies the database into a new file, consistently even while the home runs,
+    /// and returns the version of its schema.
+    pub fn snapshot_into(&self, file: &Path) -> Result<u32, StorageFailed> {
+        let connection = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let file = file
+            .to_str()
+            .ok_or_else(|| StorageFailed("the snapshot path is not UTF-8".into()))?;
+        connection
+            .execute("VACUUM INTO ?1", [file])
+            .map_err(failed)?;
+        connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))
+            .map_err(failed)
     }
 
     pub fn automations(&self) -> SqliteAutomations {
@@ -591,6 +613,25 @@ mod tests {
     fn cover(open: bool, position: Option<i64>) -> Setting {
         let position = position.map(|percent| Position::new(percent).unwrap());
         Setting::Cover(CoverValue { open, position })
+    }
+
+    #[test]
+    fn a_snapshot_is_a_database_of_its_own_with_the_same_devices_and_schema() {
+        let folder = TempDir::new().unwrap();
+        let devices = database(&folder);
+        let kitchen = light("kitchen", OnOff::On, None);
+        devices.save(kitchen.clone()).unwrap();
+        let copy = folder.path().join("copy.db");
+
+        let schema = devices.snapshot_into(&copy).unwrap();
+
+        assert_eq!(schema as usize, SCHEMA_CHANGES.len());
+        devices.save(light("cellar", OnOff::Off, None)).unwrap();
+        assert_eq!(SqliteDevices::open(&copy).unwrap().all(), Ok(vec![kitchen]));
+        assert!(
+            devices.snapshot_into(&copy).is_err(),
+            "an existing file is not overwritten"
+        );
     }
 
     #[test]

@@ -17,8 +17,12 @@ services:
       HOME_PLATFORM_HTTPS: "true"
       HOME_PLATFORM_ALERTS: ${HOME_PLATFORM_ALERTS:-}
       HOME_PLATFORM_ALERTS_TOKEN: ${HOME_PLATFORM_ALERTS_TOKEN:-}
+      HOME_PLATFORM_BACKUPS: ${BACKUP_DRIVE:+/backups/home-platform}
+      HOME_PLATFORM_BACKUP_FOLDERS: /backed-up/zigbee2mqtt
     volumes:
       - ./data:/data
+      - ./zigbee2mqtt:/backed-up/zigbee2mqtt
+      - ${BACKUP_DRIVE:-./no-backup-drive}:/backups
     depends_on:
       - mosquitto
     logging: *logging

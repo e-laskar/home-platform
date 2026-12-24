@@ -47,6 +47,13 @@ struct World {
     porch_connects: Vec<u16>,
     minutes_gone: i64,
     phones: Option<Phones>,
+    /// The folder of the backups, on the "USB drive", and where it is moved when unplugged.
+    drive: Option<TempDir>,
+    backup_folders: Vec<PathBuf>,
+    downloaded: Option<Vec<u8>>,
+    /// The folder of the backup file that is restored.
+    backup_file: Option<TempDir>,
+    restored: Option<Result<(), String>>,
 }
 
 #[derive(Debug, Clone)]
@@ -105,19 +112,7 @@ impl World {
             )
             .unwrap();
         }
-        let alerts = self.phones.as_ref().map(|phones| phones.address.as_str());
-        let settings = server::Settings {
-            alerts: server::alerts_from(alerts, None).unwrap(),
-            dashboard: PathBuf::from("no-dashboard-files"),
-            database: storage.path().join("home.db"),
-            integrations,
-            retention: domain::Retention::DEFAULT,
-            own_names: self.own_names.clone(),
-            behind_https: false,
-            launch: adapter_integrations::Launch::Sandboxed {
-                launcher: PathBuf::from(env!("CARGO_BIN_EXE_server")),
-            },
-        };
+        let settings = self.settings(integrations);
         let app = server::app(&settings).unwrap().router;
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         self.server = Some(server);
@@ -131,6 +126,56 @@ impl World {
             self.reply = None;
         }
         self.wait_for_the_simulated_devices().await;
+    }
+
+    fn settings(&self, integrations: PathBuf) -> server::Settings {
+        let storage = self.storage.as_ref().expect("a folder for the home");
+        let alerts = self.phones.as_ref().map(|phones| phones.address.as_str());
+        server::Settings {
+            alerts: server::alerts_from(alerts, None).unwrap(),
+            dashboard: PathBuf::from("no-dashboard-files"),
+            database: storage.path().join("home.db"),
+            integrations,
+            retention: domain::Retention::DEFAULT,
+            backups: self.drive.as_ref().map(|drive| drive.path().join("home")),
+            backup_folders: self.backup_folders.clone(),
+            own_names: self.own_names.clone(),
+            behind_https: false,
+            launch: adapter_integrations::Launch::Sandboxed {
+                launcher: PathBuf::from(env!("CARGO_BIN_EXE_server")),
+            },
+        }
+    }
+
+    /// Restores a backup into the home, stopped, as `server restore` does, then starts it.
+    async fn restore(&mut self, archive: &[u8]) -> Result<(), String> {
+        self.stop_server().await;
+        let folder = TempDir::new().unwrap();
+        let file = folder.path().join("home-2026-12-21.tar.gz");
+        fs::write(&file, archive).unwrap();
+        self.backup_file = Some(folder);
+        let settings = self.settings(PathBuf::from("no-integrations"));
+        let restored = server::restore(&settings, &file)
+            .map(|_| ())
+            .map_err(|refused| refused.to_string());
+        let by_hand = std::mem::replace(&mut self.access_by_hand, true);
+        self.start_server().await;
+        self.access_by_hand = by_hand;
+        if !self.sees_the_home(self.session.as_deref()).await {
+            // The backup is of another home: its own password, or none yet.
+            self.session = self
+                .enter("/api/access/login", "the household password")
+                .await;
+            if self.session.is_none() {
+                self.session = self
+                    .enter("/api/access/setup", "the household password")
+                    .await;
+            }
+            self.reply = None;
+        }
+        self.wait_for_the_simulated_devices().await;
+        self.open_dashboard().await;
+        restored
     }
 
     async fn wait_for_the_simulated_devices(&self) {
@@ -156,12 +201,16 @@ impl World {
             .expect("the simulated integration announces its devices");
     }
 
-    async fn restart_server(&mut self) {
+    async fn stop_server(&mut self) {
         self.feed = None;
         if let Some(server) = self.server.take() {
             server.abort();
             let _ = server.await;
         }
+    }
+
+    async fn restart_server(&mut self) {
+        self.stop_server().await;
         self.start_server().await;
     }
 
@@ -485,6 +534,33 @@ impl World {
             .and_then(|cookie| cookie.split(';').next())
             .map(str::to_owned);
         (status, response.json().await.unwrap_or(Value::Null), cookie)
+    }
+
+    async fn download(&self, path: &str) -> (u16, Vec<u8>) {
+        let mut request = reqwest::Client::new().get(format!("http://{}{path}", self.address));
+        if let Some(session) = &self.session {
+            request = request.header("cookie", session);
+        }
+        let response = request.send().await.unwrap();
+        let status = response.status().as_u16();
+        (status, response.bytes().await.unwrap().to_vec())
+    }
+
+    fn backup_folder(&self) -> PathBuf {
+        self.drive
+            .as_ref()
+            .expect("a USB drive")
+            .path()
+            .join("home")
+    }
+
+    fn files_on_the_drive(&self) -> Vec<String> {
+        let mut names: Vec<_> = fs::read_dir(self.backup_folder())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
     }
 
     async fn enter(&mut self, path: &str, password: &str) -> Option<String> {
@@ -1548,7 +1624,8 @@ async fn automation_exists(world: &mut World, sentence: String) {
         world.open_dashboard().await;
     }
     add_automation(world, sentence.clone()).await;
-    assert_eq!(world.reply.as_ref().map(|(status, _)| *status), Some(201));
+    let status = world.reply.as_ref().map(|(status, _)| *status);
+    assert_eq!(status, Some(201), "{:?}", world.reply);
     listed_automation(world, sentence).await;
 }
 
@@ -1832,6 +1909,294 @@ async fn days_have_passed(world: &mut World, days: i64) {
         date.to_string(),
     )
     .await;
+}
+
+fn backup_name(date: &str) -> String {
+    format!("home-{date}.tar.gz")
+}
+
+/// Opens a backup and lists its files, keeping the database in a folder to read it.
+fn unpack(archive: &[u8], into: &Path) -> Vec<String> {
+    let mut entries = tar::Archive::new(flate2::read::GzDecoder::new(archive));
+    let mut names = Vec::new();
+    for entry in entries.entries().unwrap() {
+        let mut entry = entry.unwrap();
+        let name = entry.path().unwrap().display().to_string();
+        entry.unpack_in(into).unwrap();
+        names.push(name);
+    }
+    names
+}
+
+#[given("the home keeps its backups on a USB drive")]
+async fn backups_on_a_drive(world: &mut World) {
+    let drive = TempDir::new().unwrap();
+    fs::create_dir(drive.path().join("home")).unwrap();
+    world.drive = Some(drive);
+}
+
+#[given(expr = "the home also backs up the folder {string}")]
+async fn also_backs_up(world: &mut World, name: String) {
+    let storage = world.storage.get_or_insert_with(|| TempDir::new().unwrap());
+    let folder = storage.path().join(&name);
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("configuration.yaml"), ZIGBEE2MQTT_CONFIGURATION).unwrap();
+    world.backup_folders.push(folder);
+}
+
+#[given(expr = "{int} nightly backups from {word} to {word} are on the USB drive")]
+async fn nightly_backups_on_the_drive(world: &mut World, count: usize, from: String, to: String) {
+    let mut date: jiff::civil::Date = from.parse().unwrap();
+    let last: jiff::civil::Date = to.parse().unwrap();
+    let mut made = 0;
+    while date <= last {
+        fs::write(
+            world.backup_folder().join(backup_name(&date.to_string())),
+            b"old",
+        )
+        .unwrap();
+        made += 1;
+        date = date.tomorrow().unwrap();
+    }
+    assert_eq!(made, count);
+}
+
+#[given(expr = "the file {string} is on the USB drive")]
+async fn file_on_the_drive(world: &mut World, name: String) {
+    fs::write(world.backup_folder().join(name), b"not a backup").unwrap();
+}
+
+#[given("the USB drive is unplugged")]
+async fn drive_unplugged(world: &mut World) {
+    let folder = world.backup_folder();
+    fs::rename(&folder, folder.with_file_name("unplugged")).unwrap();
+}
+
+#[then(expr = "a backup dated {word} is on the USB drive")]
+async fn backup_on_the_drive(world: &mut World, date: String) {
+    let backup = world.backup_folder().join(backup_name(&date));
+    world.downloaded = Some(fs::read(&backup).expect("the backup is on the drive"));
+}
+
+#[then(expr = "the backup dated {word} is no longer on the USB drive")]
+async fn backup_gone(world: &mut World, date: String) {
+    assert!(!world.files_on_the_drive().contains(&backup_name(&date)));
+}
+
+#[then(expr = "{int} backups are on the USB drive")]
+async fn backups_on_the_drive(world: &mut World, count: usize) {
+    let backups = world.files_on_the_drive();
+    let backups = backups.iter().filter(|name| name.ends_with(".tar.gz"));
+    assert_eq!(backups.count(), count);
+}
+
+#[then(expr = "the file {string} is still on the USB drive")]
+async fn file_still_on_the_drive(world: &mut World, name: String) {
+    assert!(world.files_on_the_drive().contains(&name));
+}
+
+#[when("I download a backup from the dashboard")]
+async fn download_backup(world: &mut World) {
+    let (status, archive) = world.download("/api/backups/download").await;
+    assert_eq!(status, 200);
+    world.downloaded = Some(archive);
+}
+
+#[then("that backup holds the devices of the home")]
+async fn backup_holds_devices(world: &mut World) {
+    let unpacked = TempDir::new().unwrap();
+    let names = unpack(world.downloaded.as_ref().unwrap(), unpacked.path());
+    assert!(names.contains(&"manifest.json".to_owned()), "{names:?}");
+    let database = unpacked.path().join("home-platform.db");
+    let devices = adapter_sqlite::SqliteDevices::open(&database).unwrap();
+    let devices = application::ports::DeviceRepository::all(&devices).unwrap();
+    assert!(devices.iter().any(|device| device.name() == "Kitchen"));
+}
+
+#[then(expr = "that backup holds the folder {string}")]
+async fn backup_holds_folder(world: &mut World, name: String) {
+    let unpacked = TempDir::new().unwrap();
+    let names = unpack(world.downloaded.as_ref().unwrap(), unpacked.path());
+    let file = format!("folders/{name}/configuration.yaml");
+    assert!(names.contains(&file), "{names:?}");
+}
+
+#[then(expr = "the dashboard shows the last backup was made on {word}")]
+async fn shown_last_backup(world: &mut World, date: String) {
+    while world.shown["backups"]["lastGood"] != date {
+        world.next_update().await;
+    }
+}
+
+#[then(
+    expr = "the dashboard shows the last backup failed, and the last good one was made on {word}"
+)]
+async fn shown_failed_backup(world: &mut World, date: String) {
+    while world.shown["backups"]["lastFailure"].is_null() {
+        world.next_update().await;
+    }
+    assert_eq!(world.shown["backups"]["lastGood"], date);
+}
+
+#[then("the dashboard shows nightly backups are not set up")]
+async fn shown_no_backups(world: &mut World) {
+    assert_eq!(world.shown["backups"]["drive"], false);
+}
+
+/// What Zigbee2MQTT keeps once it has made a network: its key, among others.
+const ZIGBEE2MQTT_CONFIGURATION: &str = "network_key: [1, 2, 3, 4]\n";
+
+/// Makes a backup as an older or newer version of the home would.
+fn backup_of(manifest: Value, database: &Path) -> Vec<u8> {
+    let compressed = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    let mut archive = tar::Builder::new(compressed);
+    let manifest = manifest.to_string().into_bytes();
+    let mut header = tar::Header::new_gnu();
+    header.set_size(manifest.len() as u64);
+    header.set_mode(0o644);
+    header.set_cksum();
+    archive
+        .append_data(&mut header, "manifest.json", manifest.as_slice())
+        .unwrap();
+    archive
+        .append_path_with_name(database, "home-platform.db")
+        .unwrap();
+    archive.into_inner().unwrap().finish().unwrap()
+}
+
+#[when("I restore that backup on a new home")]
+async fn restore_on_a_new_home(world: &mut World) {
+    world.stop_server().await;
+    let new_card = TempDir::new().unwrap();
+    for folder in &mut world.backup_folders {
+        let name = folder.file_name().unwrap().to_owned();
+        *folder = new_card.path().join(name);
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("configuration.yaml"), "network_key: GENERATE\n").unwrap();
+    }
+    world.storage = Some(new_card);
+    let archive = world.downloaded.take().expect("a backup");
+    world
+        .restore(&archive)
+        .await
+        .expect("the backup is restored");
+}
+
+#[when("I restore that backup")]
+async fn restore_backup(world: &mut World) {
+    let archive = world.downloaded.take().expect("a backup");
+    world.restored = Some(world.restore(&archive).await);
+}
+
+#[then(expr = "the dashboard of the new home shows {string} as off")]
+async fn new_home_shows_off(world: &mut World, name: String) {
+    shown_as_off(world, name).await;
+}
+
+#[then(expr = "the dashboard of the new home shows {string} as on")]
+async fn new_home_shows_on(world: &mut World, name: String) {
+    shown_as_on(world, name).await;
+}
+
+#[then(expr = "the new home has the automation {string}")]
+async fn new_home_has_automation(world: &mut World, sentence: String) {
+    listed_automation(world, sentence).await;
+}
+
+#[then("the new home asks for the same household password")]
+async fn same_password(world: &mut World) {
+    world.enter("/api/access/setup", "another password").await;
+    told_already_set_up(world).await;
+    let session = world
+        .enter("/api/access/login", "the household password")
+        .await;
+    assert!(session.is_some(), "{:?}", world.reply);
+}
+
+#[then(expr = "the folder {string} of the new home is the one in the backup")]
+async fn folder_restored(world: &mut World, name: String) {
+    let folder = world
+        .backup_folders
+        .iter()
+        .find(|folder| folder.ends_with(&name))
+        .expect("the folder is backed up");
+    let configuration = fs::read_to_string(folder.join("configuration.yaml")).unwrap();
+    assert_eq!(configuration, ZIGBEE2MQTT_CONFIGURATION);
+}
+
+#[given("I have a backup of another home")]
+async fn backup_of_another_home(world: &mut World) {
+    let other = TempDir::new().unwrap();
+    let devices = adapter_sqlite::SqliteDevices::open(&other.path().join("home.db")).unwrap();
+    let snapshot: adapter_backups::Snapshot =
+        Box::new(move |file| devices.snapshot_into(file).map_err(|failed| failed.0));
+    let archiver =
+        adapter_backups::TarArchiver::new(snapshot, other.path().join("integration-data"), vec![]);
+    let archive = application::ports::Archiver::archive(&archiver, std::time::SystemTime::now());
+    world.downloaded = Some(archive.unwrap());
+}
+
+#[given("I have a backup made by a newer version of the home")]
+async fn backup_from_a_newer_version(world: &mut World) {
+    let newer = TempDir::new().unwrap();
+    let database = newer.path().join("home.db");
+    fs::write(&database, b"a database this version cannot read").unwrap();
+    let manifest = json!({ "format": 1, "schema": 999, "madeAt": 1797897600 });
+    world.downloaded = Some(backup_of(manifest, &database));
+}
+
+#[given("I have a backup whose end is cut off")]
+async fn cut_off_backup(world: &mut World) {
+    let (status, mut archive) = world.download("/api/backups/download").await;
+    assert_eq!(status, 200);
+    archive.truncate(archive.len() / 2);
+    world.downloaded = Some(archive);
+}
+
+#[given(expr = "I have a backup made by an older version of the home, with a light {string}")]
+async fn backup_from_an_older_version(world: &mut World, name: String) {
+    let older = TempDir::new().unwrap();
+    let database = older.path().join("home.db");
+    let first_version = rusqlite::Connection::open(&database).unwrap();
+    first_version
+        .execute_batch(
+            "CREATE TABLE devices (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                is_on INTEGER NOT NULL,
+                brightness INTEGER,
+                reported_at_ms INTEGER NOT NULL
+            ) STRICT;
+            PRAGMA user_version = 1;",
+        )
+        .unwrap();
+    first_version
+        .execute(
+            "INSERT INTO devices VALUES (?1, ?2, 1, 40, 1797548000123)",
+            [id(&name), name],
+        )
+        .unwrap();
+    drop(first_version);
+    let manifest = json!({ "format": 1, "schema": 1, "madeAt": 1797548000 });
+    world.downloaded = Some(backup_of(manifest, &database));
+}
+
+#[then(expr = "the restore is refused with {string}")]
+async fn restore_refused(world: &mut World, message: String) {
+    let refused = world.restored.clone().expect("a restore").unwrap_err();
+    assert!(refused.starts_with(&message), "{refused}");
+}
+
+#[then("a backup of the home as it was is on the USB drive")]
+async fn saved_before_restoring(world: &mut World) {
+    assert_eq!(world.restored, Some(Ok(())));
+    let saved = world
+        .files_on_the_drive()
+        .into_iter()
+        .find(|name| name.starts_with("before-restore-") && name.ends_with(".tar.gz"))
+        .expect("the home as it was is saved");
+    world.downloaded = Some(fs::read(world.backup_folder().join(saved)).unwrap());
+    backup_holds_devices(world).await;
 }
 
 #[tokio::main]

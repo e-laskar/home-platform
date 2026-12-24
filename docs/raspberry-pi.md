@@ -93,6 +93,64 @@ On an iPhone, alerts may come hours late unless `.env` also has `NTFY_UPSTREAM_B
 
 To get alerts away from home without a VPN, use the public server instead: leave `COMPOSE_PROFILES` out, set `HOME_PLATFORM_ALERTS` to `https://ntfy.sh/` followed by your topic, and subscribe to it in the app without changing the server. Your alerts then go through ntfy.sh, which can read them.
 
+## Back up the home
+
+Every night at 03:00, the home can back itself up to a USB drive: its devices and their names, rooms, automations, scenes, history and password, and Zigbee2MQTT's folder, so Zigbee devices need no pairing again. It keeps the 14 newest backups, one file a night.
+
+1. Plug a USB drive into the Pi, and find its partition, such as `sda1`, and its UUID:
+
+   ```bash
+   lsblk -f
+   ```
+
+2. Mount it at `/mnt/backups` on every start, even when it is missing, and make a folder the home can write to:
+
+   ```bash
+   sudo mkdir -p /mnt/backups
+   echo "UUID=your-uuid /mnt/backups auto defaults,nofail 0 2" | sudo tee -a /etc/fstab
+   sudo systemctl daemon-reload
+   sudo mount /mnt/backups
+   sudo mkdir /mnt/backups/home-platform
+   sudo chown 1000:1000 /mnt/backups/home-platform
+   sudo chmod 700 /mnt/backups/home-platform
+   ```
+
+   A drive formatted as FAT or exFAT does not keep owners: format it as ext4 instead, with `sudo mkfs.ext4 /dev/sda1`, which erases it.
+
+3. Add this line to `.env`, and start the home again:
+
+   ```bash
+   BACKUP_DRIVE=/mnt/backups
+   ```
+
+   ```bash
+   docker compose up -d
+   ```
+
+The dashboard tells when the last backup was made. If the drive is not plugged in, the backup fails, the dashboard says so, and phones get an alert if alerts are set up: nothing is written to the SD card. **Download a backup now**, on the dashboard, works without a drive too.
+
+Backups are not encrypted: whoever has the drive or a downloaded backup can read the history and the Zigbee network key. Keep them at home.
+
+Caddy's certificate is not in backups. After a restore on a new SD card, install the new root certificate on phones and computers again, as above.
+
+## Restore a backup
+
+To restore the home on a new SD card, install it first as above, with the USB drive. Then, or to go back to an earlier backup, stop the home and Zigbee2MQTT, and restore the backup of your choice:
+
+```bash
+cd ~/home-platform
+ls /mnt/backups/home-platform
+docker compose stop home-platform zigbee2mqtt
+docker compose run --rm --no-deps home-platform restore /backups/home-platform/home-2026-12-21.tar.gz
+docker compose up -d
+```
+
+For a backup downloaded from the dashboard, copy it into `~/home-platform/data` and restore `/data/home-2026-12-21.tar.gz` instead.
+
+The devices come back with their names and rooms, and so do the automations, scenes, history and the household password. Zigbee2MQTT gets its folder back, with its network key and devices, so Zigbee devices need no pairing again.
+
+The home as it was is saved first, as `before-restore-` followed by the date and time, on the USB drive or in `data`: restore it to undo. A backup that is damaged or made by a newer version is refused, and nothing changes: update the home with `docker compose pull` to restore a newer one.
+
 ## Forgot the password
 
 ```bash

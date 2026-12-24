@@ -54,6 +54,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
         database: database.clone(),
         integrations: std::path::absolute(integrations)?,
         retention,
+        backups: server::backups_from(env::var("HOME_PLATFORM_BACKUPS").ok().as_deref()),
+        backup_folders: server::folders_from(
+            env::var("HOME_PLATFORM_BACKUP_FOLDERS").ok().as_deref(),
+        ),
         own_names: server::own_names_from(env::var("HOME_PLATFORM_HOSTS").ok().as_deref()),
         behind_https: server::behind_https_from(env::var("HOME_PLATFORM_HTTPS").ok().as_deref()),
         launch: server::launch_from(
@@ -61,9 +65,31 @@ async fn run() -> Result<(), Box<dyn Error>> {
             env::current_exe()?,
         )?,
     };
+    if env::args().nth(1).as_deref() == Some("restore") {
+        let backup = env::args()
+            .nth(2)
+            .ok_or("Say which backup to restore: server restore home-2026-12-21.tar.gz")?;
+        let restored = server::restore(&settings, std::path::Path::new(&backup))?;
+        if let Some(saved) = &restored.saved {
+            println!("The home as it was is saved in {}", saved.display());
+        }
+        for folder in &restored.folders_left {
+            println!(
+                "The backup holds the folder {folder}, which HOME_PLATFORM_BACKUP_FOLDERS does not list: it is not restored"
+            );
+        }
+        println!("The home is restored from {backup}: start it again");
+        return Ok(());
+    }
     let started = server::app(&settings)?;
     println!("Keeping the home in {}", database.display());
     println!("Keeping {} days of history", retention.days());
+    match &settings.backups {
+        Some(folder) => println!("Keeping nightly backups in {}", folder.display()),
+        None => {
+            println!("No nightly backups: set HOME_PLATFORM_BACKUPS to a folder on a USB drive")
+        }
+    }
     if started.integrations.is_empty() {
         println!("No integrations in {}", settings.integrations.display());
     }
