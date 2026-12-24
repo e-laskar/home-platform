@@ -29,6 +29,9 @@ pub(crate) async fn tick(home: &Home, at: SystemTime, retention: Retention) {
         eprintln!("a timed automation failed: {failure}");
     }
     forget_old_history(home, at, retention);
+    for failure in home.back_up_if_due(at).await {
+        eprintln!("{failure}");
+    }
 }
 
 pub(crate) fn forget_old_history(home: &Home, at: SystemTime, retention: Retention) {

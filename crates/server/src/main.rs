@@ -54,6 +54,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
         database: database.clone(),
         integrations: std::path::absolute(integrations)?,
         retention,
+        backups: server::backups_from(env::var("HOME_PLATFORM_BACKUPS").ok().as_deref()),
+        backup_folders: server::folders_from(
+            env::var("HOME_PLATFORM_BACKUP_FOLDERS").ok().as_deref(),
+        ),
         own_names: server::own_names_from(env::var("HOME_PLATFORM_HOSTS").ok().as_deref()),
         behind_https: server::behind_https_from(env::var("HOME_PLATFORM_HTTPS").ok().as_deref()),
         launch: server::launch_from(
@@ -64,6 +68,12 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let started = server::app(&settings)?;
     println!("Keeping the home in {}", database.display());
     println!("Keeping {} days of history", retention.days());
+    match &settings.backups {
+        Some(folder) => println!("Keeping nightly backups in {}", folder.display()),
+        None => {
+            println!("No nightly backups: set HOME_PLATFORM_BACKUPS to a folder on a USB drive")
+        }
+    }
     if started.integrations.is_empty() {
         println!("No integrations in {}", settings.integrations.display());
     }

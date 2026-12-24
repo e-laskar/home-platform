@@ -2,6 +2,7 @@
 
 mod access;
 mod automation;
+mod backup;
 mod button;
 mod command;
 mod condition;
@@ -20,6 +21,7 @@ pub use access::{InvalidPassword, Password, SESSION_LIFETIME, session_is_open};
 pub use automation::{
     Action, AlertText, Automation, AutomationId, AutomationRefusal, InvalidAlert, Trigger,
 };
+pub use backup::{BackupName, KEPT_BACKUPS, backups_to_forget, is_backup_time};
 pub use button::{Press, Pressed};
 pub use command::{Command, CommandRequest, Refusal};
 pub use condition::{Condition, Days, InvalidWindow, NoDays, TimeWindow};

@@ -87,7 +87,7 @@ pub(crate) fn status_of(error: &Error) -> StatusCode {
         | Error::NoAction => StatusCode::UNPROCESSABLE_ENTITY,
         Error::AlertFailed(_) => StatusCode::BAD_GATEWAY,
         Error::DidNotRespond { .. } => StatusCode::GATEWAY_TIMEOUT,
-        Error::StorageFailed(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        Error::StorageFailed(_) | Error::BackupFailed(_) => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }
 

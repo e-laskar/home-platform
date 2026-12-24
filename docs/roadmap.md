@@ -80,3 +80,8 @@ Plugs, covers such as shutters, and thermostats, simulated and through Zigbee2MQ
 
 1. Devices grouped by room on the dashboard. A device is put in a room from its card, and a room exists as long as a device is in it. Done.
 2. Scenes: several settings applied at once, such as "Evening": Living room at 40%, Kitchen off. From the dashboard, and by automations. When a device of a scene does not respond, the others are still set. Done.
+
+## 13. Backups
+
+1. Every night at 03:00, the home is backed up to a USB drive, and the 14 newest backups are kept. The dashboard tells when the last one was made, or why it failed, and downloads one on demand. A failed backup is sent to the phones ([ADR 0014](adr/0014-nightly-backups-to-a-usb-drive.md)). Done.
+2. A backup restored from the command line, such as on a new SD card: the devices keep their names, and Zigbee devices need no pairing again.

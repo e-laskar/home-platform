@@ -1,9 +1,11 @@
 //! Use cases. Depends only on `domain` and on the ports it defines.
 
 mod access;
+mod backups;
 pub mod ports;
 
 pub use access::{Access, AccessError, Token};
+pub use backups::{BackupFailure, BackupStatus, Backups};
 
 use domain::{
     Automation, AutomationId, AutomationRefusal, Cause, CommandRequest, Condition, Device,
@@ -85,6 +87,7 @@ pub enum Error {
     NoAction,
     NoAlerts,
     AlertFailed(String),
+    BackupFailed(String),
     DidNotRespond { name: String },
     StorageFailed(StorageFailed),
 }
@@ -120,6 +123,7 @@ impl fmt::Display for Error {
             Self::NoAction => f.write_str("An automation needs a device, a scene or an alert"),
             Self::NoAlerts => f.write_str("Set HOME_PLATFORM_ALERTS to send alerts"),
             Self::AlertFailed(reason) => write!(f, "The alert was not sent: {reason}"),
+            Self::BackupFailed(reason) => write!(f, "The backup failed: {reason}"),
             Self::DidNotRespond { name } => write!(f, "{name} did not respond"),
             Self::StorageFailed(failure) => failure.fmt(f),
         }
@@ -140,6 +144,7 @@ pub struct Home {
     clock: Arc<dyn Clock>,
     calendar: Arc<dyn Calendar>,
     alerts: Option<Arc<dyn Alerts>>,
+    backups: Option<Backups>,
     /// Keeps find + save + publish atomic, so events follow state order.
     recording: Mutex<()>,
 }
@@ -163,6 +168,7 @@ impl Home {
             clock,
             calendar,
             alerts: None,
+            backups: None,
             recording: Mutex::new(()),
         }
     }
@@ -554,13 +560,16 @@ impl Home {
         failures
     }
 
+    fn local_moment(&self, place: Option<&Place>, at: SystemTime) -> Result<LocalMoment, Error> {
+        let time_zone = place.map(|place| place.time_zone.as_str());
+        self.calendar
+            .local_moment(time_zone, at)
+            .ok_or_else(|| Error::UnknownTimeZone(time_zone.unwrap_or_default().to_owned()))
+    }
+
     fn situation_at(&self, at: SystemTime) -> Result<Situation, Error> {
         let place = self.place.get()?;
-        let time_zone = place.as_ref().map(|place| place.time_zone.as_str());
-        let moment = self
-            .calendar
-            .local_moment(time_zone, at)
-            .ok_or_else(|| Error::UnknownTimeZone(time_zone.unwrap_or_default().to_owned()))?;
+        let moment = self.local_moment(place.as_ref(), at)?;
         let automations = self.automations.all()?;
         let devices = self.devices.all()?;
         Ok(Situation {
@@ -667,6 +676,8 @@ fn command_refused(name: String, refusal: Refusal) -> Error {
 mod access_tests;
 #[cfg(test)]
 mod automation_tests;
+#[cfg(test)]
+mod backup_tests;
 #[cfg(test)]
 mod history_fake;
 #[cfg(test)]

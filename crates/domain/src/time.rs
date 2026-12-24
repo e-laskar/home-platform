@@ -36,7 +36,8 @@ impl TimeOfDay {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Ordered by year, then month, then day.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Date {
     year: i32,
     month: u8,
@@ -70,6 +71,21 @@ impl Date {
         } else {
             Err(InvalidDate)
         }
+    }
+
+    /// Reads a date written as YYYY-MM-DD.
+    pub fn parse(text: &str) -> Result<Self, InvalidDate> {
+        let mut parts = text.splitn(3, '-');
+        let mut next = || parts.next().ok_or(InvalidDate);
+        let (year, month, day) = (next()?, next()?, next()?);
+        let digits = |part: &str, length: usize| {
+            part.len() == length && part.bytes().all(|byte| byte.is_ascii_digit())
+        };
+        if !(digits(year, 4) && digits(month, 2) && digits(day, 2)) {
+            return Err(InvalidDate);
+        }
+        let number = |part: &str| part.parse().map_err(|_| InvalidDate);
+        Self::new(number(year)?, number(month)? as u8, number(day)? as u8)
     }
 
     pub fn day_of_year(self) -> u16 {
@@ -116,6 +132,12 @@ impl Date {
             + i32::from(self.day))
         .rem_euclid(7);
         Weekday::ALL[((days_since_sunday + 6) % 7) as usize]
+    }
+}
+
+impl fmt::Display for Date {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:04}-{:02}-{:02}", self.year, self.month, self.day)
     }
 }
 
@@ -195,5 +217,35 @@ mod tests {
         assert_eq!(weekday(2000, 1, 1), Weekday::Saturday);
         assert_eq!(weekday(2100, 3, 1), Weekday::Monday);
         assert_eq!(weekday(1970, 1, 1), Weekday::Thursday);
+    }
+
+    #[test]
+    fn a_date_is_written_and_read_as_year_month_day() {
+        let date = Date::new(2026, 3, 7).unwrap();
+        assert_eq!(date.to_string(), "2026-03-07");
+        assert_eq!(Date::parse("2026-03-07"), Ok(date));
+        assert_eq!(Date::new(812, 1, 2).unwrap().to_string(), "0812-01-02");
+        for text in [
+            "2026-3-07",
+            "2026-03-7",
+            "26-03-07",
+            "2026-02-30",
+            "2026-13-01",
+            "2026-03",
+            "2026-03-07-1",
+            "2026-+3-07",
+            "",
+            "a026-03-07",
+        ] {
+            assert_eq!(Date::parse(text), Err(InvalidDate), "{text}");
+        }
+    }
+
+    #[test]
+    fn dates_are_ordered_by_year_then_month_then_day() {
+        let date = |year, month, day| Date::new(year, month, day).unwrap();
+        assert!(date(2025, 12, 31) < date(2026, 1, 1));
+        assert!(date(2026, 1, 31) < date(2026, 2, 1));
+        assert!(date(2026, 2, 1) < date(2026, 2, 2));
     }
 }

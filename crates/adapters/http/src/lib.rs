@@ -3,6 +3,7 @@
 mod access;
 mod alerts;
 mod automations;
+mod backups;
 mod devices;
 mod dto;
 mod history;
@@ -55,6 +56,7 @@ pub fn router(home: Arc<Home>, feed: LiveFeed, gate: Gate, dashboard: &Path) -> 
         )
         .route("/api/scenes/{id}/apply", post(scenes::apply_scene))
         .route("/api/alerts/test", post(alerts::send_test_alert))
+        .route("/api/backups/download", get(backups::download_backup))
         .route("/api/place", get(place::show_place).put(place::set_place))
         .route("/api/history", get(history::list_history))
         .route("/api/live", get(live::live))

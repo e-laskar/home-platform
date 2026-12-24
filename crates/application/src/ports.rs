@@ -113,3 +113,21 @@ pub trait Alerts: Send + Sync {
         message: &'a str,
     ) -> BoxFuture<'a, Result<(), AlertFailed>>;
 }
+
+/// Why a backup could not be made, in words for the people of the home.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupFailed(pub String);
+
+/// Makes an archive of everything the home needs to be restored.
+pub trait Archiver: Send + Sync {
+    fn archive(&self, made_at: SystemTime) -> Result<Vec<u8>, BackupFailed>;
+}
+
+/// The folder nightly backups are kept in, such as on a USB drive.
+pub trait BackupDrive: Send + Sync {
+    /// The names of the files in the folder, backups or not.
+    fn files(&self) -> Result<Vec<String>, BackupFailed>;
+    /// Writes a backup so it is either complete or absent, never half written.
+    fn keep(&self, file: &str, archive: &[u8]) -> Result<(), BackupFailed>;
+    fn forget(&self, file: &str) -> Result<(), BackupFailed>;
+}
