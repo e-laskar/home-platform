@@ -20,4 +20,4 @@ An SD card wears out, and a Raspberry Pi can be lost or broken. Its owner should
 - Anyone who gets hold of the drive or of a downloaded backup can read the Zigbee network key, the alert topic and the history: the drive should stay at home.
 - Caddy's certificate authority is not backed up: its key can only be read by root. After a restore on a new card, phones and computers trust the new certificate again.
 - The nightly backup reads and writes while the home works, for a few seconds at 03:00.
-- Restoring a backup comes in a later step, from the command line.
+- Restoring a backup is done from the command line ([ADR 0015](0015-restore-from-the-command-line.md)).

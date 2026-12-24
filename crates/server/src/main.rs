@@ -65,6 +65,22 @@ async fn run() -> Result<(), Box<dyn Error>> {
             env::current_exe()?,
         )?,
     };
+    if env::args().nth(1).as_deref() == Some("restore") {
+        let backup = env::args()
+            .nth(2)
+            .ok_or("Say which backup to restore: server restore home-2026-12-21.tar.gz")?;
+        let restored = server::restore(&settings, std::path::Path::new(&backup))?;
+        if let Some(saved) = &restored.saved {
+            println!("The home as it was is saved in {}", saved.display());
+        }
+        for folder in &restored.folders_left {
+            println!(
+                "The backup holds the folder {folder}, which HOME_PLATFORM_BACKUP_FOLDERS does not list: it is not restored"
+            );
+        }
+        println!("The home is restored from {backup}: start it again");
+        return Ok(());
+    }
     let started = server::app(&settings)?;
     println!("Keeping the home in {}", database.display());
     println!("Keeping {} days of history", retention.days());

@@ -29,6 +29,7 @@ Code, scenarios and the dashboard use these words with exactly these meanings.
 | **Permissions** | What an integration's sandbox allows besides its own folder: TCP ports to connect to and paths to read |
 | **Session** | What keeps a device logged in, for a year or until logging out |
 | **Backup** | One file, `home-YYYY-MM-DD.tar.gz`, that holds the home: its devices, automations, scenes, history and password, what the integrations keep, and Zigbee2MQTT's folder. Made every night at 03:00 to a USB drive, or downloaded from the dashboard |
+| **Restore** | Putting a backup in place of the home, from the command line with the home stopped. The home as it was is saved first, as `before-restore-<time>.tar.gz` |
 | **Announce** | What an integration does when it starts: list its devices with their actual state, which replaces the stored one |
 
 State is always *confirmed* by the device. Sending a command never changes state by itself.

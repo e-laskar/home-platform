@@ -21,7 +21,7 @@ services:
       HOME_PLATFORM_BACKUP_FOLDERS: /backed-up/zigbee2mqtt
     volumes:
       - ./data:/data
-      - ./zigbee2mqtt:/backed-up/zigbee2mqtt:ro
+      - ./zigbee2mqtt:/backed-up/zigbee2mqtt
       - ${BACKUP_DRIVE:-./no-backup-drive}:/backups
     depends_on:
       - mosquitto

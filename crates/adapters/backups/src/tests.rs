@@ -214,3 +214,176 @@ fn other_failures_say_what_failed() {
         "no partial file is left behind"
     );
 }
+
+fn backup_with(manifest: &str, files: &[(&str, &str)]) -> Vec<u8> {
+    let mut archive = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::default()));
+    for (name, content) in [("manifest.json", manifest)].iter().chain(files) {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(content.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        archive
+            .append_data(&mut header, name, content.as_bytes())
+            .unwrap();
+    }
+    archive.into_inner().unwrap().finish().unwrap()
+}
+
+fn unpacking(backup: &[u8]) -> (Result<Manifest, Unpacking>, TempDir) {
+    let folder = TempDir::new().unwrap();
+    let file = folder.path().join("home.tar.gz");
+    fs::write(&file, backup).unwrap();
+    let into = folder.path().join("unpacked");
+    fs::create_dir(&into).unwrap();
+    (unpack(&file, &into), folder)
+}
+
+#[test]
+fn a_backup_is_unpacked_as_it_was_made() {
+    let home = TempDir::new().unwrap();
+    let data = home.path().join("integration-data");
+    fs::create_dir_all(data.join("simulated")).unwrap();
+    fs::write(data.join("simulated/lights.json"), "{}").unwrap();
+    let archiver = TarArchiver::new(snapshot_of("the database"), data, vec![]);
+    let backup = archiver.archive(UNIX_EPOCH).unwrap();
+
+    let (manifest, folder) = unpacking(&backup);
+
+    assert_eq!(
+        manifest,
+        Ok(Manifest {
+            format: FORMAT,
+            schema: 16
+        })
+    );
+    let unpacked = folder.path().join("unpacked");
+    let database = fs::read_to_string(unpacked.join("home-platform.db")).unwrap();
+    assert_eq!(database, "the database");
+    let lights = fs::read_to_string(unpacked.join("integration-data/simulated/lights.json"));
+    assert_eq!(lights.unwrap(), "{}");
+}
+
+#[test]
+fn a_backup_in_a_newer_format_is_refused() {
+    let manifest = r#"{"format":2,"schema":16}"#;
+    let backup = backup_with(manifest, &[("home-platform.db", "")]);
+    assert_eq!(unpacking(&backup).0, Err(Unpacking::Newer));
+    let manifest = r#"{"format":1,"schema":16}"#;
+    let backup = backup_with(manifest, &[("home-platform.db", "")]);
+    assert_eq!(
+        unpacking(&backup).0,
+        Ok(Manifest {
+            format: 1,
+            schema: 16
+        })
+    );
+}
+
+#[test]
+fn a_damaged_backup_says_why() {
+    let damaged = |backup: &[u8]| match unpacking(backup).0 {
+        Err(Unpacking::Damaged(reason)) => reason,
+        other => panic!("{other:?}"),
+    };
+    let whole = backup_with(r#"{"format":1,"schema":16}"#, &[("home-platform.db", "x")]);
+    assert!(!damaged(&whole[..whole.len() / 2]).is_empty());
+    assert!(!damaged(b"not a backup").is_empty());
+    assert_eq!(
+        damaged(&backup_with(r#"{"format":1,"schema":16}"#, &[])),
+        "it has no database"
+    );
+    let without_manifest = {
+        let mut archive = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::default()));
+        archive.append_dir("folders", ".").unwrap();
+        archive.into_inner().unwrap().finish().unwrap()
+    };
+    assert_eq!(damaged(&without_manifest), "it has no manifest");
+    let database = [("home-platform.db", "x")];
+    assert_eq!(
+        damaged(&backup_with("{", &database)),
+        "its manifest cannot be read"
+    );
+    let no_schema = backup_with(r#"{"format":1}"#, &database);
+    assert_eq!(damaged(&no_schema), "its manifest has no schema");
+    let huge = backup_with(r#"{"format":1,"schema":4294967296}"#, &database);
+    assert_eq!(damaged(&huge), "its manifest has no schema");
+    let no_format = backup_with(r#"{"schema":1}"#, &database);
+    assert_eq!(damaged(&no_format), "its manifest has no format");
+}
+
+#[test]
+fn a_backup_that_cannot_be_read_says_which() {
+    let folder = TempDir::new().unwrap();
+    let missing = folder.path().join("missing.tar.gz");
+    match unpack(&missing, folder.path()) {
+        Err(Unpacking::Failed(reason)) => {
+            assert!(reason.starts_with(&format!("cannot read {}: ", missing.display())))
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn putting_a_folder_back_replaces_what_it_holds_but_its_logs() {
+    let folders = TempDir::new().unwrap();
+    let from = folders.path().join("from");
+    fs::create_dir_all(from.join("devices")).unwrap();
+    fs::write(from.join("configuration.yaml"), "network_key: [1, 2]").unwrap();
+    fs::write(from.join("devices/lamp.json"), "{}").unwrap();
+    std::os::unix::fs::symlink("configuration.yaml", from.join("linked.yaml")).unwrap();
+    let folder = folders.path().join("zigbee2mqtt");
+    fs::create_dir_all(folder.join("log/2026")).unwrap();
+    fs::create_dir_all(folder.join("old")).unwrap();
+    fs::write(folder.join("log/2026/log.txt"), "kept").unwrap();
+    fs::write(folder.join("configuration.yaml"), "network_key: GENERATE").unwrap();
+    fs::write(folder.join("state.json"), "{}").unwrap();
+
+    put_back(&from, &folder).unwrap();
+
+    let mut names: Vec<_> = fs::read_dir(&folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        ["configuration.yaml", "devices", "linked.yaml", "log"]
+    );
+    let configuration = fs::read_to_string(folder.join("configuration.yaml")).unwrap();
+    assert_eq!(configuration, "network_key: [1, 2]");
+    assert_eq!(
+        fs::read_to_string(folder.join("devices/lamp.json")).unwrap(),
+        "{}"
+    );
+    assert_eq!(
+        fs::read_link(folder.join("linked.yaml")).unwrap(),
+        Path::new("configuration.yaml")
+    );
+    assert_eq!(
+        fs::read_to_string(folder.join("log/2026/log.txt")).unwrap(),
+        "kept"
+    );
+}
+
+#[test]
+fn a_folder_put_back_is_made_if_missing_and_keeps_a_log_folder_it_has() {
+    let folders = TempDir::new().unwrap();
+    let from = folders.path().join("from");
+    fs::create_dir_all(from.join("log")).unwrap();
+    fs::write(from.join("log/old.txt"), "old").unwrap();
+    let folder = folders.path().join("new/zigbee2mqtt");
+
+    put_back(&from, &folder).unwrap();
+    assert_eq!(
+        fs::read_to_string(folder.join("log/old.txt")).unwrap(),
+        "old"
+    );
+
+    fs::write(folder.join("log/old.txt"), "newer").unwrap();
+    put_back(&from, &folder).unwrap();
+    assert_eq!(
+        fs::read_to_string(folder.join("log/old.txt")).unwrap(),
+        "newer"
+    );
+    assert!(put_back(&folders.path().join("missing"), &folder).is_err());
+}

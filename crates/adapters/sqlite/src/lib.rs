@@ -29,6 +29,9 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+/// The version of the schema this version of the home makes and reads.
+pub const SCHEMA_VERSION: u32 = SCHEMA_CHANGES.len() as u32;
+
 const SCHEMA_CHANGES: [&str; 16] = [
     "CREATE TABLE devices (
         id TEXT PRIMARY KEY,
