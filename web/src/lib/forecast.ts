@@ -30,7 +30,7 @@ export function shortDay(date: string) {
 
 /** The hours that are not over yet, the one it is included. */
 export function hoursLeft(hours: HourForecast[], time: string) {
-	return hours.filter(({ at }) => at >= time.slice(0, 2));
+	return hours.filter(({ at }) => parseInt(at) >= parseInt(time));
 }
 
 export type Scale = { ticks: number[]; percent: (temperature: number) => number };
