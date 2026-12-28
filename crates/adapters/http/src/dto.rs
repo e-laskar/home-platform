@@ -884,6 +884,12 @@ pub(crate) struct RoomDto {
     pub(crate) room: Option<String>,
 }
 
+#[derive(Deserialize)]
+pub(crate) struct RoomLightsDto {
+    pub(crate) room: String,
+    pub(crate) on: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

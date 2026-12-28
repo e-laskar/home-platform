@@ -10,6 +10,7 @@ mod history;
 mod host;
 mod live;
 mod place;
+mod rooms;
 mod scenes;
 #[cfg(test)]
 mod testing;
@@ -55,6 +56,7 @@ pub fn router(home: Arc<Home>, feed: LiveFeed, gate: Gate, dashboard: &Path) -> 
             put(scenes::change_scene).delete(scenes::remove_scene),
         )
         .route("/api/scenes/{id}/apply", post(scenes::apply_scene))
+        .route("/api/rooms/lights", post(rooms::switch_lights))
         .route("/api/alerts/test", post(alerts::send_test_alert))
         .route("/api/backups/download", get(backups::download_backup))
         .route("/api/place", get(place::show_place).put(place::set_place))

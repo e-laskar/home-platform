@@ -145,3 +145,73 @@ test('saving a room does not reload the page', async () => {
 	await fireEvent.click(button('Move Fan to a room'));
 	expect(await fireEvent.submit(roomField('Fan')!.form!)).toBe(false);
 });
+
+const lamp = (name: string, on: boolean, room?: string) => ({ ...plug(name, room), kind: 'light', brightness: null, on });
+const turnOn = (room: string) => button(`Turn on the lights of ${room}`);
+const turnOff = (room: string) => button(`Turn off the lights of ${room}`);
+
+test('a room tells how many of its lights are on, whatever its plugs do', async () => {
+	render(Dashboard);
+	const attic = () => within(screen.getByRole('region', { name: 'Attic' }));
+	const fan = { ...plug('Fan', 'Attic'), on: true };
+
+	await serverShows(fan, lamp('Desk', false, 'Attic'), lamp('Bed', false, 'Attic'), lamp('Sink', true, 'Kitchen'));
+	expect(attic().getByText('Lights off')).toBeTruthy();
+	await serverShows(fan, lamp('Desk', true, 'Attic'), lamp('Bed', false, 'Attic'));
+	expect(attic().getByText('1 of 2 lights on')).toBeTruthy();
+	await serverShows({ ...fan, on: false }, lamp('Desk', true, 'Attic'), lamp('Bed', true, 'Attic'));
+	expect(attic().getByText('Lights on')).toBeTruthy();
+});
+
+test('only a room with lights offers to turn them on or off', async () => {
+	render(Dashboard);
+	await serverShows(plug('Fan', 'Attic'), lamp('Desk', false));
+	expect(headings().slice(0, 2)).toEqual(['Attic', 'Other devices']);
+	expect(screen.queryAllByRole('button', { name: /the lights of/ })).toEqual([]);
+});
+
+test('the lights of a room are turned on and off together, one command at a time', async () => {
+	let answer!: (response: Response) => void;
+	fetchMock.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+	render(Dashboard);
+	await serverShows(lamp('Desk', false, 'Attic'), lamp('Bed', true, 'Attic'));
+	const busy = () => turnOn('Attic').parentElement!.getAttribute('aria-busy');
+	expect(busy()).toBe('false');
+
+	await fireEvent.click(turnOn('Attic'));
+	expect(sent()).toEqual(['POST', '/api/rooms/lights', { room: 'Attic', on: true }]);
+	expect([busy(), turnOn('Attic').disabled, turnOff('Attic').disabled]).toEqual(['true', true, true]);
+	expect(screen.getByText('1 of 2 lights on')).toBeTruthy();
+
+	answer(new Response(null, { status: 204 }));
+	await vi.waitFor(() => expect(busy()).toBe('false'));
+	await fireEvent.click(turnOff('Attic'));
+	expect(sent()[2]).toEqual({ room: 'Attic', on: false });
+});
+
+test('a light of the room that fails is reported until the next try', async () => {
+	const silent = JSON.stringify({ message: 'Desk did not respond' });
+	fetchMock.mockImplementationOnce(async () => new Response(silent, { status: 504 }));
+	render(Dashboard);
+	await serverShows(lamp('Desk', false, 'Attic'));
+	await fireEvent.click(turnOn('Attic'));
+	await vi.waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Desk did not respond'));
+	expect(turnOn('Attic').disabled).toBe(false);
+
+	fetchMock.mockImplementationOnce(async () => new Response('', { status: 500 }));
+	await fireEvent.click(turnOn('Attic'));
+	await vi.waitFor(() => expect(screen.getByRole('alert').textContent).toBe('The command failed'));
+
+	fetchMock.mockImplementationOnce(async () => new Response(null, { status: 204 }));
+	await fireEvent.click(turnOn('Attic'));
+	expect(screen.queryByRole('alert')).toBeNull();
+});
+
+test('the lights of a room wait for the connection', async () => {
+	render(Dashboard);
+	await serverShows(lamp('Desk', false, 'Attic'));
+	expect([turnOn('Attic').disabled, turnOff('Attic').disabled]).toEqual([false, false]);
+	FakeSocket.latest.onclose!({ reason: '' });
+	await tick();
+	expect([turnOn('Attic').disabled, turnOff('Attic').disabled]).toEqual([true, true]);
+});

@@ -8,7 +8,7 @@ Code, scenarios and the dashboard use these words with exactly these meanings.
 | **Plug** | A device that is on or off, such as a smart plug or a relay |
 | **Cover** | A shutter, a blind or a curtain: open or closed, some of them at a position from 0%, closed, to 100%, open |
 | **Thermostat** | A device set to a temperature to reach, its target, between 5 °C and 35 °C |
-| **Room** | Where a device is, such as "Ground floor". A device is in one room at most, and a room exists as long as a device is in it |
+| **Room** | Where a device is, such as "Ground floor". A device is in one room at most, and a room exists as long as a device is in it. Its lights are turned on or off together from the dashboard, which leaves its plugs as they are |
 | **Color temperature** | How warm or cool the white of a light is, in kelvins: about 2200 K for the orange of a candle, 2700 K for a usual bulb at home, 6500 K for daylight |
 | **White tones** | The color temperatures a light takes, from its warmest to its coolest, such as 2200 K to 4000 K. A light without them has one white only |
 | **Capability** | What it can do or report, such as being on or off, or its brightness |

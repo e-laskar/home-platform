@@ -1341,6 +1341,24 @@ async fn shown_in_room(world: &mut World, name: String, room: String) {
     world.sees_in_room(&name, Some(&room)).await;
 }
 
+#[when(expr = "I turn on the lights of {string}")]
+async fn turn_on_the_lights_of(world: &mut World, room: String) {
+    let lights = json!({ "room": room, "on": true });
+    world.reply = Some(world.post("/api/rooms/lights", lights).await);
+}
+
+#[when(expr = "I turn off the lights of {string}")]
+async fn turn_off_the_lights_of(world: &mut World, room: String) {
+    let lights = json!({ "room": room, "on": false });
+    world.reply = Some(world.post("/api/rooms/lights", lights).await);
+}
+
+#[then(expr = "I am told there is no light in {string}")]
+async fn told_no_light_in(world: &mut World, room: String) {
+    let expected = json!({ "message": format!("There is no light in {room}") });
+    assert_eq!(world.reply, Some((404, expected)));
+}
+
 #[then(expr = "the dashboard shows {string} in no room")]
 async fn shown_in_no_room(world: &mut World, name: String) {
     world.sees_in_room(&name, None).await;

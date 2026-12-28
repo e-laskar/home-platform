@@ -193,6 +193,10 @@ export async function moveDevice(id: string, room: string | null): Promise<void>
 	await send('PUT', path, { room }, 'The move failed');
 }
 
+export async function switchRoomLights(room: string, on: boolean): Promise<void> {
+	await send('POST', '/api/rooms/lights', { room, on }, 'The command failed');
+}
+
 export async function pressButton(id: string, press: Press, button?: string): Promise<void> {
 	const path = `/api/simulator/${encodeURIComponent(id)}`;
 	await send('POST', path, { type: 'press', press, button }, 'The press failed');
