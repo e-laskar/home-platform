@@ -70,6 +70,15 @@ Caddy makes a certificate of its own for the Pi, which browsers do not know: the
 - Windows: open it, Install Certificate, Trusted Root Certification Authorities.
 - macOS: open it in Keychain Access, in System, and set it to Always Trust.
 
+## Install the app on the phones
+
+The dashboard installs as an app, with its icon and without the address bar. Install the certificate of the Pi on the phone first, as above, then open the dashboard and log in:
+
+- Android, in Chrome: the menu, **Add to home screen**, then **Install**.
+- iPhone, in Safari: the share button, then **Add to Home Screen**. The app then asks for the password of the home once more.
+
+Away from home, or when the Pi is off, the app says that the home cannot be reached, and opens it once it answers.
+
 ## Get alerts on the phones
 
 Automations can send alerts to phones with the [ntfy](https://ntfy.sh) app, for Android and iPhone. ntfy runs on the Pi too, so alerts stay on your network: a phone gets them at home, or once it is back.

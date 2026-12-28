@@ -79,8 +79,12 @@
 		</div>
 	</header>
 	<nav>
-		<a href="#home" aria-current={page === 'home' ? 'page' : undefined} onclick={(event) => open(event, 'home')}>Home</a>
+		<a href="#home" aria-current={page === 'home' ? 'page' : undefined} onclick={(event) => open(event, 'home')}>
+			<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10.5 12 4l8 6.5V20h-5.5v-6h-5v6H4z" /></svg>
+			Home
+		</a>
 		<a href="#history" aria-current={page === 'history' ? 'page' : undefined} onclick={(event) => open(event, 'history')}>
+			<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M12 7v5l3.5 2" /></svg>
 			History
 		</a>
 	</nav>
@@ -225,6 +229,9 @@
 		padding: 0;
 		list-style: none;
 	}
+	nav svg {
+		display: none;
+	}
 	.panels {
 		display: grid;
 		grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
@@ -237,7 +244,39 @@
 	}
 	@media (max-width: 48rem) {
 		main {
-			padding: 1.25rem 1rem 2rem;
+			padding: calc(1.25rem + env(safe-area-inset-top)) 1rem calc(5.5rem + env(safe-area-inset-bottom));
+		}
+		nav {
+			position: fixed;
+			inset: auto 0 0;
+			z-index: 1;
+			gap: 0;
+			padding: 0.375rem 1rem calc(0.375rem + env(safe-area-inset-bottom));
+			border-width: 1px 0 0;
+			border-radius: 0;
+		}
+		nav a {
+			display: grid;
+			flex: 1;
+			justify-items: center;
+			gap: 0.125rem;
+			padding: 0.375rem;
+			border-radius: var(--radius-small);
+			font-size: 0.75rem;
+		}
+		nav a[aria-current='page'] {
+			background: var(--accent-soft);
+			color: var(--text);
+		}
+		nav svg {
+			display: block;
+			width: 1.5rem;
+			height: 1.5rem;
+			fill: none;
+			stroke: currentColor;
+			stroke-width: 1.75;
+			stroke-linecap: round;
+			stroke-linejoin: round;
 		}
 		h1 {
 			font-size: 1.625rem;
