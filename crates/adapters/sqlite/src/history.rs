@@ -1,10 +1,10 @@
 use crate::settings::{Places, SettingColumns, setting_from};
 use crate::{
     failed, level_from, lock, measure_from, millis_since_epoch, press_from, press_name,
-    reading_from, reading_name, time_from, unknown,
+    pressed_button_from, reading_from, reading_name, time_from, unknown,
 };
 use application::ports::{History, HistoryQuery, StorageFailed};
-use domain::{AutomationId, Cause, Change, DeviceId, Entry, Level};
+use domain::{AutomationId, ButtonName, Cause, Change, DeviceId, Entry, Level};
 use rusqlite::{Connection, Row, params};
 use std::{
     sync::{Arc, Mutex},
@@ -37,13 +37,17 @@ impl History for SqliteHistory {
             Change::Level(level) => Some(level),
             _ => None,
         };
+        let pressed_button = match &entry.change {
+            Change::Press(_, which) => which.as_ref().map(ButtonName::as_str),
+            _ => None,
+        };
         let of_kind = |kind| SettingColumns {
             kind,
             ..SettingColumns::default()
         };
         let (setting, press, reading) = match entry.change {
             Change::Setting(value) => (value.into(), None, None),
-            Change::Press(press) => (of_kind("press"), Some(press_name(press)), None),
+            Change::Press(press, _) => (of_kind("press"), Some(press_name(press)), None),
             Change::Reading(reading) => (of_kind("reading"), None, Some(reading_name(reading))),
             Change::Level(_) => (of_kind("level"), None, None),
         };
@@ -58,9 +62,10 @@ impl History for SqliteHistory {
             .execute(
                 "INSERT INTO history (device, at_ms, kind, is_on, brightness, press, cause,
                                       automation, automation_name, reading, measure, level,
-                                      is_open, position, target, kelvin, warmest, coolest)
+                                      is_open, position, target, kelvin, warmest, coolest,
+                                      pressed_button)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
-                         ?17, ?18)",
+                         ?17, ?18, ?19)",
                 params![
                     entry.device.as_str(),
                     at,
@@ -79,7 +84,8 @@ impl History for SqliteHistory {
                     setting.target,
                     setting.kelvin,
                     setting.warmest,
-                    setting.coolest
+                    setting.coolest,
+                    pressed_button
                 ],
             )
             .map_err(failed)?;
@@ -92,7 +98,7 @@ impl History for SqliteHistory {
             .prepare(
                 "SELECT id, device, at_ms, kind, is_on, brightness, press, cause, automation,
                         automation_name, reading, measure, level, is_open, position, target,
-                        kelvin, warmest, coolest
+                        kelvin, warmest, coolest, pressed_button
                  FROM history
                  WHERE (?1 IS NULL OR device = ?1) AND (?2 IS NULL OR id < ?2)
                  ORDER BY id DESC
@@ -122,7 +128,10 @@ fn entry_from(row: &Row) -> rusqlite::Result<(u64, Entry)> {
     let setting = setting_from(row, &kind, &PLACES)?.map(Change::Setting);
     let change = match (setting, kind.as_str()) {
         (Some(setting), _) => setting,
-        (None, "press") => Change::Press(press_from(6, &row.get::<_, String>(6)?)?),
+        (None, "press") => {
+            let press = press_from(6, &row.get::<_, String>(6)?)?;
+            Change::Press(press, pressed_button_from(row, 19)?)
+        }
         (None, "reading") => Change::Reading(reading_from(10, &row.get::<_, String>(10)?)?),
         (None, "level") => {
             let measure = measure_from(11, &row.get::<_, String>(11)?)?;
@@ -181,7 +190,7 @@ mod tests {
         Entry {
             device: DeviceId::new("hall-button"),
             at: at(millis),
-            change: Change::Press(press),
+            change: Change::Press(press, None),
             cause: Cause::Device,
         }
     }
@@ -264,6 +273,10 @@ mod tests {
                 })),
                 ..pressed(9_000, Press::Long)
             },
+            Entry {
+                change: Change::Press(Press::Long, ButtonName::new("Off").ok()),
+                ..pressed(9_500, Press::Long)
+            },
         ];
         let history = SqliteDevices::open(&path).unwrap().history();
         for entry in entries.clone() {
@@ -274,7 +287,7 @@ mod tests {
         let history = SqliteDevices::open(&path).unwrap().history();
         let latest = history.latest(&everything(20)).unwrap();
         let ids: Vec<_> = latest.iter().map(|(id, _)| *id).collect();
-        assert_eq!(ids, [12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1]);
+        assert_eq!(ids, [13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1]);
         let mut newest_first = entries.to_vec();
         newest_first.reverse();
         assert_eq!(kept(&history, &everything(20)), newest_first);

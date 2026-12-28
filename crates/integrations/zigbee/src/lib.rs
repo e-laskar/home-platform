@@ -28,6 +28,12 @@ enum Kind {
         setpoint: &'static str,
     },
     Button,
+    /// A switch with several buttons, by the names its actions give them, such as `on`.
+    Switch {
+        buttons: Vec<String>,
+        /// The button being held, which repeats its action until it is released.
+        held: Option<String>,
+    },
     Contact,
     Motion {
         property: &'static str,
@@ -53,7 +59,7 @@ impl Kind {
             Self::Plug => "plug",
             Self::Cover { .. } => "cover",
             Self::Thermostat { .. } => "thermostat",
-            Self::Button => "button",
+            Self::Button | Self::Switch { .. } => "button",
             Self::Contact => "contact",
             Self::Motion { .. } => "motion",
             Self::Climate => "climate",
@@ -130,6 +136,7 @@ impl Translator {
                 device.told(&payload)
             }
             Kind::Button => device.acted(&payload),
+            Kind::Switch { .. } => device.switched(&payload),
             Kind::Contact => device.sensed(&payload["contact"], "closed", "open"),
             Kind::Motion { property } => device.sensed(&payload[property], "motion", "no_motion"),
             Kind::Climate => Vec::new(),
@@ -265,6 +272,11 @@ impl Translator {
                 (None, Kind::Contact | Kind::Motion { .. }) => {
                     known_at_once.push(device.announced(json!({ "kind": kind, "reading": null })));
                 }
+                (None, Kind::Switch { buttons, .. }) => {
+                    let buttons: Vec<_> = buttons.iter().map(|name| capitalized(name)).collect();
+                    let announced = json!({ "kind": kind, "buttons": buttons });
+                    known_at_once.push(device.announced(announced));
+                }
                 _ => known_at_once.push(device.announced(json!({ "kind": kind }))),
             }
             self.devices.push(device);
@@ -391,6 +403,33 @@ impl Device {
         )]
     }
 
+    /// A short press counts once released, so that a long one does not start as a short one.
+    fn switched(&mut self, payload: &Value) -> Vec<Said> {
+        let Kind::Switch { buttons, held } = &mut self.kind else {
+            return Vec::new();
+        };
+        let Some((button, happened)) = payload["action"]
+            .as_str()
+            .and_then(|action| action.split_once('_'))
+            .filter(|(button, _)| buttons.iter().any(|known| known == button))
+        else {
+            return Vec::new();
+        };
+        held.take_if(|held| happened != "hold" || held != button);
+        let press = match happened {
+            "press_release" => "short",
+            "hold" if held.is_none() => {
+                *held = Some(button.to_owned());
+                "long"
+            }
+            _ => return Vec::new(),
+        };
+        vec![Said::Home(json!({
+            "type": "pressed", "device": self.ieee_address,
+            "button": capitalized(button), "press": press
+        }))]
+    }
+
     fn sensed(&self, told: &Value, when_true: &str, when_false: &str) -> Vec<Said> {
         let Some(told) = told.as_bool() else {
             return Vec::new();
@@ -449,7 +488,13 @@ fn usable(device: &Value) -> Option<(String, String, Kind, Vec<Measured>)> {
     }) {
         Kind::Plug
     } else if named(&device["definition"]["exposes"], "action") {
-        Kind::Button
+        match buttons_of(exposes) {
+            buttons if buttons.is_empty() => Kind::Button,
+            buttons => Kind::Switch {
+                buttons,
+                held: None,
+            },
+        }
     } else if named(&device["definition"]["exposes"], "contact") {
         Kind::Contact
     } else if let Some(property) = ["occupancy", "presence"]
@@ -465,6 +510,29 @@ fn usable(device: &Value) -> Option<(String, String, Kind, Vec<Measured>)> {
     let ieee_address = device["ieee_address"].as_str()?.to_owned();
     let name = device["friendly_name"].as_str()?.to_owned();
     Some((ieee_address, name, kind, measures))
+}
+
+/// The buttons of a switch that tells, for each, when it is released and when it is held.
+fn buttons_of(exposes: &[Value]) -> Vec<String> {
+    let actions: Vec<_> = exposes
+        .iter()
+        .filter(|expose| expose["name"] == "action")
+        .filter_map(|expose| expose["values"].as_array())
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    actions
+        .iter()
+        .filter_map(|action| action.strip_suffix("_press_release"))
+        .filter(|button| actions.contains(&format!("{button}_hold").as_str()))
+        .map(str::to_owned)
+        .collect()
+}
+
+fn capitalized(name: &str) -> String {
+    let mut letters = name.chars();
+    let first = letters.next().map(|first| first.to_ascii_uppercase());
+    first.into_iter().chain(letters).collect()
 }
 
 /// The warmest and coolest color temperatures of a light, in kelvins, from its `color_temp`

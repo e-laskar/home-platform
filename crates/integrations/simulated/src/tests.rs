@@ -40,7 +40,9 @@ fn hello_with(kitchen: Value, living_room: Value, others: (bool, u8, f64)) -> Va
           "levels": { "battery": null } },
         { "id": "bedroom", "name": "Bedroom", "kind": "climate",
           "levels": { "temperature": null, "humidity": null } },
-        { "id": "hall-button", "name": "Hall button", "kind": "button" }
+        { "id": "hall-button", "name": "Hall button", "kind": "button" },
+        { "id": "hall-switch", "name": "Hall switch", "kind": "button",
+          "buttons": ["On", "Up", "Down", "Off"] }
     ]})
 }
 
@@ -220,6 +222,44 @@ fn the_button_reports_each_press() {
             pressed("double"),
             done(3),
             pressed("long")
+        ]
+    );
+}
+
+#[test]
+fn the_switch_reports_which_button_was_pressed() {
+    let folder = TempDir::new().unwrap();
+    let act = |id, action| simulate(id, "hall-switch", action);
+
+    let heard = said(
+        &folder,
+        &[
+            act(
+                1,
+                json!({ "type": "press", "button": "Off", "press": "long" }),
+            ),
+            act(
+                2,
+                json!({ "type": "press", "button": "Left", "press": "long" }),
+            ),
+            act(3, json!({ "type": "press", "press": "short" })),
+            act(
+                4,
+                json!({ "type": "sense", "button": "On", "press": "short" }),
+            ),
+        ],
+    );
+
+    let pressed =
+        json!({ "type": "pressed", "device": "hall-switch", "button": "Off", "press": "long" });
+    assert_eq!(
+        heard[1..],
+        [
+            done(1),
+            pressed,
+            failed(2, "hall-switch cannot simulate press"),
+            failed(3, "hall-switch cannot simulate press"),
+            failed(4, "hall-switch cannot simulate sense"),
         ]
     );
 }

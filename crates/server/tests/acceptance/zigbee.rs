@@ -62,6 +62,21 @@ pub fn button(name: &str) -> (String, Value, Value) {
     (name.to_owned(), exposes, json!({}))
 }
 
+pub fn hue_dimmer_switch(name: &str) -> (String, Value, Value) {
+    let actions: Vec<_> = ["on", "up", "down", "off"]
+        .iter()
+        .flat_map(|button| {
+            ["press", "press_release", "hold", "hold_release"]
+                .map(|happens| format!("{button}_{happens}"))
+        })
+        .collect();
+    let exposes = json!([
+        { "type": "numeric", "name": "battery", "property": "battery" },
+        { "type": "enum", "name": "action", "property": "action", "values": actions }
+    ]);
+    (name.to_owned(), exposes, json!({}))
+}
+
 pub fn sensor(name: &str, reports: &str) -> (String, Value, Value) {
     let exposes = json!([
         { "type": "numeric", "name": "battery", "property": "battery" },

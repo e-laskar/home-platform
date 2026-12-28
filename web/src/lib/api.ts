@@ -60,7 +60,9 @@ export type Button = {
 	id: string;
 	name: string;
 	kind: 'button';
-	lastPress: { press: Press; at: number } | null;
+	/** The names of its buttons, if it has several. */
+	buttons?: string[];
+	lastPress: { press: Press; button?: string; at: number } | null;
 };
 
 export type Reading = 'open' | 'closed' | 'motion' | 'no_motion';
@@ -74,7 +76,7 @@ export type Sensor = {
 
 export type SunEvent = 'sunrise' | 'sunset';
 export type Trigger =
-	| { type: 'press'; device: string; press: Press }
+	| { type: 'press'; device: string; button?: string; press: Press }
 	| { type: 'sensor'; device: string; reading: Reading }
 	| { type: 'lasting'; device: string; reading: Reading; minutes: number }
 	| { type: 'level'; device: string; measure: Measure; crossing: Crossing; threshold: number }
@@ -123,7 +125,7 @@ export type Change =
 	| { type: 'plug'; on: boolean }
 	| { type: 'cover'; open: boolean; position: number | null }
 	| { type: 'thermostat'; target: number }
-	| { type: 'press'; press: Press }
+	| { type: 'press'; press: Press; button?: string }
 	| { type: 'reading'; reading: Reading }
 	| { type: 'level'; measure: Measure; value: number };
 export type Cause = { type: 'dashboard' } | { type: 'device' } | { type: 'automation'; id: number; name: string };
@@ -186,9 +188,9 @@ export async function moveDevice(id: string, room: string | null): Promise<void>
 	await send('PUT', path, { room }, 'The move failed');
 }
 
-export async function pressButton(id: string, press: Press): Promise<void> {
+export async function pressButton(id: string, press: Press, button?: string): Promise<void> {
 	const path = `/api/simulator/${encodeURIComponent(id)}`;
-	await send('POST', path, { type: 'press', press }, 'The press failed');
+	await send('POST', path, { type: 'press', press, button }, 'The press failed');
 }
 
 export async function addAutomation(automation: Automation): Promise<SavedAutomation> {

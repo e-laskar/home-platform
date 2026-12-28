@@ -181,6 +181,8 @@ async fn it_lists_devices_and_serves_the_dashboard() {
                 "levels": { "battery": null }
             },
             { "id": "hall-button", "name": "Hall button", "kind": "button", "lastPress": null },
+            { "id": "hall-switch", "name": "Hall switch", "kind": "button", "lastPress": null,
+              "buttons": ["On", "Up", "Down", "Off"] },
             {
                 "id": "hallway", "name": "Hallway", "kind": "motion", "lastReading": null,
                 "levels": { "battery": null }

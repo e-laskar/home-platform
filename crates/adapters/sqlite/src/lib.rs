@@ -16,8 +16,8 @@ pub use scenes::SqliteScenes;
 
 use application::ports::{DeviceRepository, StorageFailed};
 use domain::{
-    Device, DeviceId, Kind, Level, Levels, Measure, Measured, Press, Pressed, Reading, Sense,
-    Sensed, State,
+    ButtonName, Device, DeviceId, Kind, Level, Levels, Measure, Measured, Press, Pressed, Reading,
+    Sense, Sensed, State,
 };
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params, types::Type};
 use settings::{Places, SettingColumns, setting_from};
@@ -32,7 +32,7 @@ use std::{
 /// The version of the schema this version of the home makes and reads.
 pub const SCHEMA_VERSION: u32 = SCHEMA_CHANGES.len() as u32;
 
-const SCHEMA_CHANGES: [&str; 17] = [
+const SCHEMA_CHANGES: [&str; 18] = [
     "CREATE TABLE devices (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -207,10 +207,20 @@ const SCHEMA_CHANGES: [&str; 17] = [
     ALTER TABLE history ADD COLUMN coolest INTEGER;
     ALTER TABLE automations ADD COLUMN kelvin INTEGER;
     ALTER TABLE scene_steps ADD COLUMN kelvin INTEGER;",
+    "CREATE TABLE buttons (
+        device TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        PRIMARY KEY (device, position)
+    ) STRICT;
+    ALTER TABLE devices ADD COLUMN pressed_button TEXT;
+    ALTER TABLE automation_triggers ADD COLUMN pressed_button TEXT;
+    ALTER TABLE history ADD COLUMN pressed_button TEXT;",
 ];
 
 const COLUMNS: &str = "id, name, is_on, brightness, reported_at_ms, kind, last_press, reading,
-                       is_open, position, target, room, kelvin, warmest, coolest";
+                       is_open, position, target, room, kelvin, warmest, coolest,
+                       pressed_button";
 const PLACES: Places = Places {
     is_on: 2,
     brightness: 3,
@@ -288,12 +298,14 @@ impl DeviceRepository for SqliteDevices {
         let query = format!("SELECT {COLUMNS} FROM devices ORDER BY id");
         let mut statement = connection.prepare(&query).map_err(failed)?;
         let mut levels = levels_of(&connection, None).map_err(failed)?;
+        let mut buttons = buttons_of(&connection, None).map_err(failed)?;
         let devices = statement.query_map([], device_from).map_err(failed)?;
         devices
             .map(|device| {
                 let device = device?;
                 let levels = levels.remove(device.id()).unwrap_or_default();
-                Ok(device.with_levels(levels))
+                let buttons = buttons.remove(device.id()).unwrap_or_default();
+                Ok(device.with_levels(levels).with_buttons(buttons))
             })
             .collect::<Result<_, _>>()
             .map_err(failed)
@@ -307,8 +319,11 @@ impl DeviceRepository for SqliteDevices {
             return Ok(None);
         };
         let mut levels = levels_of(&connection, Some(id)).map_err(failed)?;
+        let mut buttons = buttons_of(&connection, Some(id)).map_err(failed)?;
         Ok(Some(
-            device.with_levels(levels.remove(id).unwrap_or_default()),
+            device
+                .with_levels(levels.remove(id).unwrap_or_default())
+                .with_buttons(buttons.remove(id).unwrap_or_default()),
         ))
     }
 
@@ -317,14 +332,19 @@ impl DeviceRepository for SqliteDevices {
             kind,
             ..SettingColumns::default()
         };
-        let (setting, reported_at, last_press, reading) = match device.kind() {
+        let kind = device.kind();
+        let pressed_button = match &kind {
+            Kind::Button(Some(pressed)) => pressed.which.as_ref().map(ButtonName::as_str),
+            _ => None,
+        };
+        let (setting, reported_at, last_press, reading) = match &kind {
             Kind::Controlled(State { value, reported_at }) => {
-                (value.into(), Some(reported_at), None, None)
+                ((*value).into(), Some(*reported_at), None, None)
             }
             Kind::Button(last_press) => (
                 of_kind("button"),
-                last_press.map(|pressed| pressed.at),
-                last_press.map(|pressed| press_name(pressed.press)),
+                last_press.as_ref().map(|pressed| pressed.at),
+                last_press.as_ref().map(|pressed| press_name(pressed.press)),
                 None,
             ),
             Kind::Sensor { sense, last } => (
@@ -345,8 +365,8 @@ impl DeviceRepository for SqliteDevices {
             .execute(
                 "INSERT INTO devices (id, name, is_on, brightness, reported_at_ms, kind, last_press,
                                       reading, is_open, position, target, room, kelvin,
-                                      warmest, coolest)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+                                      warmest, coolest, pressed_button)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
                  ON CONFLICT (id) DO UPDATE SET
                      name = excluded.name,
                      is_on = excluded.is_on,
@@ -361,7 +381,8 @@ impl DeviceRepository for SqliteDevices {
                      room = excluded.room,
                      kelvin = excluded.kelvin,
                      warmest = excluded.warmest,
-                     coolest = excluded.coolest",
+                     coolest = excluded.coolest,
+                     pressed_button = excluded.pressed_button",
                 params![
                     device.id().as_str(),
                     device.name(),
@@ -377,11 +398,13 @@ impl DeviceRepository for SqliteDevices {
                     device.room(),
                     setting.kelvin,
                     setting.warmest,
-                    setting.coolest
+                    setting.coolest,
+                    pressed_button
                 ],
             )
             .map_err(failed)?;
         save_levels(&transaction, &device).map_err(failed)?;
+        save_buttons(&transaction, &device).map_err(failed)?;
         transaction.commit().map_err(failed)
     }
 }
@@ -404,6 +427,51 @@ fn save_levels(connection: &Connection, device: &Device) -> rusqlite::Result<()>
         )?;
     }
     Ok(())
+}
+
+fn save_buttons(connection: &Connection, device: &Device) -> rusqlite::Result<()> {
+    let id = device.id().as_str();
+    connection.execute("DELETE FROM buttons WHERE device = ?1", [id])?;
+    for (position, name) in device.buttons().iter().enumerate() {
+        connection.execute(
+            "INSERT INTO buttons (device, position, name) VALUES (?1, ?2, ?3)",
+            params![id, position as i64, name.as_str()],
+        )?;
+    }
+    Ok(())
+}
+
+fn buttons_of(
+    connection: &Connection,
+    device: Option<&DeviceId>,
+) -> rusqlite::Result<HashMap<DeviceId, Vec<ButtonName>>> {
+    let mut statement = connection.prepare(
+        "SELECT device, name FROM buttons WHERE ?1 IS NULL OR device = ?1
+         ORDER BY device, position",
+    )?;
+    let mut rows = statement.query([device.map(DeviceId::as_str)])?;
+    let mut buttons: HashMap<DeviceId, Vec<ButtonName>> = HashMap::new();
+    while let Some(row) = rows.next()? {
+        let device = DeviceId::new(row.get::<_, String>(0)?);
+        let name = button_name_from(1, &row.get::<_, String>(1)?)?;
+        buttons.entry(device).or_default().push(name);
+    }
+    Ok(buttons)
+}
+
+/// The button a press was on, on a switch that has several.
+pub(crate) fn pressed_button_from(
+    row: &Row,
+    column: usize,
+) -> rusqlite::Result<Option<ButtonName>> {
+    let name = row.get::<_, Option<String>>(column)?;
+    name.map(|name| button_name_from(column, &name)).transpose()
+}
+
+fn button_name_from(column: usize, name: &str) -> rusqlite::Result<ButtonName> {
+    ButtonName::new(name).map_err(|invalid| {
+        rusqlite::Error::FromSqlConversionFailure(column, Type::Text, Box::new(invalid))
+    })
 }
 
 fn levels_of(
@@ -505,7 +573,8 @@ fn last_press_from(row: &Row) -> rusqlite::Result<Option<Pressed>> {
     };
     let press = press_from(6, &press)?;
     let at = time_from(4, row.get(4)?)?;
-    Ok(Some(Pressed { press, at }))
+    let which = pressed_button_from(row, 15)?;
+    Ok(Some(Pressed { press, which, at }))
 }
 
 pub(crate) fn press_from(column: usize, name: &str) -> rusqlite::Result<Press> {
@@ -857,7 +926,7 @@ mod tests {
         let path = folder.path().join("home.db");
         drop(database(&folder));
         let newer = Connection::open(&path).unwrap();
-        newer.pragma_update(None, "user_version", 18).unwrap();
+        newer.pragma_update(None, "user_version", 19).unwrap();
         drop(newer);
 
         let Err(StorageFailed(reason)) = SqliteDevices::open(&path) else {
@@ -865,13 +934,17 @@ mod tests {
         };
 
         let expected =
-            "the database comes from a newer version (schema 18, this version knows up to 17)";
+            "the database comes from a newer version (schema 19, this version knows up to 18)";
         assert_eq!(reason, expected);
     }
 
     fn button(id: &str, last_press: Option<Press>) -> Device {
         let at = SystemTime::UNIX_EPOCH + Duration::from_millis(1_797_548_000_456);
-        let last_press = last_press.map(|press| Pressed { press, at });
+        let last_press = last_press.map(|press| Pressed {
+            press,
+            which: None,
+            at,
+        });
         Device::button(DeviceId::new(id), id, last_press)
     }
 
@@ -985,7 +1058,11 @@ mod tests {
         devices
             .lock()
             .execute_batch(
-                "ALTER TABLE devices DROP COLUMN kelvin;
+                "DROP TABLE buttons;
+                 ALTER TABLE devices DROP COLUMN pressed_button;
+                 ALTER TABLE automation_triggers DROP COLUMN pressed_button;
+                 ALTER TABLE history DROP COLUMN pressed_button;
+                 ALTER TABLE devices DROP COLUMN kelvin;
                  ALTER TABLE devices DROP COLUMN warmest;
                  ALTER TABLE devices DROP COLUMN coolest;
                  ALTER TABLE history DROP COLUMN kelvin;
@@ -1143,6 +1220,62 @@ mod tests {
         assert_eq!(kept, Ok(vec![(id, automation)]));
     }
 
+    fn named(name: &str) -> ButtonName {
+        ButtonName::new(name).unwrap()
+    }
+
+    fn switch(pressed: Option<&str>) -> Device {
+        let last_press = pressed.map(|which| Pressed {
+            press: Press::Long,
+            which: Some(named(which)),
+            at: UNIX_EPOCH + Duration::from_secs(1),
+        });
+        Device::button(DeviceId::new("switch"), "Switch", last_press)
+            .with_buttons(["On", "Up", "Down", "Off"].map(named).to_vec())
+    }
+
+    #[test]
+    fn the_buttons_of_a_switch_are_kept_in_order_and_replaced() {
+        let folder = TempDir::new().unwrap();
+        let devices = database(&folder);
+        let id = DeviceId::new("switch");
+        devices.save(switch(None)).unwrap();
+        devices.save(button("hall", None)).unwrap();
+        assert_eq!(devices.find(&id), Ok(Some(switch(None))));
+
+        let changed = switch(Some("On")).with_buttons(vec![named("On")]);
+        devices.save(changed.clone()).unwrap();
+        assert_eq!(database(&folder).find(&id), Ok(Some(changed)));
+
+        let blank = "UPDATE buttons SET name = ' '";
+        devices.lock().execute(blank, []).unwrap();
+        let Err(StorageFailed(reason)) = devices.find(&id) else {
+            panic!("a button without a name cannot be read");
+        };
+        let expected = "Conversion error from type Text at index: 1, \
+                        A name must have between 1 and 40 characters";
+        assert_eq!(reason, expected);
+    }
+
+    #[test]
+    fn an_automation_keeps_the_button_that_starts_it() {
+        let folder = TempDir::new().unwrap();
+        let press = |which| Trigger::Press {
+            button: DeviceId::new("switch"),
+            which,
+            press: Press::Short,
+        };
+        let triggers = vec![press(Some(named("Off"))), press(None)];
+        let automation = on_all(triggers, &["kitchen"], CommandRequest::TurnOff);
+        let id = database(&folder)
+            .automations()
+            .add(automation.clone())
+            .unwrap();
+
+        let kept = database(&folder).automations().all();
+        assert_eq!(kept, Ok(vec![(id, automation)]));
+    }
+
     #[test]
     fn buttons_are_kept_with_their_last_press() {
         let folder = TempDir::new().unwrap();
@@ -1152,6 +1285,7 @@ mod tests {
             button("long", Some(Press::Long)),
             button("never-pressed", None),
             button("short", Some(Press::Short)),
+            switch(Some("Off")),
         ];
         for button in buttons.clone() {
             devices.save(button).unwrap();
@@ -1209,6 +1343,7 @@ mod tests {
 
     fn automation(press: Press, light: &str, command: CommandRequest) -> Automation {
         let trigger = Trigger::Press {
+            which: None,
             button: DeviceId::new("hall-button"),
             press,
         };
@@ -1232,6 +1367,7 @@ mod tests {
 
     fn evening() -> Automation {
         let press = Trigger::Press {
+            which: None,
             button: DeviceId::new("hall-button"),
             press: Press::Double,
         };
