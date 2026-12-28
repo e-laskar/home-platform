@@ -509,16 +509,25 @@ pub fn address_of(broker: &str) -> (String, u16) {
     }
 }
 
+/// The largest message taken from the broker. Zigbee2MQTT tells everything it knows about its
+/// devices at once, hundreds of kilobytes even before one is paired.
+const LARGEST_MESSAGE: usize = 16 * 1024 * 1024;
+
+pub fn connection_to(broker: &str) -> MqttOptions {
+    let (host, port) = address_of(broker);
+    let mut options = MqttOptions::new(format!("home-platform-{}", std::process::id()), host, port);
+    options.set_keep_alive(Duration::from_secs(30));
+    options.set_max_packet_size(LARGEST_MESSAGE, LARGEST_MESSAGE);
+    options
+}
+
 enum Heard {
     Connected,
     Message(String, Vec<u8>),
 }
 
 pub async fn run(broker: &str, base_topic: &str) {
-    let (host, port) = address_of(broker);
-    let mut options = MqttOptions::new(format!("home-platform-{}", std::process::id()), host, port);
-    options.set_keep_alive(Duration::from_secs(30));
-    let (client, mut events) = AsyncClient::new(options, 256);
+    let (client, mut events) = AsyncClient::new(connection_to(broker), 256);
     let (heard, mut hearing) = mpsc::unbounded_channel();
     let broker = broker.to_owned();
     tokio::spawn(async move {

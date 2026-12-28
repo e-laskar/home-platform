@@ -1142,3 +1142,12 @@ fn kelvins_and_mireds_are_turned_into_each_other_to_the_nearest_50_kelvins() {
     assert_eq!(kelvin_of(2000), 1000);
     assert_eq!(mired_of(0), 1_000_000);
 }
+
+#[test]
+fn the_large_messages_of_zigbee2mqtt_are_taken() {
+    let options = connection_to("mqtt://mosquitto:1884");
+
+    assert_eq!(options.broker_address(), ("mosquitto".to_owned(), 1884));
+    assert_eq!(options.keep_alive(), Duration::from_secs(30));
+    assert_eq!(options.max_packet_size(), 16_777_216);
+}
