@@ -926,6 +926,8 @@ test('each command offers the devices that take it', async () => {
 		'Turn on',
 		'Turn off',
 		'Set the brightness',
+		'Brighten',
+		'Dim',
 		'Open',
 		'Close',
 		'Stop',
@@ -936,6 +938,8 @@ test('each command offers the devices that take it', async () => {
 		['turn_on', ['Kitchen', 'Living room', 'Kettle']],
 		['turn_off', ['Kitchen', 'Living room', 'Kettle']],
 		['set_brightness', ['Kitchen', 'Living room']],
+		['brighten', ['Kitchen', 'Living room']],
+		['dim', ['Kitchen', 'Living room']],
 		['open', ['Shutters']],
 		['close', ['Shutters']],
 		['stop', ['Shutters']],
@@ -961,7 +965,9 @@ test('commands of a home with only lights are the ones lights take', async () =>
 	expect([...choose('Command').options].map((option) => option.value)).toEqual([
 		'turn_on',
 		'turn_off',
-		'set_brightness'
+		'set_brightness',
+		'brighten',
+		'dim'
 	]);
 	expect(section().queryByRole('spinbutton')).toBeNull();
 });
@@ -975,7 +981,9 @@ test('a home without lights still offers their commands, so an automation can on
 	expect([...choose('Command').options].map((option) => option.value)).toEqual([
 		'turn_on',
 		'turn_off',
-		'set_brightness'
+		'set_brightness',
+		'brighten',
+		'dim'
 	]);
 });
 
@@ -1050,4 +1058,29 @@ test('a home without scenes offers none to its automations', async () => {
 	await serverShows([]);
 	await fireEvent.click(button('Add an automation'));
 	expect(section().queryByRole('combobox', { name: 'Scene (optional)' })).toBeNull();
+});
+
+test('an automation can brighten or dim a light by a step', async () => {
+	fetchMock.mockImplementation(async () => new Response(JSON.stringify(turnOnKitchen)));
+	render(Dashboard);
+	const dim = { type: 'dim', percent: 15 };
+	await houseShows([doing('living-room', dim)]);
+	expect(section().getByText('When Hall button gets a double press, dim Living room by 15%')).toBeTruthy();
+	await fireEvent.click(button('Edit Night light'));
+	expect(sharedNumber('Step in %').value).toBe('15');
+	expect(sharedNumber('Step in %').min).toBe('1');
+
+	for (const type of ['brighten', 'dim']) {
+		await fireEvent.change(choose('Command'), { target: { value: 'turn_on' } });
+		await fireEvent.change(choose('Command'), { target: { value: type } });
+		expect(sharedNumber('Step in %').min).toBe('1');
+	}
+	expect(sharedNumber('Step in %').value).toBe('15');
+	await fireEvent.change(choose('Command'), { target: { value: 'brighten' } });
+	expect(sharedNumber('Step in %').value).toBe('20');
+	await fireEvent.click(button('Save automation'));
+	expect(sentAutomation().action).toEqual({ devices: ['living-room'], command: { type: 'brighten', percent: 20 } });
+
+	await houseShows([doing('living-room', { type: 'brighten', percent: 20 })]);
+	expect(section().getByText('When Hall button gets a double press, brighten Living room by 20%')).toBeTruthy();
 });

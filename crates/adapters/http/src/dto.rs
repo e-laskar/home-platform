@@ -789,6 +789,12 @@ pub(crate) enum CommandDto {
     SetBrightness {
         percent: i64,
     },
+    Brighten {
+        percent: i64,
+    },
+    Dim {
+        percent: i64,
+    },
     Open,
     Close,
     Stop,
@@ -830,6 +836,8 @@ impl From<CommandDto> for CommandRequest {
             CommandDto::TurnOn => Self::TurnOn,
             CommandDto::TurnOff => Self::TurnOff,
             CommandDto::SetBrightness { percent } => Self::SetBrightness { percent },
+            CommandDto::Brighten { percent } => Self::Brighten { percent },
+            CommandDto::Dim { percent } => Self::Dim { percent },
             CommandDto::Open => Self::Open,
             CommandDto::Close => Self::Close,
             CommandDto::Stop => Self::Stop,
@@ -850,6 +858,8 @@ impl From<CommandRequest> for CommandDto {
             CommandRequest::TurnOn => Self::TurnOn,
             CommandRequest::TurnOff => Self::TurnOff,
             CommandRequest::SetBrightness { percent } => Self::SetBrightness { percent },
+            CommandRequest::Brighten { percent } => Self::Brighten { percent },
+            CommandRequest::Dim { percent } => Self::Dim { percent },
             CommandRequest::Open => Self::Open,
             CommandRequest::Close => Self::Close,
             CommandRequest::Stop => Self::Stop,
@@ -1016,6 +1026,14 @@ mod tests {
             (json!({ "type": "open" }), CommandRequest::Open),
             (json!({ "type": "close" }), CommandRequest::Close),
             (json!({ "type": "stop" }), CommandRequest::Stop),
+            (
+                json!({ "type": "brighten", "percent": 20 }),
+                CommandRequest::Brighten { percent: 20 },
+            ),
+            (
+                json!({ "type": "dim", "percent": 20 }),
+                CommandRequest::Dim { percent: 20 },
+            ),
             (
                 json!({ "type": "set_position", "percent": 40 }),
                 CommandRequest::SetPosition { percent: 40 },

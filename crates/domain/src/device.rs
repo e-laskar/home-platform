@@ -218,6 +218,11 @@ impl Device {
         }))
     }
 
+    /// A light that is off is not brightened or dimmed: that would turn it on.
+    pub fn ignores(&self, request: CommandRequest) -> bool {
+        request.is_a_step() && self.on_off() == Some(OnOff::Off)
+    }
+
     pub fn command_for(&self, request: CommandRequest) -> Result<Command, Refusal> {
         match self.kind {
             Kind::Controlled(state) => state.value.command_for(request),
@@ -679,5 +684,17 @@ mod tests {
     fn a_button_is_named_like_a_device() {
         assert_eq!(ButtonName::new(" On ").unwrap().as_str(), "On");
         assert_eq!(ButtonName::new(" "), Err(InvalidName));
+    }
+
+    #[test]
+    fn a_light_that_is_off_ignores_steps_but_no_other_command() {
+        let step = CommandRequest::Brighten { percent: 20 };
+        let light = |on_off| {
+            let value = dimmed(at(1, on_off), 40);
+            Device::controlled(DeviceId::new("porch"), "Porch", value)
+        };
+        assert!(light(OnOff::Off).ignores(step));
+        assert!(!light(OnOff::On).ignores(step));
+        assert!(!light(OnOff::Off).ignores(CommandRequest::TurnOn));
     }
 }

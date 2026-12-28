@@ -790,6 +790,7 @@ fn spoken(command: &Value, devices: &str) -> String {
         "turn_on" => format!("turn on {devices}"),
         "turn_off" => format!("turn off {devices}"),
         "set_brightness" => format!("set the brightness of {devices} to {}%", command["percent"]),
+        step @ ("brighten" | "dim") => format!("{step} {devices} by {}%", command["percent"]),
         "open" => format!("open {devices}"),
         "close" => format!("close {devices}"),
         "set_position" => format!("move {devices} to {}%", command["percent"]),
@@ -814,6 +815,10 @@ fn command_from(words: &str) -> (&str, Value) {
         (cover, json!({ "type": "open" }))
     } else if let Some(cover) = words.strip_prefix("close ") {
         (cover, json!({ "type": "close" }))
+    } else if let Some((step @ ("brighten" | "dim"), rest)) = words.split_once(' ') {
+        let (light, percent) = rest.split_once(" by ").unwrap();
+        let percent: i64 = percent.trim_end_matches('%').parse().unwrap();
+        (light, json!({ "type": step, "percent": percent }))
     } else if let Some(rest) = words.strip_prefix("move ") {
         let (cover, percent) = rest.split_once(" to ").unwrap();
         let percent: i64 = percent.trim_end_matches('%').parse().unwrap();
@@ -1021,6 +1026,18 @@ async fn open_the_dashboard(world: &mut World) {
 #[when(expr = "I set the brightness of {string} to {int}%")]
 async fn set_brightness(world: &mut World, name: String, percent: i64) {
     let command = json!({ "type": "set_brightness", "percent": percent });
+    world.command(&name, command).await;
+}
+
+#[when(expr = "I brighten {string} by {int}%")]
+async fn brighten(world: &mut World, name: String, percent: i64) {
+    let command = json!({ "type": "brighten", "percent": percent });
+    world.command(&name, command).await;
+}
+
+#[when(expr = "I dim {string} by {int}%")]
+async fn dim(world: &mut World, name: String, percent: i64) {
+    let command = json!({ "type": "dim", "percent": percent });
     world.command(&name, command).await;
 }
 

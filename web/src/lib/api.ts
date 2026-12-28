@@ -137,6 +137,8 @@ export type Command =
 	| { type: 'turn_on' }
 	| { type: 'turn_off' }
 	| { type: 'set_brightness'; percent: number }
+	| { type: 'brighten'; percent: number }
+	| { type: 'dim'; percent: number }
 	| { type: 'open' }
 	| { type: 'close' }
 	| { type: 'stop' }

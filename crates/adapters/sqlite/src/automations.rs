@@ -392,6 +392,14 @@ pub(crate) fn command_columns(command: CommandRequest) -> CommandColumns {
             percent: Some(percent),
             ..named("set_brightness")
         },
+        CommandRequest::Brighten { percent } => CommandColumns {
+            percent: Some(percent),
+            ..named("brighten")
+        },
+        CommandRequest::Dim { percent } => CommandColumns {
+            percent: Some(percent),
+            ..named("dim")
+        },
         CommandRequest::Open => named("open"),
         CommandRequest::Close => named("close"),
         CommandRequest::Stop => named("stop"),
@@ -430,6 +438,12 @@ pub(crate) fn command_from(row: &Row, places: &CommandPlaces) -> rusqlite::Resul
         "turn_on" => Ok(CommandRequest::TurnOn),
         "turn_off" => Ok(CommandRequest::TurnOff),
         "set_brightness" => Ok(CommandRequest::SetBrightness {
+            percent: row.get(percent)?,
+        }),
+        "brighten" => Ok(CommandRequest::Brighten {
+            percent: row.get(percent)?,
+        }),
+        "dim" => Ok(CommandRequest::Dim {
             percent: row.get(percent)?,
         }),
         "open" => Ok(CommandRequest::Open),

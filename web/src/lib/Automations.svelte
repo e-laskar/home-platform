@@ -18,7 +18,7 @@
 		type Trigger,
 		type Weekday
 	} from './api';
-	import { COMMAND_TYPES, COMMANDS, TAKES, WARM_WHITE, commandOf, hasWhiteTones, ordered } from './commands';
+	import { COMMAND_TYPES, COMMANDS, PERCENTS, TAKES, WARM_WHITE, commandOf, hasWhiteTones, ordered } from './commands';
 	import { capitalized, measuredBy, withUnit } from './levels';
 	import { HIGHEST, LOWEST } from './Thermostat.svelte';
 
@@ -95,6 +95,7 @@
 	type Editing = { id?: number; automation?: Automation; only: Only; triggers: TriggerDraft[] };
 	let editing = $state<Editing>();
 	let command = $state() as Command['type'];
+	let percent = $derived(PERCENTS[command]);
 
 	function nameOf(id: string) {
 		return devices.find((device) => device.id === id)?.name ?? id;
@@ -219,8 +220,8 @@
 		return { type, device: button!, button: which, press };
 	}
 
-	function percentOf(type: Command['type'], initial?: Command) {
-		return initial?.type === type && 'percent' in initial ? initial.percent : 100;
+	function percentOf(type: Command['type'], first: number, initial?: Command) {
+		return initial?.type === type && 'percent' in initial ? initial.percent : first;
 	}
 
 	function targetOf(initial?: Command) {
@@ -434,15 +435,15 @@
 					</label>
 				{/each}
 			</fieldset>
-			{#if command === 'set_brightness' || command === 'set_position'}
-				<label for="automation-percent">{command === 'set_brightness' ? 'Brightness' : 'Position'}</label>
+			{#if percent}
+				<label for="automation-percent">{percent.label}</label>
 				<input
 					id="automation-percent"
 					type="number"
 					name="percent"
-					min={command === 'set_brightness' ? 1 : 0}
+					min={percent.min}
 					max="100"
-					value={percentOf(command, editing.automation?.action.command)}
+					value={percentOf(command, percent.first, editing.automation?.action.command)}
 				/>
 			{:else if command === 'set_target'}
 				<label for="automation-target">Temperature</label>

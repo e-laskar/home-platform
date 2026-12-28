@@ -26,13 +26,37 @@ pub enum Command {
 pub enum CommandRequest {
     TurnOn,
     TurnOff,
-    SetBrightness { percent: i64 },
+    SetBrightness {
+        percent: i64,
+    },
+    /// By steps, up to 100%.
+    Brighten {
+        percent: i64,
+    },
+    /// By steps, down to 1%, so it never turns the light off.
+    Dim {
+        percent: i64,
+    },
     Open,
     Close,
     Stop,
-    SetPosition { percent: i64 },
-    SetTarget { tenths: i64 },
-    SetColorTemperature { kelvin: i64, percent: Option<i64> },
+    SetPosition {
+        percent: i64,
+    },
+    SetTarget {
+        tenths: i64,
+    },
+    SetColorTemperature {
+        kelvin: i64,
+        percent: Option<i64>,
+    },
+}
+
+impl CommandRequest {
+    /// Whether what it does depends on the brightness the light has.
+    pub(crate) fn is_a_step(self) -> bool {
+        matches!(self, Self::Brighten { .. } | Self::Dim { .. })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -147,6 +147,24 @@ impl Setting {
                 .map_err(|InvalidBrightness| Refusal::InvalidBrightness(InvalidBrightness)),
             (
                 Self::Light(LightValue {
+                    brightness: Some(actual),
+                    ..
+                }),
+                CommandRequest::Brighten { percent } | CommandRequest::Dim { percent },
+            ) => {
+                let step = Brightness::new(percent).map_err(Refusal::InvalidBrightness)?;
+                let step = i64::from(step.percent());
+                let actual = i64::from(actual.percent());
+                let next = match request {
+                    CommandRequest::Dim { .. } => actual - step,
+                    _ => actual + step,
+                };
+                Brightness::new(next.clamp(1, 100))
+                    .map(Command::SetBrightness)
+                    .map_err(Refusal::InvalidBrightness)
+            }
+            (
+                Self::Light(LightValue {
                     white: Some(white),
                     brightness: dimmable,
                     ..
@@ -391,6 +409,33 @@ mod tests {
                 };
                 assert_eq!(setting.command_for(known.0), expected, "{setting:?}");
             }
+        }
+    }
+
+    #[test]
+    fn a_light_is_brightened_and_dimmed_from_its_brightness_between_1_and_100() {
+        let brighten = |percent| CommandRequest::Brighten { percent };
+        let dim = |percent| CommandRequest::Dim { percent };
+        for (actual, request, expected) in [
+            (40, brighten(20), 60),
+            (90, brighten(20), 100),
+            (40, dim(20), 20),
+            (10, dim(20), 1),
+        ] {
+            let brightness = Brightness::new(expected).unwrap();
+            assert_eq!(
+                light(OnOff::On, Some(actual)).command_for(request),
+                Ok(Command::SetBrightness(brightness))
+            );
+        }
+        for request in [brighten(0), dim(101)] {
+            assert_eq!(
+                light(OnOff::On, Some(40)).command_for(request),
+                Err(Refusal::InvalidBrightness(InvalidBrightness))
+            );
+        }
+        for other in [light(OnOff::On, None), Setting::Plug(OnOff::On)] {
+            assert_eq!(other.command_for(dim(20)), Err(Refusal::NotSupported));
         }
     }
 

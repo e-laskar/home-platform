@@ -805,6 +805,8 @@ mod tests {
             CommandRequest::Open,
             CommandRequest::Close,
             CommandRequest::Stop,
+            CommandRequest::Brighten { percent: 20 },
+            CommandRequest::Dim { percent: 20 },
             CommandRequest::SetPosition { percent: 40 },
             CommandRequest::SetTarget { tenths: 195 },
             CommandRequest::SetColorTemperature {
