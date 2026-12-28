@@ -223,6 +223,9 @@ impl Home {
         let command = device
             .command_for(request)
             .map_err(|refusal| refused(&device, refusal))?;
+        if device.ignores(request) {
+            return Ok(device);
+        }
         let confirmed =
             self.gateway
                 .send(id, command)
