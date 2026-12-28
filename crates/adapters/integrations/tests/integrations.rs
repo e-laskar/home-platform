@@ -782,6 +782,7 @@ async fn a_switch_is_announced_with_its_buttons_and_tells_which_one_was_pressed(
         "switch",
         r#"send({"type": "hello", "devices": [
     {"id": "blank", "name": "Blank", "kind": "button", "buttons": ["On", " "]},
+    {"id": "twice", "name": "Twice", "kind": "button", "buttons": ["On", "Off", "On"]},
     {"id": "hall", "name": "Hall", "kind": "button", "buttons": ["On", "Off"]}]})
 send({"type": "pressed", "device": "hall", "button": " ", "press": "short"})
 send({"type": "pressed", "device": "hall", "button": "Off", "press": "long"})

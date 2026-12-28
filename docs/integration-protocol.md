@@ -23,6 +23,7 @@ The first message of an integration lists its devices, with their actual state:
   {"id":"shutters","name":"Shutters","kind":"cover","state":{"open":true,"position":40}},
   {"id":"heating","name":"Heating","kind":"thermostat","state":{"target":19.5},"levels":{"temperature":18.2}},
   {"id":"gate-button","name":"Gate button","kind":"button"},
+  {"id":"hall-switch","name":"Hall switch","kind":"button","buttons":["On","Up","Down","Off"]},
   {"id":"front-door","name":"Front door","kind":"contact","reading":"closed"},
   {"id":"hallway","name":"Hallway","kind":"motion","reading":null,"levels":{"battery":80}},
   {"id":"bedroom","name":"Bedroom","kind":"climate","levels":{"temperature":21.5,"humidity":null}}
@@ -35,6 +36,7 @@ The first message of an integration lists its devices, with their actual state:
 - `white` is told by a light whose white can go from warm to cool, and left out by the others. `kelvin` is its color temperature, and `warmest` and `coolest` the range it takes, all in kelvins between 1000 and 10000, with `warmest` no higher than `coolest`. The integration tells a `kelvin` within that range.
 - A `cover` is a shutter, a blind or a curtain. `position` goes from 0, closed, to 100, open, and is `null` for a cover that only opens, closes and stops.
 - `target` is the temperature a `thermostat` is set to, in °C, between 5 and 35.
+- `buttons` names the buttons of a switch that has several, each with a name of its own, and is left out by a `button` that has only one.
 - `reading` is what a sensor last reported: `open` or `closed` for a `contact` sensor, `motion` or `no_motion` for a `motion` sensor. It is `null` when the integration does not know it yet, as with a battery sensor that sleeps between reports: the home then keeps the last reading it has. Announcing a reading runs no automation.
 - `levels` lists what a device of any kind measures: `temperature` in °C, between -100 and 100, and `humidity` and `battery` in %, between 0 and 100. A level is `null` when the integration does not know it yet: the home then keeps the last one it has. Levels are kept to the nearest tenth. A `climate` device only measures.
 - The state replaces the one the home kept: the integration knows what the device is doing now.
@@ -80,11 +82,12 @@ When something changes without a command, the integration says so:
 ```json
 {"type":"state","device":"porch","state":{"on":true,"brightness":null}}
 {"type":"pressed","device":"gate-button","press":"short"}
+{"type":"pressed","device":"hall-switch","button":"Off","press":"long"}
 {"type":"sensed","device":"front-door","reading":"open"}
 {"type":"measured","device":"bedroom","levels":{"temperature":22.5}}
 ```
 
-`press` is `short`, `double` or `long`. A press runs the automations it triggers. So does a reading, but only when it is not the one the home already has. A level runs an automation when it crosses its threshold, so the first level ever told runs none. It then runs none again until the level has moved back past the threshold by 1 °C, or 2%.
+`press` is `short`, `double` or `long`. `button` tells which button was pressed on a switch announced with several, and a press that names none, or one the switch does not have, is refused and logged. A press runs the automations it triggers. So does a reading, but only when it is not the one the home already has. A level runs an automation when it crosses its threshold, so the first level ever told runs none. It then runs none again until the level has moved back past the threshold by 1 °C, or 2%.
 
 `measured` tells one or more of the levels the device was announced with. If one of them is out of range, the whole message is ignored. The history keeps a level once it is 1 °C, or 5%, away from the last one it kept.
 

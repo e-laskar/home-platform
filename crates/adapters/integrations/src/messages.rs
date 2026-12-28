@@ -298,7 +298,10 @@ fn announcement(device: Value) -> Result<Announcement, String> {
             let buttons = buttons
                 .iter()
                 .map(|name| button_name(name).map_err(|_| device.to_string()))
-                .collect::<Result<_, _>>()?;
+                .collect::<Result<Vec<_>, _>>()?;
+            if (1..buttons.len()).any(|index| buttons[..index].contains(&buttons[index])) {
+                return Err(device.to_string());
+            }
             (id, name, Announced::Button(buttons))
         }
         DeviceDto::Contact { id, name, reading } => (id, name, sensor(Sense::Contact, reading)?),

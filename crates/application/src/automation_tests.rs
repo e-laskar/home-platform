@@ -1233,7 +1233,7 @@ fn a_switch_is_announced_with_its_buttons_and_automations_name_one() {
         fixture.home.announce(announcement).unwrap()
     };
 
-    assert_eq!(announce(&[&on]).buttons(), [on.clone()]);
+    assert_eq!(announce(&[&on]).buttons(), std::slice::from_ref(&on));
     let appeared = events_of(&fixture);
     announce(&[&on]);
     assert_eq!(events_of(&fixture), appeared);
