@@ -3,6 +3,7 @@
 mod access;
 mod backups;
 pub mod ports;
+mod together;
 
 pub use access::{Access, AccessError, Token};
 pub use backups::{BackupFailure, BackupStatus, Backups};
@@ -10,7 +11,7 @@ pub use backups::{BackupFailure, BackupStatus, Backups};
 use domain::{
     Automation, AutomationId, AutomationRefusal, ButtonName, Cause, CommandRequest, Condition,
     Device, DeviceId, Entry, Event, InvalidBrightness, InvalidName, InvalidPosition, InvalidTarget,
-    Kind, Level, LocalMoment, Location, Measure, Moved, Press, Pressed, Reading, Refusal,
+    Kind, Level, LocalMoment, Location, Measure, Moved, OnOff, Press, Pressed, Reading, Refusal,
     Retention, Scene, SceneId, SceneRefusal, SceneStep, Sense, Sensed, Setting, State, Trigger,
     WhiteTones, checked_name,
 };
@@ -25,6 +26,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::SystemTime,
 };
+use together::together;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Announcement {
@@ -72,6 +74,7 @@ pub enum Error {
     UnknownDevice(DeviceId),
     UnknownAutomation(AutomationId),
     UnknownScene(SceneId),
+    NoLightIn { room: String },
     SceneInUse { automation: String },
     TwiceInScene { name: String },
     EmptyScene,
@@ -109,6 +112,7 @@ impl fmt::Display for Error {
             Self::UnknownDevice(id) => write!(f, "Unknown device {}", id.as_str()),
             Self::UnknownAutomation(id) => write!(f, "Unknown automation {}", id.value()),
             Self::UnknownScene(id) => write!(f, "Unknown scene {}", id.value()),
+            Self::NoLightIn { room } => write!(f, "There is no light in {room}"),
             Self::SceneInUse { automation } => {
                 write!(f, "The automation {automation} uses this scene")
             }
@@ -248,6 +252,29 @@ impl Home {
         let mut device = self.find(id)?;
         let event = device.move_to(room).map_err(Error::InvalidName)?;
         self.save_and_publish(device, event, Cause::Dashboard)
+    }
+
+    /// Turns every light of a room on or off, at the same time. Its plugs are left as they are:
+    /// one of them may power a fridge.
+    pub async fn light_room(&self, room: &str, on_off: OnOff, cause: &Cause) -> Vec<Error> {
+        let mut lights = match self.devices() {
+            Ok(devices) => devices,
+            Err(failure) => return vec![failure],
+        };
+        lights.retain(|device| device.room() == Some(room) && device.is_a_light());
+        if lights.is_empty() {
+            let room = room.to_owned();
+            return vec![Error::NoLightIn { room }];
+        }
+        let request = match on_off {
+            OnOff::On => CommandRequest::TurnOn,
+            OnOff::Off => CommandRequest::TurnOff,
+        };
+        let sent = lights
+            .iter()
+            .map(|light| self.send_command(light.id(), request, cause.clone()));
+        let results = together(sent).await;
+        results.into_iter().filter_map(Result::err).collect()
     }
 
     /// Records a value reported by a device, whatever caused the change.

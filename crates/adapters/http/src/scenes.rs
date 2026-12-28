@@ -63,7 +63,7 @@ pub(crate) async fn apply_scene(State(api): State<Api>, Path(id): Path<u64>) -> 
     outcome(&applied.await)
 }
 
-fn outcome(failures: &[Error]) -> Response {
+pub(crate) fn outcome(failures: &[Error]) -> Response {
     let Some(first) = failures.first() else {
         return StatusCode::NO_CONTENT.into_response();
     };

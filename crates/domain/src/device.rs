@@ -237,6 +237,10 @@ impl Device {
         }
     }
 
+    pub fn is_a_light(&self) -> bool {
+        matches!(&self.kind, Kind::Controlled(state) if matches!(state.value, Setting::Light(_)))
+    }
+
     /// Records what a device reported. Returns an event only if the value changed.
     pub fn record(&mut self, told: State) -> Result<Option<Event>, Refusal> {
         let Kind::Controlled(state) = &mut self.kind else {
@@ -311,6 +315,17 @@ mod tests {
 
     fn kitchen() -> Device {
         Device::controlled(DeviceId::new("kitchen"), "Kitchen", at(0, OnOff::Off))
+    }
+
+    #[test]
+    fn a_plug_or_a_button_is_not_a_light() {
+        let plugged = State {
+            value: Setting::Plug(OnOff::On),
+            reported_at: SystemTime::UNIX_EPOCH,
+        };
+        assert!(kitchen().is_a_light());
+        assert!(!Device::controlled(DeviceId::new("fridge"), "Fridge", plugged).is_a_light());
+        assert!(!Device::button(DeviceId::new("hall"), "Hall", None).is_a_light());
     }
 
     #[test]

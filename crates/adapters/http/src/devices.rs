@@ -66,9 +66,10 @@ pub(crate) async fn move_device(
 
 pub(crate) fn status_of(error: &Error) -> StatusCode {
     match error {
-        Error::UnknownDevice(_) | Error::UnknownAutomation(_) | Error::UnknownScene(_) => {
-            StatusCode::NOT_FOUND
-        }
+        Error::UnknownDevice(_)
+        | Error::UnknownAutomation(_)
+        | Error::UnknownScene(_)
+        | Error::NoLightIn { .. } => StatusCode::NOT_FOUND,
         Error::NotSupported { .. }
         | Error::NotAButton { .. }
         | Error::SeveralButtons { .. }

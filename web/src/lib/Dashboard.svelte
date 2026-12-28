@@ -10,6 +10,7 @@
 	import History from './History.svelte';
 	import Light from './Light.svelte';
 	import Place from './Place.svelte';
+	import RoomLights from './RoomLights.svelte';
 	import Scenes from './Scenes.svelte';
 	import Sensor from './Sensor.svelte';
 	import Thermostat from './Thermostat.svelte';
@@ -117,7 +118,13 @@
 		{#each groupsOf(rooms, home.devices) as { room, devices } (room)}
 			<section class="room" aria-label={room ?? (rooms.length ? 'Other devices' : 'Devices')}>
 				{#if rooms.length}
-					<h2>{room ?? 'Other devices'}</h2>
+					{@const lights = devices.filter((device) => device.kind === 'light')}
+					<div class="room-header">
+						<h2>{room ?? 'Other devices'}</h2>
+						{#if room && lights.length}
+							<RoomLights {room} {lights} {connected} onerror={(message) => (error = message)} />
+						{/if}
+					</div>
 				{/if}
 				<ul class="devices">
 					{#each devices as device (device.id)}
@@ -220,6 +227,14 @@
 	.room {
 		display: grid;
 		gap: 0.75rem;
+	}
+	.room-header {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem 1rem;
+		min-height: 2rem;
 	}
 	.devices {
 		display: grid;

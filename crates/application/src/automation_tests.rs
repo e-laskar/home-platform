@@ -1,3 +1,4 @@
+mod room_tests;
 mod scene_tests;
 
 use super::*;
