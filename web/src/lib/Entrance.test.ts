@@ -127,15 +127,41 @@ test('the button waits for the answer, so a password is not sent twice', async (
 	expect(button('Log in').disabled).toBe(true);
 });
 
-test('a server that cannot be reached is told, and asked again', async () => {
+test('a home that cannot be reached is told, without any device, and opens once it answers', async () => {
 	fetchMock.mockRejectedValueOnce(new TypeError('offline'));
 	render(Entrance);
+	await vi.advanceTimersByTimeAsync(0);
 
-	expect((await alert()).textContent).toBe('The server cannot be reached');
+	expect(screen.getByRole('alert').textContent).toBe('The home cannot be reached');
+	expect(screen.getByText('Trying again…')).toBeTruthy();
+	expect(FakeSocket.all).toEqual([]);
+	fetchMock.mockResolvedValueOnce(new Response('bad gateway', { status: 502 }));
+	await vi.advanceTimersByTimeAsync(2000);
+	expect(screen.getByRole('alert').textContent).toBe('The home cannot be reached');
+	expect(fetchMock).toHaveBeenCalledTimes(2);
+
 	fetchMock.mockResolvedValueOnce(access(true, false));
-	await fireEvent.click(button('Try again'));
-	await vi.waitFor(() => screen.getByRole('heading', { name: 'Log in' }));
+	await vi.advanceTimersByTimeAsync(1999);
+	expect(fetchMock).toHaveBeenCalledTimes(2);
+	await vi.advanceTimersByTimeAsync(1);
+	expect(screen.getByRole('heading', { name: 'Log in' })).toBeTruthy();
 	expect(screen.queryByRole('alert')).toBeNull();
+	await vi.advanceTimersByTimeAsync(60_000);
+	expect(fetchMock).toHaveBeenCalledTimes(3);
+});
+
+test('a closed page stops asking for the home', async () => {
+	fetchMock.mockRejectedValueOnce(new TypeError('offline'));
+	const waiting = render(Entrance);
+	await vi.advanceTimersByTimeAsync(0);
+	waiting.unmount();
+	await vi.advanceTimersByTimeAsync(60_000);
+	expect(fetchMock).toHaveBeenCalledTimes(1);
+
+	fetchMock.mockRejectedValueOnce(new TypeError('offline'));
+	render(Entrance).unmount();
+	await vi.advanceTimersByTimeAsync(60_000);
+	expect(fetchMock).toHaveBeenCalledTimes(2);
 });
 
 test('logging out goes back to an empty login, without what went wrong before', async () => {

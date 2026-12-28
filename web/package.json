@@ -11,7 +11,7 @@
 		"dev": "vite dev",
 		"build": "vite build",
 		"prepare": "svelte-kit sync",
-		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
+		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --fail-on-warnings && tsc --noEmit -p src/service-worker",
 		"test": "vitest run",
 		"mutants": "stryker run"
 	},

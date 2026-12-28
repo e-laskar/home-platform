@@ -9,15 +9,27 @@
 	let again = $state('');
 	let waiting = $state(false);
 
+	const RETRY_MS = 2000;
+	let retry: ReturnType<typeof setTimeout> | undefined;
+	let closed = false;
+
 	async function open() {
 		try {
 			access = await loadAccess();
+			error = '';
 		} catch (failure) {
 			error = (failure as Error).message;
+			if (!closed) retry = setTimeout(open, RETRY_MS);
 		}
 	}
 
-	onMount(open);
+	onMount(() => {
+		open();
+		return () => {
+			closed = true;
+			clearTimeout(retry);
+		};
+	});
 
 	async function enter(event: SubmitEvent, known: Access) {
 		event.preventDefault();
@@ -42,11 +54,6 @@
 		password = '';
 		error = '';
 		access = { password: true, loggedIn: false };
-	}
-
-	function retry() {
-		error = '';
-		open();
 	}
 </script>
 
@@ -87,7 +94,7 @@
 			{#if error}
 				<p class="notice error" role="alert">{error}</p>
 				{#if !access}
-					<button type="button" onclick={retry}>Try again</button>
+					<p class="muted">Trying again…</p>
 				{/if}
 			{/if}
 		</div>
@@ -98,7 +105,7 @@
 	main {
 		display: grid;
 		place-items: center;
-		min-height: 100vh;
+		min-height: 100dvh;
 		padding: 1.25rem;
 		box-sizing: border-box;
 	}

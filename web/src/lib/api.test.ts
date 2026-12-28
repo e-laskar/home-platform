@@ -86,7 +86,7 @@ describe('sending a command', () => {
 		fetchMock.mockRejectedValue(new TypeError('network'));
 
 		await expect(sendCommand('kitchen', { type: 'turn_on' })).rejects.toThrow(
-			new Error('The server cannot be reached')
+			new Error('The home cannot be reached')
 		);
 	});
 });
@@ -118,7 +118,7 @@ describe('renaming a device', () => {
 		fetchMock.mockRejectedValue(new TypeError('network'));
 
 		await expect(renameDevice('kitchen', 'Pantry')).rejects.toThrow(
-			new Error('The server cannot be reached')
+			new Error('The home cannot be reached')
 		);
 	});
 });
@@ -149,7 +149,7 @@ describe('pressing a simulated button', () => {
 		fetchMock.mockRejectedValue(new TypeError('network'));
 
 		await expect(pressButton('hall-button', 'long')).rejects.toThrow(
-			new Error('The server cannot be reached')
+			new Error('The home cannot be reached')
 		);
 	});
 });
@@ -210,10 +210,15 @@ describe('managing automations', () => {
 });
 
 describe('following the home', () => {
+	const stops: (() => void)[] = [];
+	afterEach(() => stops.splice(0).forEach((stop) => stop()));
+
 	function follow() {
 		const onHome = vi.fn();
 		const onConnected = vi.fn();
-		return { onHome, onConnected, stop: followHome(onHome, onConnected) };
+		const stop = followHome(onHome, onConnected);
+		stops.push(stop);
+		return { onHome, onConnected, stop };
 	}
 
 	test.each([
@@ -255,6 +260,70 @@ describe('following the home', () => {
 		FakeSocket.latest.onclose!({ reason: 'Storage failed: disk is full' });
 
 		expect(onConnected).toHaveBeenCalledExactlyOnceWith(false, 'Storage failed: disk is full');
+	});
+
+	test('gives up on a connection that shows nothing after five seconds', () => {
+		const { onConnected } = follow();
+		vi.advanceTimersByTime(4999);
+		expect(onConnected).not.toHaveBeenCalled();
+		vi.advanceTimersByTime(1);
+		expect(onConnected).toHaveBeenCalledExactlyOnceWith(false, '');
+		vi.advanceTimersByTime(1000);
+		expect(FakeSocket.all).toHaveLength(2);
+
+		FakeSocket.latest.onmessage!({ data: '{}' });
+		vi.advanceTimersByTime(60_000);
+		expect(FakeSocket.all).toHaveLength(2);
+		expect(onConnected).toHaveBeenLastCalledWith(true, '');
+	});
+
+	test('a new connection has five seconds of its own', () => {
+		const { onConnected } = follow();
+		vi.advanceTimersByTime(4000);
+		window.dispatchEvent(new Event('online'));
+		vi.advanceTimersByTime(4999);
+		expect(onConnected).not.toHaveBeenCalled();
+		vi.advanceTimersByTime(1);
+		expect(onConnected).toHaveBeenCalledOnce();
+	});
+
+	test('a connection lost at once is not given up on again', () => {
+		const { onConnected } = follow();
+		vi.advanceTimersByTime(4500);
+		FakeSocket.latest.onclose!({ reason: '' });
+		vi.advanceTimersByTime(600);
+		expect(onConnected).toHaveBeenCalledOnce();
+	});
+
+	test.each([
+		['the phone wakes up', () => document.dispatchEvent(new Event('visibilitychange'))],
+		['the network is back', () => window.dispatchEvent(new Event('online'))]
+	])('connects again when %s, since the connection may be dead', (_, happens) => {
+		const { onConnected, stop } = follow();
+		const first = FakeSocket.latest;
+		first.onmessage!({ data: '{}' });
+		const close = vi.spyOn(first, 'close');
+		const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+		happens();
+		expect(FakeSocket.all).toHaveLength(1);
+
+		hidden.mockReturnValue(false);
+		happens();
+		expect(close).toHaveBeenCalledOnce();
+		expect(FakeSocket.all).toHaveLength(2);
+		expect(onConnected).toHaveBeenCalledExactlyOnceWith(true, '');
+
+		FakeSocket.latest.onclose!({ reason: '' });
+		happens();
+		expect(FakeSocket.all).toHaveLength(3);
+		vi.advanceTimersByTime(1000);
+		expect(FakeSocket.all).toHaveLength(3);
+
+		stop();
+		happens();
+		vi.advanceTimersByTime(60_000);
+		expect(FakeSocket.all).toHaveLength(3);
+		hidden.mockRestore();
 	});
 
 	test('stopping closes the connection for good', () => {
@@ -312,7 +381,10 @@ describe('the household password', () => {
 
 		await expect(loadAccess()).resolves.toEqual({ password: true, loggedIn: false });
 
-		expect(fetchMock).toHaveBeenCalledExactlyOnceWith('/api/access', { method: 'GET' });
+		expect(fetchMock).toHaveBeenCalledExactlyOnceWith('/api/access', {
+			method: 'GET',
+			signal: expect.any(AbortSignal)
+		});
 	});
 
 	test('sends the password to choose it, to log in, and nothing to log out', async () => {
@@ -335,7 +407,7 @@ describe('the household password', () => {
 	test('fails with a general message when the server gives no reason', async () => {
 		fetchMock.mockImplementation(async () => new Response(null, { status: 500 }));
 
-		await expect(loadAccess()).rejects.toThrow(new Error('Opening the home failed'));
+		await expect(loadAccess()).rejects.toThrow(new Error('The home cannot be reached'));
 		await expect(choosePassword('x')).rejects.toThrow(new Error('Choosing the password failed'));
 		await expect(logIn('x')).rejects.toThrow(new Error('Logging in failed'));
 		await expect(logOut()).rejects.toThrow(new Error('Logging out failed'));

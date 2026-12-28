@@ -147,11 +147,14 @@ export type Command =
 	| { type: 'set_color_temperature'; kelvin: number; percent?: number };
 
 const RETRY_MS = 1000;
+/** How long the home has to answer: away from it, its address may take minutes to fail on its own. */
+const ANSWER_MS = 5000;
+const UNREACHABLE = 'The home cannot be reached';
 
 export type Access = { password: boolean; loggedIn: boolean };
 
 export async function loadAccess(): Promise<Access> {
-	const response = await send('GET', '/api/access', undefined, 'Opening the home failed');
+	const response = await send('GET', '/api/access', undefined, UNREACHABLE, AbortSignal.timeout(ANSWER_MS));
 	return response.json();
 }
 
@@ -243,16 +246,22 @@ export async function loadHistory(device?: string, before?: number): Promise<His
 	return (await response.json()).entries;
 }
 
-async function send(method: string, path: string, body: object | undefined, failed: string): Promise<Response> {
+async function send(
+	method: string,
+	path: string,
+	body: object | undefined,
+	failed: string,
+	signal?: AbortSignal
+): Promise<Response> {
 	let response: Response;
 	try {
 		const init =
 			body === undefined
-				? { method }
+				? { method, signal }
 				: { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) };
 		response = await fetch(path, init);
 	} catch {
-		throw new Error('The server cannot be reached');
+		throw new Error(UNREACHABLE);
 	}
 	if (!response.ok) {
 		// Stryker disable next-line ArrowFunction: `?.` below treats null and undefined alike.
@@ -272,25 +281,43 @@ export function followHome(
 ): () => void {
 	let socket: WebSocket;
 	let retry: ReturnType<typeof setTimeout> | undefined;
+	let late: ReturnType<typeof setTimeout> | undefined;
 	let stopped = false;
 
 	function connect() {
 		const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
 		socket = new WebSocket(`${scheme}://${location.host}/api/live`);
+		clearTimeout(late);
+		late = setTimeout(() => socket.close(), ANSWER_MS);
 		socket.onmessage = (message) => {
+			clearTimeout(late);
 			onConnected(true, '');
 			onHome(JSON.parse(message.data));
 		};
 		socket.onclose = (event) => {
+			clearTimeout(late);
 			if (stopped) return;
 			onConnected(false, event.reason);
 			retry = setTimeout(connect, RETRY_MS);
 		};
 	}
 
+	/** A phone that slept, or changed network, may hold a connection that is dead without knowing it. */
+	function reconnect() {
+		if (document.hidden) return;
+		clearTimeout(retry);
+		socket.onclose = null;
+		socket.close();
+		connect();
+	}
+
 	connect();
+	document.addEventListener('visibilitychange', reconnect);
+	window.addEventListener('online', reconnect);
 	return () => {
 		stopped = true;
+		document.removeEventListener('visibilitychange', reconnect);
+		window.removeEventListener('online', reconnect);
 		clearTimeout(retry);
 		socket.close();
 	};
