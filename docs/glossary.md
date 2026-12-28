@@ -23,6 +23,7 @@ Code, scenarios and the dashboard use these words with exactly these meanings.
 | **Action** | A command an automation sends to one or more devices that take it, such as "turn on Kitchen and Living room" or "set Heating to 19.5 °C", a scene it applies, an alert, or several of these |
 | **Scene** | A named set of commands, one per device at most, applied at once from the dashboard or by an automation, such as "Evening": set Living room to 40% at 2700 K, turn off Kitchen |
 | **Alert** | A message an automation sends to the phones of the home, such as "Close the door" |
+| **Weather** | What it is like outside where the home is, now and for the next days, as a service on the internet tells it. The temperatures inside are levels |
 | **History** | What happened to the devices: a light that changed or a button that got a press, with when and its cause. Kept for 30 days unless set otherwise |
 | **Cause** | What made a device change: the dashboard, an automation (kept with its name at that time), or the device itself, such as a switch on the wall |
 | **Integration** | A program of its own that brings devices to the home and translates for them, such as simulated lights or a Zigbee stick. It speaks [the integration protocol](integration-protocol.md) |

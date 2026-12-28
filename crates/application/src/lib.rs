@@ -13,18 +13,18 @@ use domain::{
     Device, DeviceId, Entry, Event, InvalidBrightness, InvalidName, InvalidPosition, InvalidTarget,
     Kind, Level, LocalMoment, Location, Measure, Moved, OnOff, Press, Pressed, Reading, Refusal,
     Retention, Scene, SceneId, SceneRefusal, SceneStep, Sense, Sensed, Setting, State, Trigger,
-    WhiteTones, checked_name,
+    Weather, WhiteTones, checked_name,
 };
 use ports::{
     AlertFailed, Alerts, AutomationRepository, Calendar, Clock, DeviceGateway, DeviceRepository,
     EventPublisher, History, HistoryQuery, NoResponse, PlaceRepository, SceneRepository,
-    StorageFailed,
+    StorageFailed, WeatherFailed, WeatherService,
 };
 use std::{
     collections::BTreeMap,
     fmt,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 use together::together;
 
@@ -96,6 +96,9 @@ pub enum Error {
     NoAlerts,
     AlertFailed(String),
     BackupFailed(String),
+    NoWeather,
+    WeatherNeedsPlace,
+    WeatherFailed(String),
     DidNotRespond { name: String },
     StorageFailed(StorageFailed),
 }
@@ -145,6 +148,9 @@ impl fmt::Display for Error {
             Self::NoAlerts => f.write_str("Set HOME_PLATFORM_ALERTS to send alerts"),
             Self::AlertFailed(reason) => write!(f, "The alert was not sent: {reason}"),
             Self::BackupFailed(reason) => write!(f, "The backup failed: {reason}"),
+            Self::NoWeather => f.write_str("Set HOME_PLATFORM_WEATHER to know the weather"),
+            Self::WeatherNeedsPlace => f.write_str("Set where the home is to know its weather"),
+            Self::WeatherFailed(reason) => write!(f, "The weather is not known: {reason}"),
             Self::DidNotRespond { name } => write!(f, "{name} did not respond"),
             Self::StorageFailed(failure) => failure.fmt(f),
         }
@@ -152,6 +158,15 @@ impl fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+/// How long a weather is shown before the service is asked again, which updates it as often.
+const WEATHER_LASTS: Duration = Duration::from_secs(15 * 60);
+
+struct KnownWeather {
+    place: Place,
+    asked_at: SystemTime,
+    weather: Weather,
+}
 
 /// The application's use cases, called by driving adapters.
 pub struct Home {
@@ -166,6 +181,8 @@ pub struct Home {
     calendar: Arc<dyn Calendar>,
     alerts: Option<Arc<dyn Alerts>>,
     backups: Option<Backups>,
+    weather: Option<Arc<dyn WeatherService>>,
+    known_weather: Mutex<Option<KnownWeather>>,
     /// Keeps find + save + publish atomic, so events follow state order.
     recording: Mutex<()>,
 }
@@ -190,12 +207,47 @@ impl Home {
             calendar,
             alerts: None,
             backups: None,
+            weather: None,
+            known_weather: Mutex::new(None),
             recording: Mutex::new(()),
         }
     }
 
     pub fn with_alerts(self, alerts: Option<Arc<dyn Alerts>>) -> Self {
         Self { alerts, ..self }
+    }
+
+    pub fn with_weather(self, weather: Option<Arc<dyn WeatherService>>) -> Self {
+        Self { weather, ..self }
+    }
+
+    /// The weather where the home is, asked again only once the last one is old.
+    pub async fn weather(&self) -> Result<Weather, Error> {
+        let service = self.weather.as_ref().ok_or(Error::NoWeather)?;
+        let place = self.place.get()?.ok_or(Error::WeatherNeedsPlace)?;
+        let now = self.clock.now();
+        if let Some(known) = &*self.lock_known_weather()
+            && known.place == place
+            && now
+                .duration_since(known.asked_at)
+                .is_ok_and(|age| age < WEATHER_LASTS)
+        {
+            return Ok(known.weather.clone());
+        }
+        let told = service.weather_at(&place).await;
+        let weather = told.map_err(|WeatherFailed(reason)| Error::WeatherFailed(reason))?;
+        *self.lock_known_weather() = Some(KnownWeather {
+            place,
+            asked_at: now,
+            weather: weather.clone(),
+        });
+        Ok(weather)
+    }
+
+    fn lock_known_weather(&self) -> MutexGuard<'_, Option<KnownWeather>> {
+        self.known_weather
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn can_send_alerts(&self) -> bool {

@@ -16,6 +16,7 @@ mod sensor;
 mod setting;
 mod sun;
 mod time;
+mod weather;
 
 pub use access::{InvalidPassword, Password, SESSION_LIFETIME, session_is_open};
 pub use automation::{
@@ -42,3 +43,4 @@ pub use sun::{
     InvalidLocation, InvalidOffset, Location, SunEvent, SunOffset, sun_time_in_utc_minutes,
 };
 pub use time::{Date, InvalidDate, InvalidTime, LocalMoment, TimeOfDay, Weekday};
+pub use weather::{Conditions, DayForecast, Sky, Weather};

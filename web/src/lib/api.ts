@@ -146,6 +146,19 @@ export type Command =
 	| { type: 'set_target'; target: number }
 	| { type: 'set_color_temperature'; kelvin: number; percent?: number };
 
+export type Sky = 'clear' | 'partly_cloudy' | 'cloudy' | 'fog' | 'rain' | 'snow' | 'storm';
+/** Temperatures are in °C, the humidity and the chance of rain in %, and the wind in km/h. */
+export type Weather = {
+	temperature: number;
+	feelsLike: number;
+	humidity: number;
+	wind: number;
+	sky: Sky;
+	isDay: boolean;
+	/** Today and the next days, with dates as YYYY-MM-DD. */
+	days: { date: string; sky: Sky; lowest: number; highest: number; rain: number | null }[];
+};
+
 const RETRY_MS = 1000;
 /** How long the home has to answer: away from it, its address may take minutes to fail on its own. */
 const ANSWER_MS = 5000;
@@ -239,6 +252,11 @@ export async function applyScene(id: number): Promise<void> {
 
 export async function sendTestAlert(): Promise<void> {
 	await send('POST', '/api/alerts/test', undefined, 'Sending the test alert failed');
+}
+
+export async function loadWeather(): Promise<Weather> {
+	const response = await send('GET', '/api/weather', undefined, 'Loading the weather failed');
+	return response.json();
 }
 
 export async function loadHistory(device?: string, before?: number): Promise<HistoryEntry[]> {
