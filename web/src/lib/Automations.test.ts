@@ -1081,6 +1081,11 @@ test('an automation can brighten or dim a light by a step', async () => {
 	await fireEvent.click(button('Save automation'));
 	expect(sentAutomation().action).toEqual({ devices: ['living-room'], command: { type: 'brighten', percent: 20 } });
 
+	await houseShows([doing('living-room', dim)]);
+	await fireEvent.click(button('Edit Night light'));
+	await fireEvent.click(button('Save automation'));
+	expect(sentAutomation().action).toEqual({ devices: ['living-room'], command: dim });
+
 	await houseShows([doing('living-room', { type: 'brighten', percent: 20 })]);
 	expect(section().getByText('When Hall button gets a double press, brighten Living room by 20%')).toBeTruthy();
 });
