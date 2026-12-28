@@ -1,29 +1,16 @@
 <script lang="ts">
-	import { loadWeather, type Home, type Sky, type Weather } from './api';
-	import { withUnit } from './levels';
+	import { loadWeather, type Place, type Weather } from './api';
+	import { degrees, hoursLeft, scaleOf, shortDay, skyIcon, skyName } from './forecast';
+	import TemperatureChart from './TemperatureChart.svelte';
 
-	let { home }: { home: Home } = $props();
+	let { place }: { place: Place | null } = $props();
 
 	const REFRESH_MS = 15 * 60_000;
-	const SKIES: Record<Sky, { icon: string; name: string }> = {
-		clear: { icon: '☀️', name: 'Clear sky' },
-		partly_cloudy: { icon: '⛅', name: 'Partly cloudy' },
-		cloudy: { icon: '☁️', name: 'Cloudy' },
-		fog: { icon: '🌫️', name: 'Fog' },
-		rain: { icon: '🌧️', name: 'Rain' },
-		snow: { icon: '🌨️', name: 'Snow' },
-		storm: { icon: '⛈️', name: 'Thunderstorm' }
-	};
 
 	let weather = $state<Weather>();
 	let unknown = $state('');
 
-	let place = $derived(home.place && `${home.place.latitude}, ${home.place.longitude}`);
-	let measuring = $derived(
-		home.devices
-			.map(({ id, name, room, levels }) => ({ id, name, room, ...levels }))
-			.filter(({ temperature, humidity }) => temperature !== undefined || humidity !== undefined)
-	);
+	let where = $derived(place && `${place.latitude}, ${place.longitude}`);
 
 	async function load() {
 		try {
@@ -34,92 +21,101 @@
 		}
 	}
 
-	/** Every update of the home makes a new `home`, but only another place has another weather. */
+	/** Every update of the home makes a new `place`, but only another place has another weather. */
 	$effect(() => {
-		void place;
+		void where;
 		load();
 		const refresh = setInterval(load, REFRESH_MS);
 		return () => clearInterval(refresh);
 	});
 
-	function degrees(temperature: number) {
-		return `${Math.round(temperature)}°`;
-	}
-
-	/** A date alone is midnight in UTC, whatever the time zone of the browser. */
-	function dayOf(date: string) {
-		return new Date(date).toLocaleDateString('en', { weekday: 'long', timeZone: 'UTC' });
-	}
-
-	function reported(value: number | null, unit: string) {
-		return value === null ? 'not reported yet' : `${value}${unit}`;
+	function chance(rain: number | null) {
+		return rain === null ? '' : `💧 ${rain}%`;
 	}
 </script>
 
-<div class="weather">
+{#snippet fact(name: string, value: string)}
+	<div><dt>{name}</dt><dd>{value}</dd></div>
+{/snippet}
+
+{#if unknown}
+	<p class="notice" role="status">{unknown}</p>
+{/if}
+{#if weather}
+	{@const scale = scaleOf(weather.days.flatMap(({ lowest, highest }) => [lowest, highest]))}
 	<section class="panel" aria-labelledby="outside-title">
-		<h2 id="outside-title">Outside</h2>
-		{#if unknown}
-			<p class="notice" role="status">{unknown}</p>
-		{/if}
-		{#if weather}
-			<div class="now">
-				<span class="icon" aria-hidden="true">
-					{weather.sky === 'clear' && !weather.isDay ? '🌙' : SKIES[weather.sky].icon}
-				</span>
-				<strong>{withUnit('temperature', weather.temperature)}</strong>
-				<span>{SKIES[weather.sky].name}</span>
-			</div>
-			<dl>
-				<div><dt>Feels like</dt><dd>{withUnit('temperature', weather.feelsLike)}</dd></div>
-				<div><dt>Humidity</dt><dd>{weather.humidity}%</dd></div>
-				<div><dt>Wind</dt><dd>{Math.round(weather.wind)} km/h</dd></div>
-			</dl>
-			<ul aria-label="Next days">
-				{#each weather.days as day (day.date)}
-					<li>
-						<span class="day">{dayOf(day.date)}</span>
-						<span class="sky"><span aria-hidden="true">{SKIES[day.sky].icon}</span> {SKIES[day.sky].name}</span>
-						<span class="rain muted">{day.rain === null ? '' : `${day.rain}% rain`}</span>
-						<span class="range">{degrees(day.lowest)} to {degrees(day.highest)}</span>
-					</li>
-				{/each}
-			</ul>
-			<p class="source muted">Weather data by <a href="https://open-meteo.com/">Open-Meteo.com</a></p>
-		{:else if !unknown}
-			<p class="muted">Loading the weather…</p>
-		{/if}
+		<h2 id="outside-title">Outside now</h2>
+		<div class="now">
+			<span class="icon" aria-hidden="true">{skyIcon(weather.sky, weather.isDay)}</span>
+			<strong>{weather.temperature} °C</strong>
+			<span>{skyName(weather.sky)}</span>
+		</div>
+		<dl>
+			{@render fact('Feels like', `${weather.feelsLike} °C`)}
+			{@render fact('Humidity', `${weather.humidity}%`)}
+			{@render fact('Wind', `${Math.round(weather.wind)} km/h`)}
+			{@render fact('Gusts', `${Math.round(weather.gusts)} km/h`)}
+		</dl>
 	</section>
 
-	<section class="panel" aria-labelledby="inside-title">
-		<h2 id="inside-title">Inside</h2>
-		<ul>
-			{#each measuring as { id, name, room, temperature, humidity } (id)}
-				<li>
-					<span class="day">{name}<span class="muted">{room ? ` · ${room}` : ''}</span></span>
-					{#if temperature !== undefined}
-						<span class="range">{reported(temperature, ' °C')}</span>
-					{/if}
-					{#if humidity !== undefined}
-						<span class="muted">{reported(humidity, '%')} humidity</span>
-					{/if}
-				</li>
-			{:else}
-				<li class="muted">No device measures the temperature yet.</li>
-			{/each}
-		</ul>
+	<section class="panel" aria-label="Temperature this week">
+		<TemperatureChart days={weather.days} now={weather} />
 	</section>
-</div>
+
+	<section class="panel" aria-labelledby="week-title">
+		<h2 id="week-title">The week ahead</h2>
+		<div>
+			{#each weather.days as day, index (day.date)}
+				{@const today = index === 0}
+				<details name="day" open={today}>
+					<summary>
+						<span class="day">{today ? 'Today' : shortDay(day.date)}</span>
+						<span class="sky"><span aria-hidden="true">{skyIcon(day.sky)}</span> <span>{skyName(day.sky)}</span></span>
+						<span class="chance">{chance(day.rainChance)}</span>
+						<span class="low">{degrees(day.lowest)}</span>
+						<span class="range" aria-hidden="true">
+							<span style:left="{scale.percent(day.lowest)}%" style:right="{100 - scale.percent(day.highest)}%"></span>
+						</span>
+						<span class="high">{degrees(day.highest)}</span>
+					</summary>
+					<dl>
+						{@render fact('Rain', `${day.rain} mm`)}
+						{@render fact('Wind', `up to ${Math.round(day.wind)} km/h`)}
+						{@render fact('Gusts', `up to ${Math.round(day.gusts)} km/h`)}
+						{#if day.uv !== null}
+							{@render fact('UV index', String(Math.round(day.uv)))}
+						{/if}
+						{@render fact('Sunrise', day.sunrise)}
+						{@render fact('Sunset', day.sunset)}
+					</dl>
+					<!-- svelte-ignore a11y_no_noninteractive_tabindex: it scrolls, so the keyboard has to reach it. -->
+					<div class="hours" role="region" aria-label="{shortDay(day.date)}, hour by hour" tabindex="0">
+						<ol>
+							{#each today ? hoursLeft(day.hours, weather.at) : day.hours as hour, position (position)}
+								<li>
+									<span class="muted">{hour.at}</span>
+									<span class="icon" role="img" aria-label={skyName(hour.sky)}>{skyIcon(hour.sky, hour.isDay)}</span>
+									<strong>{degrees(hour.temperature)}</strong>
+									<span class="chance">{chance(hour.rainChance)}</span>
+									<span class="muted">{hour.rain} mm</span>
+									<span class="muted">{Math.round(hour.wind)} km/h</span>
+								</li>
+							{/each}
+						</ol>
+					</div>
+				</details>
+			{/each}
+		</div>
+		<p class="source muted">Weather data by <a href="https://open-meteo.com/">Open-Meteo.com</a></p>
+	</section>
+{:else if !unknown}
+	<p class="muted">Loading the weather…</p>
+{/if}
 
 <style>
-	.weather {
-		display: grid;
-		grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
-		align-items: start;
-		gap: 1rem;
-	}
 	section {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: 1rem;
 	}
 	.now {
@@ -151,38 +147,83 @@
 		margin: 0;
 		font-weight: 600;
 	}
-	ul {
+	details {
+		border-top: 1px solid var(--line);
+	}
+	details:first-child {
+		border-top: 0;
+	}
+	details[open] {
+		padding-bottom: 1rem;
+	}
+	summary {
+		display: grid;
+		grid-template-columns: 4.5rem minmax(0, 1fr) 4.5rem 2.5rem minmax(4rem, 1fr) 2.5rem;
+		align-items: center;
+		gap: 0.75rem;
+		padding: 0.75rem 0;
+		cursor: pointer;
+		list-style: none;
+		font-variant-numeric: tabular-nums;
+	}
+	summary::-webkit-details-marker {
+		display: none;
+	}
+	summary:hover .day {
+		text-decoration: underline;
+	}
+	.day,
+	.high {
+		font-weight: 600;
+	}
+	.low {
+		color: var(--muted);
+		text-align: right;
+	}
+	.chance {
+		color: var(--muted);
+		font-size: 0.875rem;
+		white-space: nowrap;
+	}
+	.range {
+		position: relative;
+		height: 0.375rem;
+		border-radius: 999px;
+		background: var(--surface-sunk);
+	}
+	.range span {
+		position: absolute;
+		inset-block: 0;
+		border-radius: 999px;
+		background: var(--accent);
+	}
+	.hours {
+		margin-top: 1rem;
+		overflow-x: auto;
+		border-radius: var(--radius-small);
+		background: var(--surface-sunk);
+	}
+	ol {
+		display: flex;
+		width: max-content;
 		margin: 0;
-		padding: 0;
+		padding: 0.75rem 0.5rem;
 		list-style: none;
 	}
 	li {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: baseline;
-		gap: 0.125rem 1rem;
-		padding: 0.625rem 0;
-		border-top: 1px solid var(--line);
-	}
-	li:first-child {
-		border-top: 0;
-	}
-	.day {
-		flex: 1 1 7rem;
-		font-weight: 600;
-	}
-	.sky {
-		flex: 1 1 8rem;
-	}
-	.rain {
-		min-width: 5rem;
-		text-align: right;
-	}
-	.range {
-		min-width: 5rem;
-		text-align: right;
+		display: grid;
+		justify-items: center;
+		gap: 0.25rem;
+		min-width: 4.25rem;
+		font-size: 0.8125rem;
 		font-variant-numeric: tabular-nums;
-		font-weight: 600;
+	}
+	li .icon {
+		font-size: 1.375rem;
+		line-height: 1.2;
+	}
+	li strong {
+		font-size: 1rem;
 	}
 	.source {
 		margin: 0;
@@ -191,9 +232,17 @@
 	.source a {
 		color: inherit;
 	}
-	@media (max-width: 48rem) {
-		.weather {
-			grid-template-columns: minmax(0, 1fr);
+	@media (max-width: 36rem) {
+		summary {
+			grid-template-columns: 3.5rem 1.5rem 3.5rem 2rem minmax(0, 1fr) 2rem;
+			gap: 0.5rem;
+		}
+		.sky span + span {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
 		}
 	}
 </style>

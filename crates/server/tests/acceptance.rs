@@ -1971,12 +1971,21 @@ async fn weather_service(world: &mut World, answer: (u16, Value)) {
 async fn weather_service_tells(world: &mut World, temperature: f64) {
     let told = json!({
         "current": {
-            "temperature_2m": temperature, "apparent_temperature": 2.9,
-            "relative_humidity_2m": 79, "weather_code": 61, "wind_speed_10m": 18.7, "is_day": 1
+            "time": "2026-12-28T12:15", "temperature_2m": temperature,
+            "apparent_temperature": 2.9, "relative_humidity_2m": 79, "weather_code": 61,
+            "wind_speed_10m": 18.7, "wind_gusts_10m": 41.8, "is_day": 1
         },
         "daily": {
             "time": ["2026-12-28"], "weather_code": [61], "temperature_2m_max": [9.3],
-            "temperature_2m_min": [4.3], "precipitation_probability_max": [100]
+            "temperature_2m_min": [4.3], "precipitation_probability_max": [100],
+            "precipitation_sum": [3.3], "wind_speed_10m_max": [21.9],
+            "wind_gusts_10m_max": [45.4], "uv_index_max": [0.7],
+            "sunrise": ["2026-12-28T08:17"], "sunset": ["2026-12-28T15:58"]
+        },
+        "hourly": {
+            "time": ["2026-12-28T12:00"], "temperature_2m": [8.5], "weather_code": [61],
+            "is_day": [1], "precipitation_probability": [80], "precipitation": [1.2],
+            "wind_speed_10m": [14.1]
         }
     });
     weather_service(world, (200, told)).await;
@@ -2000,6 +2009,7 @@ async fn it_rains(world: &mut World, temperature: f64) {
     assert_eq!(weather["temperature"], temperature);
     assert_eq!(weather["sky"], "rain");
     assert_eq!(weather["days"][0]["highest"], 9.3);
+    assert_eq!(weather["days"][0]["hours"][0]["temperature"], 8.5);
 }
 
 #[then("I am told the weather is not known")]

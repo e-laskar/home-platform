@@ -14,10 +14,12 @@ impl WeatherService for Warming {
         let mut asked = self.asked.lock().unwrap();
         asked.push(place.clone());
         let now = Conditions {
+            at: TimeOfDay::new(12, 0).unwrap(),
             temperature: asked.len() as f64,
             feels_like: 0.0,
             humidity: 80.0,
             wind: 10.0,
+            gusts: 20.0,
             sky: Sky::Clear,
             is_day: true,
         };

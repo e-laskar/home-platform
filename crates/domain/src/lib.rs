@@ -43,4 +43,4 @@ pub use sun::{
     InvalidLocation, InvalidOffset, Location, SunEvent, SunOffset, sun_time_in_utc_minutes,
 };
 pub use time::{Date, InvalidDate, InvalidTime, LocalMoment, TimeOfDay, Weekday};
-pub use weather::{Conditions, DayForecast, Sky, Weather};
+pub use weather::{Conditions, DayForecast, HourForecast, Sky, Weather};

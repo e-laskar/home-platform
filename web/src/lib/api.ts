@@ -147,16 +147,42 @@ export type Command =
 	| { type: 'set_color_temperature'; kelvin: number; percent?: number };
 
 export type Sky = 'clear' | 'partly_cloudy' | 'cloudy' | 'fog' | 'rain' | 'snow' | 'storm';
-/** Temperatures are in °C, the humidity and the chance of rain in %, and the wind in km/h. */
+/** Temperatures are in °C, humidity and chances in %, wind in km/h, rain in mm, and times those of the home. */
 export type Weather = {
+	at: string;
 	temperature: number;
 	feelsLike: number;
 	humidity: number;
 	wind: number;
+	gusts: number;
 	sky: Sky;
 	isDay: boolean;
-	/** Today and the next days, with dates as YYYY-MM-DD. */
-	days: { date: string; sky: Sky; lowest: number; highest: number; rain: number | null }[];
+	/** The week that starts today. */
+	days: DayForecast[];
+};
+export type DayForecast = {
+	/** As YYYY-MM-DD. */
+	date: string;
+	sky: Sky;
+	lowest: number;
+	highest: number;
+	rainChance: number | null;
+	rain: number;
+	wind: number;
+	gusts: number;
+	uv: number | null;
+	sunrise: string;
+	sunset: string;
+	hours: HourForecast[];
+};
+export type HourForecast = {
+	at: string;
+	temperature: number;
+	sky: Sky;
+	isDay: boolean;
+	rainChance: number | null;
+	rain: number;
+	wind: number;
 };
 
 const RETRY_MS = 1000;

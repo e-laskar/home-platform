@@ -81,7 +81,7 @@ Away from home, or when the Pi is off, the app says that the home cannot be reac
 
 ## See the weather
 
-The Weather page shows the temperatures inside. For the weather outside, add this line to `.env`, then run `docker compose up -d`:
+For the temperature and the weather outside on the Weather page, add this line to `.env`, then run `docker compose up -d`:
 
 ```bash
 HOME_PLATFORM_WEATHER=https://api.open-meteo.com

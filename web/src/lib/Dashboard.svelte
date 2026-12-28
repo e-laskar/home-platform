@@ -116,7 +116,7 @@
 		{#if page === 'history'}
 			<History {home} onerror={(message) => (error = message)} />
 		{:else if page === 'weather'}
-			<Weather {home} />
+			<Weather place={home.place} />
 		{:else}
 		{@const rooms = roomsOf(home.devices)}
 		<datalist id="rooms">
