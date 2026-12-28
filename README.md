@@ -99,7 +99,7 @@ If the change truly makes no difference, ignore it with a comment that says why.
 
 Stryker uses four workers, because more can overload a small machine and make tests time out, which counts as caught.
 Rust builds go to the temporary folder. If `/tmp` is small, set `TMPDIR` to a folder on disk.
-CI mutates the changed Rust lines of each pull request, all Rust code on `main`, and the whole dashboard every time.
+CI mutates the changed Rust lines, and what changed in the dashboard since the results it last kept. Every mutant is tried again each Monday, since a change can also weaken the tests of code it does not touch. The image is published without waiting for mutants, which each pull request has already caught for its own lines.
 
 ## Structure
 

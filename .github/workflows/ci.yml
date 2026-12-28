@@ -3,10 +3,50 @@ on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    # Every mutant, on Mondays at 03:17 UTC.
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  # A new push to a pull request replaces the run of the one before.
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 jobs:
+  # What a push or pull request changes decides which jobs run. The weekly run only mutates, but everything.
+  changes:
+    runs-on: ubuntu-24.04
+    outputs:
+      code: ${{ steps.changes.outputs.code }}
+      rust: ${{ steps.changes.outputs.rust }}
+      web: ${{ steps.changes.outputs.web }}
+      base: ${{ steps.changes.outputs.base }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: changes
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          case "$GITHUB_EVENT_NAME" in
+            pull_request) base=$(git merge-base "origin/$GITHUB_BASE_REF" HEAD) ;;
+            push) base=$BEFORE ;;
+            *) printf 'code=false\nrust=true\nweb=true\nbase=\n' >> "$GITHUB_OUTPUT"; exit 0 ;;
+          esac
+          git diff --name-only "$base" HEAD > "$RUNNER_TEMP/files"
+          cat "$RUNNER_TEMP/files"
+          touches() { grep -qE "$1" "$RUNNER_TEMP/files" && echo true || echo false; }
+          {
+            echo "base=$base"
+            echo "code=$(grep -vqE '^docs/|\.md$' "$RUNNER_TEMP/files" && echo true || echo false)"
+            echo "rust=$(touches '^(crates|features|\.cargo|\.github)/|^Cargo\.')"
+            echo "web=$(touches '^(web|\.github)/')"
+          } | tee -a "$GITHUB_OUTPUT"
   rust:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     strategy:
       matrix:
         # The second runner has the same architecture as a Raspberry Pi 4.
@@ -28,6 +68,8 @@ jobs:
           test "$(cargo tree --locked -p application -e normal --prefix none | cut -d' ' -f1 | sort -u | xargs)" = "application domain"
   mutants:
     name: mutants (${{ matrix.shard }}/8)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -46,13 +88,14 @@ jobs:
         with:
           shared-key: mutants
           save-if: ${{ github.ref == 'refs/heads/main' && matrix.shard == 0 }}
-      - name: Mutate the changed lines of a pull request, or everything on main
+      - name: Mutate the changed lines, or everything once a week
         env:
           CARGO_INCREMENTAL: 1
+          BASE: ${{ needs.changes.outputs.base }}
         run: |
           shard="--shard ${{ matrix.shard }}/8"
-          if [ -n "$GITHUB_BASE_REF" ]; then
-            git diff "origin/$GITHUB_BASE_REF..." > "$RUNNER_TEMP/changes.diff"
+          if [ -n "$BASE" ]; then
+            git diff "$BASE" HEAD > "$RUNNER_TEMP/changes.diff"
             cargo mutants --workspace --in-place $shard --in-diff "$RUNNER_TEMP/changes.diff"
           else
             cargo mutants --workspace --in-place $shard
@@ -63,6 +106,8 @@ jobs:
           name: mutants-${{ matrix.shard }}
           path: mutants.out
   web:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -75,8 +120,28 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm test
-      - run: npm run mutants
       - run: npm run build
+  web-mutants:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+      - run: npm ci
+      # Stryker tells which code and tests changed since the last results, but not the files of the key.
+      - uses: actions/cache@v4
+        with:
+          path: web/reports/incremental.json
+          key: stryker-${{ hashFiles('web/package-lock.json', 'web/*.config.*', 'web/tsconfig.json', 'web/src/lib/testing.ts') }}-${{ github.run_id }}
+          restore-keys: stryker-${{ hashFiles('web/package-lock.json', 'web/*.config.*', 'web/tsconfig.json', 'web/src/lib/testing.ts') }}-
+      - name: Mutate what changed since the last results, or everything once a week
+        run: npm run mutants -- --incremental ${{ needs.changes.outputs.base == '' && '--force' || '' }}
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
@@ -85,6 +150,8 @@ jobs:
           if-no-files-found: ignore
   image:
     name: image (${{ matrix.arch }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     strategy:
       matrix:
         include:
@@ -130,8 +197,9 @@ jobs:
           done
           docker push "$IMAGE:${{ github.sha }}-${{ matrix.arch }}"
   publish:
+    # Mutants are not waited for: the pull request already caught those of its lines.
     if: github.ref == 'refs/heads/main'
-    needs: [rust, mutants, web, image]
+    needs: [rust, web, image]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
