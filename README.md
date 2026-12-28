@@ -60,7 +60,7 @@ Integrations run in a [Landlock](https://landlock.io) sandbox ([ADR 0012](docs/a
 
 `connect` lists the TCP ports it may connect to, on any address, and `read` the paths it may also read. Zigbee's comes with it and allows port 1883.
 
-The sandbox needs Linux 6.7 or later. In Docker, it also needs a libseccomp recent enough to know Landlock, 2.5.2 or later. Ubuntu 20.04's is too old. Without them, integrations are not started, and the logs say why. `HOME_PLATFORM_SANDBOX=off` runs them unsandboxed, at your own risk.
+The sandbox needs Linux 6.7 or later, built with Landlock, which the one of Raspberry Pi OS is not. In Docker, it also needs a libseccomp recent enough to know Landlock, 2.5.2 or later. Ubuntu 20.04's is too old. Without them, integrations are not started, and the logs say why. `HOME_PLATFORM_SANDBOX=off` runs them unsandboxed, at your own risk.
 
 Act on the simulated devices from outside the dashboard, once logged in with the household password:
 
