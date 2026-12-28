@@ -38,8 +38,8 @@ Feature: Switches with several buttons
     And the dashboard lists the automation "when Off of Hall switch gets a long press, turn off Kitchen"
 
   Scenario: A Philips Hue dimmer switch, through Zigbee2MQTT
-    Given Zigbee2MQTT has paired a Hue dimmer switch "Hall switch"
-    When On of "Hall switch" is pressed and released
-    Then the dashboard shows the last press of "Hall switch" as short on On
-    When Off of "Hall switch" is held for 3 seconds
-    Then "Hall switch" got a single long press on Off
+    Given Zigbee2MQTT has paired a Hue dimmer switch "Stairs switch"
+    When On of "Stairs switch" is pressed and released
+    Then the dashboard shows the last press of "Stairs switch" as short on On
+    When Off of "Stairs switch" is held for 3 seconds
+    Then "Stairs switch" got a single long press on Off
