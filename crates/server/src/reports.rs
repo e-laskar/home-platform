@@ -8,12 +8,16 @@ pub(crate) fn hear(home: &Arc<Home>, report: Report) {
     let heard = match report {
         Report::Announced(announcement) => home.announce(announcement).map(drop),
         Report::State(device, value) => home.record_state(&device, value).map(drop),
-        Report::Pressed(button, press) => home.record_press(&button, press).map(|_| {
-            tokio::spawn(run_automations(
-                home.clone(),
-                Trigger::Press { button, press },
-            ));
-        }),
+        Report::Pressed(button, which, press) => {
+            home.record_press(&button, which.clone(), press).map(|_| {
+                let happened = Trigger::Press {
+                    button,
+                    which,
+                    press,
+                };
+                tokio::spawn(run_automations(home.clone(), happened));
+            })
+        }
         Report::Sensed(sensor, reading) => home.record_reading(&sensor, reading).map(|changed| {
             if changed {
                 let happened = Trigger::Sensor { sensor, reading };

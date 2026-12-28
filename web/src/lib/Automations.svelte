@@ -18,7 +18,7 @@
 		type Trigger,
 		type Weekday
 	} from './api';
-	import { COMMAND_TYPES, COMMANDS, TAKES, WARM_WHITE, commandOf, hasWhiteTones, ordered } from './commands';
+	import { COMMAND_TYPES, COMMANDS, PERCENTS, TAKES, WARM_WHITE, commandOf, hasWhiteTones, ordered } from './commands';
 	import { capitalized, measuredBy, withUnit } from './levels';
 	import { HIGHEST, LOWEST } from './Thermostat.svelte';
 
@@ -81,6 +81,7 @@
 	type TriggerDraft = {
 		type: Exclude<Trigger['type'], 'lasting'>;
 		button?: string;
+		which?: string;
 		sensed?: string;
 		minutes: number | null;
 		measured?: string;
@@ -94,13 +95,17 @@
 	type Editing = { id?: number; automation?: Automation; only: Only; triggers: TriggerDraft[] };
 	let editing = $state<Editing>();
 	let command = $state() as Command['type'];
+	let percent = $derived(PERCENTS[command]);
 
 	function nameOf(id: string) {
 		return devices.find((device) => device.id === id)?.name ?? id;
 	}
 
 	function when(trigger: Trigger) {
-		if (trigger.type === 'press') return `when ${nameOf(trigger.device)} gets a ${trigger.press} press`;
+		if (trigger.type === 'press') {
+			const pressed = trigger.button ? `${trigger.button} of ` : '';
+			return `when ${pressed}${nameOf(trigger.device)} gets a ${trigger.press} press`;
+		}
 		if (trigger.type === 'sensor') return `when ${nameOf(trigger.device)} ${HAPPENS[trigger.reading]}`;
 		if (trigger.type === 'lasting') {
 			const unit = trigger.minutes === 1 ? 'minute' : 'minutes';
@@ -170,7 +175,9 @@
 			event: 'sunrise',
 			offsetMinutes: 0
 		};
-		if (trigger?.type === 'press') return { ...draft, button: trigger.device, press: trigger.press };
+		if (trigger?.type === 'press') {
+			return { ...draft, button: trigger.device, which: trigger.button, press: trigger.press };
+		}
 		if (trigger?.type === 'sensor' || trigger?.type === 'lasting') {
 			const minutes = trigger.type === 'lasting' ? trigger.minutes : draft.minutes;
 			return { ...draft, type: 'sensor', sensed: sensedValue(trigger.reading, trigger.device), minutes };
@@ -182,6 +189,18 @@
 		return { ...draft, ...trigger };
 	}
 
+	function buttonsOf(id?: string) {
+		return buttons.find((button) => button.id === id)?.buttons;
+	}
+
+	/** A switch with several buttons tells no double press. */
+	function chooseButton(draft: TriggerDraft, id: string) {
+		const several = buttonsOf(id);
+		draft.button = id;
+		draft.which = several?.[0];
+		if (several && draft.press === 'double') draft.press = 'short';
+	}
+
 	function sensedValue(reading: Reading, device: string) {
 		return JSON.stringify({ device, reading });
 	}
@@ -191,17 +210,18 @@
 	}
 
 	function triggerFrom(draft: TriggerDraft): Trigger {
-		const { type, button, sensed, minutes, measured, crossing, threshold, press, at, event, offsetMinutes } = draft;
+		const { type, button, which, sensed, minutes, measured, crossing, threshold, press, at, event, offsetMinutes } =
+			draft;
 		if (type === 'time') return { type, at };
 		if (type === 'sun') return { type, event, offsetMinutes: Number(offsetMinutes) };
 		if (type === 'sensor' && minutes) return { type: 'lasting', ...JSON.parse(sensed!), minutes };
 		if (type === 'sensor') return { type, ...JSON.parse(sensed!) };
 		if (type === 'level') return { type, ...JSON.parse(measured!), crossing, threshold };
-		return { type, device: button!, press };
+		return { type, device: button!, button: which, press };
 	}
 
-	function percentOf(type: Command['type'], initial?: Command) {
-		return initial?.type === type && 'percent' in initial ? initial.percent : 100;
+	function percentOf(type: Command['type'], first: number, initial?: Command) {
+		return initial?.type === type && 'percent' in initial ? initial.percent : first;
 	}
 
 	function targetOf(initial?: Command) {
@@ -366,16 +386,27 @@
 						<label for="{id}-offset">Minutes after (negative: before)</label>
 						<input id="{id}-offset" type="number" min="-720" max="720" bind:value={trigger.offsetMinutes} />
 					{:else}
+						{@const several = buttonsOf(trigger.button)}
 						<label for="{id}-button">Button</label>
-						<select id="{id}-button" bind:value={trigger.button}>
+						<select id="{id}-button" bind:value={() => trigger.button, (chosen) => chooseButton(trigger, chosen!)}>
 							{#each buttons as button (button.id)}
 								<option value={button.id}>{button.name}</option>
 							{/each}
 						</select>
+						{#if several}
+							<label for="{id}-which">Which button</label>
+							<select id="{id}-which" bind:value={trigger.which}>
+								{#each several as which (which)}
+									<option value={which}>{which}</option>
+								{/each}
+							</select>
+						{/if}
 						<label for="{id}-press">Press</label>
 						<select id="{id}-press" bind:value={trigger.press}>
 							<option value="short">Short press</option>
-							<option value="double">Double press</option>
+							{#if !several}
+								<option value="double">Double press</option>
+							{/if}
 							<option value="long">Long press</option>
 						</select>
 					{/if}
@@ -404,15 +435,15 @@
 					</label>
 				{/each}
 			</fieldset>
-			{#if command === 'set_brightness' || command === 'set_position'}
-				<label for="automation-percent">{command === 'set_brightness' ? 'Brightness' : 'Position'}</label>
+			{#if percent}
+				<label for="automation-percent">{percent.label}</label>
 				<input
 					id="automation-percent"
 					type="number"
 					name="percent"
-					min={command === 'set_brightness' ? 1 : 0}
+					min={percent.min}
 					max="100"
-					value={percentOf(command, editing.automation?.action.command)}
+					value={percentOf(command, percent.first, editing.automation?.action.command)}
 				/>
 			{:else if command === 'set_target'}
 				<label for="automation-target">Temperature</label>

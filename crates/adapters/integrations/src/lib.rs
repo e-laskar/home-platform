@@ -7,7 +7,7 @@ use application::{
     Announcement,
     ports::{BoxFuture, DeviceGateway, NoResponse},
 };
-use domain::{Command, DeviceId, Level, Press, Reading, Setting};
+use domain::{ButtonName, Command, DeviceId, Level, Press, Reading, Setting};
 use messages::{Answer, Incoming, command_json};
 use serde_json::{Value, json};
 use std::{
@@ -33,7 +33,7 @@ use tokio::{
 pub enum Report {
     Announced(Announcement),
     State(DeviceId, Setting),
-    Pressed(DeviceId, Press),
+    Pressed(DeviceId, Option<ButtonName>, Press),
     Sensed(DeviceId, Reading),
     Measured(DeviceId, Vec<Level>),
 }
@@ -276,9 +276,9 @@ impl<R: Fn(Report) + Send + Sync + 'static> Run<R> {
                     (self.report)(Report::State(device, value));
                 }
             }
-            Incoming::Pressed(device, press) => {
+            Incoming::Pressed(device, which, press) => {
                 if self.owns(&device) {
-                    (self.report)(Report::Pressed(device, press));
+                    (self.report)(Report::Pressed(device, which, press));
                 }
             }
             Incoming::Sensed(device, reading) => {

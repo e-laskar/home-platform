@@ -91,3 +91,8 @@ Plugs, covers such as shutters, and thermostats, simulated and through Zigbee2MQ
 ## 14. Color temperature
 
 A light whose white goes from warm to cool shows its color temperature on the dashboard, with a slider over the range it takes, such as 2200 K to 6500 K. Automations and scenes set it too, as in "at 21:00, set Living room to 2200 K" or "set Living room to 40% at 2700 K". The simulated Living room has white tones, and Zigbee lights tell theirs in mireds, turned into kelvins to the nearest 50 K. Done.
+
+## 15. Switches with several buttons
+
+1. A switch such as the Philips Hue dimmer is one device with several buttons, On, Up, Down and Off, and each starts its own automations with a short or a long press, as in "when Off of Hall switch gets a long press, turn off Kitchen". The history and the dashboard tell which button was pressed. Simulated, and through Zigbee2MQTT for the switches that tell when each button is released and held. A short press counts once the button is released, so that a long press never starts as a short one. Done.
+2. Brighten and dim by steps, as in "when Up of Hall switch gets a short press, brighten Living room by 20%", from 1% to 100%. Dimming never turns a light off, and a light that is off stays off. Only automations do it: the dashboard has its slider, and a scene always sets the same thing. Done.

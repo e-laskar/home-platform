@@ -322,7 +322,11 @@ impl World {
             "press" => {
                 let button = name_of(&trigger["device"]);
                 let press = trigger["press"].as_str().unwrap();
-                format!("when {button} gets a {press} press")
+                let of = match trigger["button"].as_str() {
+                    Some(which) => format!("{which} of "),
+                    None => String::new(),
+                };
+                format!("when {of}{button} gets a {press} press")
             }
             "sensor" => {
                 let sensor = name_of(&trigger["device"]);
@@ -611,7 +615,13 @@ impl World {
             .expect("the device of an entry is listed");
         let change = &entry["change"];
         let what = match change["type"].as_str().unwrap() {
-            "press" => format!("{} press", change["press"].as_str().unwrap()),
+            "press" => {
+                let press = change["press"].as_str().unwrap();
+                match change["button"].as_str() {
+                    Some(which) => format!("{press} press on {which}"),
+                    None => format!("{press} press"),
+                }
+            }
             "level" => format!(
                 "{} {}",
                 change["measure"].as_str().unwrap(),
@@ -729,7 +739,12 @@ fn trigger_from(when: &str) -> Value {
     if let Some(rest) = when.strip_prefix("when ") {
         let (button, press) = rest.split_once(" gets a ").unwrap();
         let press = press.strip_suffix(" press").unwrap();
-        return json!({ "type": "press", "device": id(button), "press": press });
+        return match button.split_once(" of ") {
+            Some((which, switch)) => {
+                json!({ "type": "press", "device": id(switch), "button": which, "press": press })
+            }
+            None => json!({ "type": "press", "device": id(button), "press": press }),
+        };
     }
     if let Some(event) = when.strip_prefix("at sun") {
         return json!({ "type": "sun", "event": format!("sun{event}"), "offsetMinutes": 0 });
@@ -775,6 +790,7 @@ fn spoken(command: &Value, devices: &str) -> String {
         "turn_on" => format!("turn on {devices}"),
         "turn_off" => format!("turn off {devices}"),
         "set_brightness" => format!("set the brightness of {devices} to {}%", command["percent"]),
+        step @ ("brighten" | "dim") => format!("{step} {devices} by {}%", command["percent"]),
         "open" => format!("open {devices}"),
         "close" => format!("close {devices}"),
         "set_position" => format!("move {devices} to {}%", command["percent"]),
@@ -799,6 +815,10 @@ fn command_from(words: &str) -> (&str, Value) {
         (cover, json!({ "type": "open" }))
     } else if let Some(cover) = words.strip_prefix("close ") {
         (cover, json!({ "type": "close" }))
+    } else if let Some((step @ ("brighten" | "dim"), rest)) = words.split_once(' ') {
+        let (light, percent) = rest.split_once(" by ").unwrap();
+        let percent: i64 = percent.trim_end_matches('%').parse().unwrap();
+        (light, json!({ "type": step, "percent": percent }))
     } else if let Some(rest) = words.strip_prefix("move ") {
         let (cover, percent) = rest.split_once(" to ").unwrap();
         let percent: i64 = percent.trim_end_matches('%').parse().unwrap();
@@ -1006,6 +1026,18 @@ async fn open_the_dashboard(world: &mut World) {
 #[when(expr = "I set the brightness of {string} to {int}%")]
 async fn set_brightness(world: &mut World, name: String, percent: i64) {
     let command = json!({ "type": "set_brightness", "percent": percent });
+    world.command(&name, command).await;
+}
+
+#[when(expr = "I brighten {string} by {int}%")]
+async fn brighten(world: &mut World, name: String, percent: i64) {
+    let command = json!({ "type": "brighten", "percent": percent });
+    world.command(&name, command).await;
+}
+
+#[when(expr = "I dim {string} by {int}%")]
+async fn dim(world: &mut World, name: String, percent: i64) {
+    let command = json!({ "type": "dim", "percent": percent });
     world.command(&name, command).await;
 }
 
@@ -1444,6 +1476,41 @@ async fn zigbee_paired_white(
     shown_white(world, light, i64::from(percent), i64::from(kelvin)).await;
 }
 
+#[given(expr = "Zigbee2MQTT has paired a Hue dimmer switch {string}")]
+async fn zigbee_paired_hue_switch(world: &mut World, name: String) {
+    let devices = vec![zigbee::hue_dimmer_switch(&name)];
+    world.zigbee = Some(zigbee::FakeZigbee2Mqtt::start(devices, id).await);
+    world.start_server().await;
+    world.open_dashboard().await;
+    while world.listed(&name).is_none() {
+        world.next_update().await;
+    }
+}
+
+#[when(expr = "{word} of {string} is pressed and released")]
+async fn pressed_and_released(world: &mut World, which: String, name: String) {
+    let zigbee = world.zigbee.as_ref().unwrap();
+    let which = which.to_lowercase();
+    for happens in ["press", "press_release"] {
+        zigbee.act(&name, &format!("{which}_{happens}")).await;
+    }
+}
+
+/// The switch says again, about every second, that its button is still held.
+#[when(expr = "{word} of {string} is held for {int} seconds")]
+async fn held(world: &mut World, which: String, name: String, seconds: usize) {
+    let zigbee = world.zigbee.as_ref().unwrap();
+    let which = which.to_lowercase();
+    zigbee.act(&name, &format!("{which}_press")).await;
+    for _ in 0..seconds {
+        zigbee.act(&name, &format!("{which}_hold")).await;
+    }
+    zigbee.act(&name, &format!("{which}_hold_release")).await;
+    // Whatever was said before this press was heard once it is shown.
+    pressed_and_released(world, "Up".to_owned(), name.clone()).await;
+    shown_last_pressed_on(world, name, "short".to_owned(), "Up".to_owned()).await;
+}
+
 #[when(expr = "Zigbee2MQTT reports {string} as off")]
 async fn zigbee_reports_off(world: &mut World, name: String) {
     world
@@ -1580,6 +1647,50 @@ async fn cannot_be_reached(world: &mut World, name: String) {
 async fn gets_a_press(world: &mut World, name: String, press: String) {
     let action = json!({ "type": "press", "press": press });
     world.simulate(&name, action).await;
+}
+
+#[given(expr = "a simulated switch {string} with the buttons On, Up, Down and Off")]
+async fn simulated_switch(world: &mut World, name: String) {
+    world.start_server().await;
+    world.open_dashboard().await;
+    let buttons = &world.device(&name)["buttons"];
+    assert_eq!(buttons, &json!(["On", "Up", "Down", "Off"]));
+}
+
+#[when(expr = "{word} of {string} gets a {word} press")]
+async fn button_of_switch_gets_a_press(
+    world: &mut World,
+    which: String,
+    name: String,
+    press: String,
+) {
+    let action = json!({ "type": "press", "press": press, "button": which });
+    world.simulate(&name, action).await;
+}
+
+#[then(expr = "the dashboard shows the last press of {string} as {word} on {word}")]
+async fn shown_last_pressed_on(world: &mut World, name: String, press: String, which: String) {
+    let shown = |world: &World| {
+        let last = world.last_press(&name);
+        last["press"] == press && last["button"] == which
+    };
+    while !shown(world) {
+        world.next_update().await;
+    }
+}
+
+#[then(expr = "the history shows {string} got a {word} press on {word}")]
+#[then(expr = "{string} got a single {word} press on {word}")]
+async fn history_shows_one_press_on(world: &mut World, name: String, press: String, which: String) {
+    let expected = vec![name.clone(), format!("{press} press on {which}")];
+    let mut told = vec![];
+    let deadline = tokio::time::Instant::now() + PATIENCE;
+    while told.is_empty() && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        told = world.history_shown(Some(&name)).await;
+        told.retain(|entry| entry[..2] == expected);
+    }
+    assert_eq!(told.len(), 1, "{told:?}");
 }
 
 #[then(expr = "the dashboard shows the last press of {string} as {word}")]

@@ -4,8 +4,8 @@ use application::{
     ports::{DeviceGateway, NoResponse},
 };
 use domain::{
-    Brightness, ColorTemperature, Command, CoverValue, DeviceId, Level, LightValue, Measure, OnOff,
-    Position, Press, Reading, Sense, Setting, Target, White, WhiteTones,
+    Brightness, ButtonName, ColorTemperature, Command, CoverValue, DeviceId, Level, LightValue,
+    Measure, OnOff, Position, Press, Reading, Sense, Setting, Target, White, WhiteTones,
 };
 use serde_json::json;
 use std::{collections::BTreeMap, fs, os::unix::fs::PermissionsExt, path::Path, time::Duration};
@@ -108,7 +108,7 @@ fn announced_button(device: &str, name: &str) -> Report {
         levels: BTreeMap::new(),
         id: id(device),
         name: name.into(),
-        kind: Announced::Button,
+        kind: Announced::Button(vec![]),
     })
 }
 
@@ -303,7 +303,10 @@ for message in messages(): pass
         Report::State(id("porch"), value(OnOff::On, None))
     );
     for press in [Press::Short, Press::Double, Press::Long] {
-        assert_eq!(next(&mut reports).await, Report::Pressed(id("gate"), press));
+        assert_eq!(
+            next(&mut reports).await,
+            Report::Pressed(id("gate"), None, press)
+        );
     }
 }
 
@@ -392,7 +395,7 @@ for message in messages(): pass
         announced(
             "gate",
             "Gate",
-            Announced::Button,
+            Announced::Button(vec![]),
             &[(Measure::Battery, Some(battery))],
         ),
         Report::Measured(
@@ -769,4 +772,35 @@ for message in messages():
         )
         .await;
     assert_eq!(dimmed, Ok(white_light(Some(40), 2200, 2200, 6500)));
+}
+
+#[tokio::test]
+async fn a_switch_is_announced_with_its_buttons_and_tells_which_one_was_pressed() {
+    let folder = TempDir::new().unwrap();
+    install(
+        folder.path(),
+        "switch",
+        r#"send({"type": "hello", "devices": [
+    {"id": "blank", "name": "Blank", "kind": "button", "buttons": ["On", " "]},
+    {"id": "twice", "name": "Twice", "kind": "button", "buttons": ["On", "Off", "On"]},
+    {"id": "hall", "name": "Hall", "kind": "button", "buttons": ["On", "Off"]}]})
+send({"type": "pressed", "device": "hall", "button": " ", "press": "short"})
+send({"type": "pressed", "device": "hall", "button": "Off", "press": "long"})
+for message in messages(): pass
+"#,
+    );
+    let named = |name| ButtonName::new(name).unwrap();
+
+    let (_integrations, mut reports) = started(folder.path(), QUICK);
+
+    let Report::Announced(hall) = next(&mut reports).await else {
+        panic!("the switch is announced first");
+    };
+    assert_eq!(hall.id, id("hall"));
+    let buttons = vec![named("On"), named("Off")];
+    assert_eq!(hall.kind, Announced::Button(buttons));
+    assert_eq!(
+        next(&mut reports).await,
+        Report::Pressed(id("hall"), Some(named("Off")), Press::Long)
+    );
 }

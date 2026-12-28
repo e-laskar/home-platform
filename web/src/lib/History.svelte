@@ -47,7 +47,9 @@
 	}
 
 	function what(change: Exclude<Change, { type: 'level' | 'reading' }>) {
-		if (change.type === 'press') return `got ${PRESSES[change.press]}`;
+		if (change.type === 'press') {
+			return `got ${PRESSES[change.press]}${change.button ? ` on ${change.button}` : ''}`;
+		}
 		if (change.type === 'thermostat') return `set to ${change.target} °C`;
 		if (change.type === 'cover') {
 			if (!change.open) return 'closed';

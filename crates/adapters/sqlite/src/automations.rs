@@ -1,11 +1,11 @@
 use crate::{
-    conditions, failed, level_from, lock, measure_from, press_from, press_name, reading_from,
-    reading_name, unknown, unreadable,
+    conditions, failed, level_from, lock, measure_from, press_from, press_name,
+    pressed_button_from, reading_from, reading_name, unknown, unreadable,
 };
 use application::ports::{AutomationRepository, StorageFailed};
 use domain::{
-    Action, AlertText, Automation, AutomationId, CommandRequest, Crossing, DeviceId, InvalidOffset,
-    InvalidTime, Lasting, SceneId, SunEvent, SunOffset, TimeOfDay, Trigger,
+    Action, AlertText, Automation, AutomationId, ButtonName, CommandRequest, Crossing, DeviceId,
+    InvalidOffset, InvalidTime, Lasting, SceneId, SunEvent, SunOffset, TimeOfDay, Trigger,
 };
 use rusqlite::{Connection, Row, params, types::Type};
 use std::collections::HashMap;
@@ -155,8 +155,8 @@ fn save_parts(
             "INSERT INTO automation_triggers (automation, position, kind, button, press,
                                               at_minute, sun_event, offset_minutes,
                                               sensor, reading, measure, crossing, threshold,
-                                              minutes)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                                              minutes, pressed_button)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
             params![
                 automation,
                 position as i64,
@@ -171,7 +171,8 @@ fn save_parts(
                 columns.measure,
                 columns.crossing,
                 columns.threshold,
-                columns.minutes
+                columns.minutes,
+                columns.pressed_button
             ],
         )?;
     }
@@ -187,7 +188,7 @@ fn save_parts(
 fn load_triggers(connection: &Connection) -> rusqlite::Result<HashMap<i64, Vec<Trigger>>> {
     let mut statement = connection.prepare(
         "SELECT automation, kind, button, press, at_minute, sun_event, offset_minutes,
-                sensor, reading, measure, crossing, threshold, minutes
+                sensor, reading, measure, crossing, threshold, minutes, pressed_button
          FROM automation_triggers ORDER BY automation, position",
     )?;
     let mut triggers: HashMap<i64, Vec<Trigger>> = HashMap::new();
@@ -226,14 +227,20 @@ struct TriggerColumns<'a> {
     crossing: Option<&'static str>,
     threshold: Option<i16>,
     minutes: Option<u16>,
+    pressed_button: Option<&'a str>,
 }
 
 impl<'a> TriggerColumns<'a> {
     fn of(trigger: &'a Trigger) -> Self {
         match trigger {
-            Trigger::Press { button, press } => Self {
+            Trigger::Press {
+                button,
+                which,
+                press,
+            } => Self {
                 kind: "press",
                 button: Some(button.as_str()),
+                pressed_button: which.as_ref().map(ButtonName::as_str),
                 press: Some(press_name(*press)),
                 ..Self::default()
             },
@@ -308,6 +315,7 @@ fn trigger_from(row: &Row) -> rusqlite::Result<Trigger> {
     match row.get::<_, String>(1)?.as_str() {
         "press" => Ok(Trigger::Press {
             button: DeviceId::new(row.get::<_, String>(2)?),
+            which: pressed_button_from(row, 13)?,
             press: press_from(3, &row.get::<_, String>(3)?)?,
         }),
         "sensor" => Ok(Trigger::Sensor {
@@ -384,6 +392,14 @@ pub(crate) fn command_columns(command: CommandRequest) -> CommandColumns {
             percent: Some(percent),
             ..named("set_brightness")
         },
+        CommandRequest::Brighten { percent } => CommandColumns {
+            percent: Some(percent),
+            ..named("brighten")
+        },
+        CommandRequest::Dim { percent } => CommandColumns {
+            percent: Some(percent),
+            ..named("dim")
+        },
         CommandRequest::Open => named("open"),
         CommandRequest::Close => named("close"),
         CommandRequest::Stop => named("stop"),
@@ -422,6 +438,12 @@ pub(crate) fn command_from(row: &Row, places: &CommandPlaces) -> rusqlite::Resul
         "turn_on" => Ok(CommandRequest::TurnOn),
         "turn_off" => Ok(CommandRequest::TurnOff),
         "set_brightness" => Ok(CommandRequest::SetBrightness {
+            percent: row.get(percent)?,
+        }),
+        "brighten" => Ok(CommandRequest::Brighten {
+            percent: row.get(percent)?,
+        }),
+        "dim" => Ok(CommandRequest::Dim {
             percent: row.get(percent)?,
         }),
         "open" => Ok(CommandRequest::Open),

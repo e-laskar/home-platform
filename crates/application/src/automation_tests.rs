@@ -295,6 +295,7 @@ fn fixture() -> Fixture {
 fn gets(button: &str, press: Press) -> Trigger {
     Trigger::Press {
         button: DeviceId::new(button),
+        which: None,
         press,
     }
 }
@@ -499,6 +500,7 @@ fn a_press_sends_the_command_to_every_light_of_its_automation_even_when_one_fail
     let fixture = fixture();
     let press = Trigger::Press {
         button: DeviceId::new("hall-button"),
+        which: None,
         press: Press::Long,
     };
     let everything_on = on_all(
@@ -965,7 +967,7 @@ fn each_change_of_a_device_is_kept_with_what_caused_it() {
     fixture.home.record_state(&living_room, off).unwrap();
     fixture
         .home
-        .record_press(&hall_button, Press::Short)
+        .record_press(&hall_button, None, Press::Short)
         .unwrap();
     assert_eq!(
         run(fixture
@@ -987,7 +989,11 @@ fn each_change_of_a_device_is_kept_with_what_caused_it() {
         kept(&fixture, &everything(10)),
         [
             entry("kitchen", Change::Setting(on_at(None)), by_hall_light),
-            entry("hall-button", Change::Press(Press::Short), Cause::Device),
+            entry(
+                "hall-button",
+                Change::Press(Press::Short, None),
+                Cause::Device
+            ),
             entry(
                 "living-room",
                 Change::Setting(living_room_off),
@@ -1033,7 +1039,7 @@ fn the_history_of_one_device_is_asked_only_of_a_device_the_home_knows() {
     let hall_button = DeviceId::new("hall-button");
     fixture
         .home
-        .record_press(&hall_button, Press::Long)
+        .record_press(&hall_button, None, Press::Long)
         .unwrap();
     fixture
         .home
@@ -1048,7 +1054,7 @@ fn the_history_of_one_device_is_asked_only_of_a_device_the_home_knows() {
         kept(&fixture, &of_the_button),
         [entry(
             "hall-button",
-            Change::Press(Press::Long),
+            Change::Press(Press::Long, None),
             Cause::Device
         )]
     );
@@ -1133,7 +1139,7 @@ fn a_device_the_home_does_not_know_is_kept_with_its_announced_name_and_state() {
         levels: BTreeMap::new(),
         id: DeviceId::new("gate-button"),
         name: "Gate button".into(),
-        kind: Announced::Button,
+        kind: Announced::Button(vec![]),
     };
     let gate_button = fixture.home.announce(gate).unwrap();
     assert_eq!(
@@ -1186,7 +1192,7 @@ fn a_known_device_announced_as_it_is_kept_changes_nothing() {
     let hall_button = DeviceId::new("hall-button");
     let pressed = fixture
         .home
-        .record_press(&hall_button, Press::Double)
+        .record_press(&hall_button, None, Press::Double)
         .unwrap();
     let before = events_of(&fixture).len();
 
@@ -1203,13 +1209,75 @@ fn a_known_device_announced_as_it_is_kept_changes_nothing() {
         levels: BTreeMap::new(),
         id: hall_button,
         name: "Doorbell".into(),
-        kind: Announced::Button,
+        kind: Announced::Button(vec![]),
     };
     let announced = fixture.home.announce(button).unwrap();
 
     assert_eq!(announced, pressed);
     assert_eq!(device_named(&fixture, "hall-button"), pressed);
     assert_eq!(events_of(&fixture).len(), before);
+}
+
+#[test]
+fn a_switch_is_announced_with_its_buttons_and_automations_name_one() {
+    let fixture = fixture();
+    let [on, off] = ["On", "Off"].map(|name| ButtonName::new(name).unwrap());
+    let switch = DeviceId::new("hall-switch");
+    let announce = |buttons: &[&ButtonName]| {
+        let announcement = Announcement {
+            levels: BTreeMap::new(),
+            id: switch.clone(),
+            name: "Hall switch".into(),
+            kind: Announced::Button(buttons.iter().map(|&name| name.clone()).collect()),
+        };
+        fixture.home.announce(announcement).unwrap()
+    };
+
+    assert_eq!(announce(&[&on]).buttons(), std::slice::from_ref(&on));
+    let appeared = events_of(&fixture);
+    announce(&[&on]);
+    assert_eq!(events_of(&fixture), appeared);
+    let expected = Device::button(switch.clone(), "Hall switch", None)
+        .with_buttons(vec![on.clone(), off.clone()]);
+    assert_eq!(announce(&[&on, &off]), expected);
+    assert_eq!(device_named(&fixture, "hall-switch"), expected);
+    assert_eq!(events_of(&fixture), [appeared.clone(), appeared].concat());
+
+    let add = |which: Option<ButtonName>| {
+        let mut automation = when(
+            "hall-switch",
+            Press::Short,
+            "kitchen",
+            CommandRequest::TurnOn,
+        );
+        automation.triggers = vec![Trigger::Press {
+            button: switch.clone(),
+            which,
+            press: Press::Short,
+        }];
+        let added = fixture.home.add_automation(automation);
+        added.map(drop).map_err(|error| error.to_string())
+    };
+    assert_eq!(add(Some(off.clone())), Ok(()));
+    assert_eq!(
+        add(None),
+        Err("Hall switch has several buttons: choose one".into())
+    );
+    assert_eq!(
+        add(ButtonName::new("Left").ok()),
+        Err("Hall switch has no button Left".into())
+    );
+
+    let pressed = fixture
+        .home
+        .record_press(&switch, Some(off.clone()), Press::Long)
+        .unwrap();
+    let last = Pressed {
+        press: Press::Long,
+        which: Some(off),
+        at: FixedClock.now(),
+    };
+    assert_eq!(pressed.kind(), Kind::Button(Some(last)));
 }
 
 #[test]
@@ -1224,7 +1292,7 @@ fn a_device_announced_as_another_kind_is_replaced_and_keeps_its_name() {
         levels: BTreeMap::new(),
         id: DeviceId::new("kitchen"),
         name: "Kitchen button".into(),
-        kind: Announced::Button,
+        kind: Announced::Button(vec![]),
     };
     let kitchen = fixture.home.announce(kitchen).unwrap();
 

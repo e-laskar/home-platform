@@ -18,7 +18,8 @@
 	let lastPress = $derived.by(() => {
 		if (!button.lastPress) return 'Never pressed';
 		const [, shown] = presses.find(([press]) => press === button.lastPress!.press)!;
-		return `${shown} press at ${timeOfDay(button.lastPress.at)}`;
+		const on = button.lastPress.button ? ` on ${button.lastPress.button}` : '';
+		return `${shown} press${on} at ${timeOfDay(button.lastPress.at)}`;
 	});
 
 	function timeOfDay(millisSinceEpoch: number) {
@@ -27,10 +28,10 @@
 		return [time.getHours(), time.getMinutes(), time.getSeconds()].map(twoDigits).join(':');
 	}
 
-	async function press(press: Press) {
+	async function press(press: Press, which?: string) {
 		onerror('');
 		try {
-			await pressButton(button.id, press);
+			await pressButton(button.id, press, which);
 		} catch (reason) {
 			onerror((reason as Error).message);
 		}
@@ -41,13 +42,30 @@
 	{#snippet controls()}
 		<span class="state">{lastPress}</span>
 	{/snippet}
-	<div class="presses">
-		{#each presses as [kind, shown] (kind)}
-			<button aria-label="{shown} press on {button.name}" disabled={!connected} onclick={() => press(kind)}>
-				{shown}
-			</button>
+	{#if button.buttons}
+		{#each button.buttons as which (which)}
+			<div class="presses">
+				<span class="which">{which}</span>
+				{#each presses.filter(([kind]) => kind !== 'double') as [kind, shown] (kind)}
+					<button
+						aria-label="{shown} press on {which} of {button.name}"
+						disabled={!connected}
+						onclick={() => press(kind, which)}
+					>
+						{shown}
+					</button>
+				{/each}
+			</div>
 		{/each}
-	</div>
+	{:else}
+		<div class="presses">
+			{#each presses as [kind, shown] (kind)}
+				<button aria-label="{shown} press on {button.name}" disabled={!connected} onclick={() => press(kind)}>
+					{shown}
+				</button>
+			{/each}
+		</div>
+	{/if}
 </DeviceCard>
 
 <style>
@@ -60,6 +78,10 @@
 		display: flex;
 		flex-wrap: wrap;
 		gap: 0.375rem;
+	}
+	.which {
+		flex: 1;
+		align-self: center;
 	}
 	.presses button {
 		flex: 1;

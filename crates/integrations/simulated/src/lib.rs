@@ -1,4 +1,4 @@
-//! Simulated lights, sensors, a button and other devices, an integration for development and tests without hardware.
+//! Simulated lights, sensors, buttons and other devices, an integration for development and tests without hardware.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -85,6 +85,8 @@ impl Kept {
     }
 }
 
+const SWITCH_BUTTONS: [&str; 4] = ["On", "Up", "Down", "Off"];
+
 struct Home<'a, W> {
     output: W,
     kept: &'a Path,
@@ -139,6 +141,10 @@ impl<W: Write> Home<'_, W> {
                 "levels": unknown(measured_by("bedroom"))
             }),
             json!({ "id": "hall-button", "name": "Hall button", "kind": "button" }),
+            json!({
+                "id": "hall-switch", "name": "Hall switch", "kind": "button",
+                "buttons": SWITCH_BUTTONS
+            }),
         ];
         self.say(json!({ "type": "hello", "devices": devices }))
     }
@@ -244,6 +250,18 @@ impl<W: Write> Home<'_, W> {
                 ),
                 None => cannot(),
             });
+        }
+        if device == "hall-switch" {
+            let press = action["press"].as_str().filter(|_| kind == "press");
+            let button = action["button"]
+                .as_str()
+                .filter(|button| SWITCH_BUTTONS.contains(button));
+            let (Some(press), Some(button)) = (press, button) else {
+                return Ok(cannot());
+            };
+            let report =
+                json!({ "type": "pressed", "device": device, "button": button, "press": press });
+            return Ok((done, Some(report)));
         }
         let sensed = action["reading"]
             .as_str()

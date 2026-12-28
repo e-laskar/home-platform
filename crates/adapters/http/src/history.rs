@@ -1,7 +1,7 @@
 use crate::{
     Api,
     devices::{failure, status_of},
-    dto::{PressDto, ReadingDto, millis_since_epoch},
+    dto::{PressDto, ReadingDto, millis_since_epoch, shown_button},
 };
 use application::ports::HistoryQuery;
 use axum::{
@@ -58,6 +58,8 @@ enum ChangeDto {
     },
     Press {
         press: PressDto,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        button: Option<String>,
     },
     Reading {
         reading: ReadingDto,
@@ -133,8 +135,9 @@ impl From<(u64, Entry)> for EntryDto {
             Change::Setting(Setting::Thermostat(target)) => ChangeDto::Thermostat {
                 target: target.degrees(),
             },
-            Change::Press(press) => ChangeDto::Press {
+            Change::Press(press, which) => ChangeDto::Press {
                 press: press.into(),
+                button: which.as_ref().map(shown_button),
             },
             Change::Reading(reading) => ChangeDto::Reading {
                 reading: reading.into(),
@@ -257,7 +260,16 @@ mod tests {
                 Entry {
                     device: DeviceId::new("hall-button"),
                     at: at(1_797_548_000_100),
-                    change: Change::Press(Press::Double),
+                    change: Change::Press(Press::Double, None),
+                    cause: Cause::Device,
+                },
+            ),
+            (
+                12,
+                Entry {
+                    device: DeviceId::new("hall-switch"),
+                    at: at(1_797_548_000_090),
+                    change: Change::Press(Press::Long, domain::ButtonName::new("Off").ok()),
                     cause: Cause::Device,
                 },
             ),
@@ -305,6 +317,13 @@ mod tests {
                 "device": "hall-button",
                 "at": 1_797_548_000_100_u64,
                 "change": { "type": "press", "press": "double" },
+                "cause": { "type": "device" }
+            },
+            {
+                "id": 12,
+                "device": "hall-switch",
+                "at": 1_797_548_000_090_u64,
+                "change": { "type": "press", "press": "long", "button": "Off" },
                 "cause": { "type": "device" }
             },
             {

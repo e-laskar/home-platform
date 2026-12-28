@@ -1151,3 +1151,61 @@ fn the_large_messages_of_zigbee2mqtt_are_taken() {
     assert_eq!(options.keep_alive(), Duration::from_secs(30));
     assert_eq!(options.max_packet_size(), 16_777_216);
 }
+
+fn hue_switch(actions: &[&str]) -> Value {
+    let exposes =
+        json!([{ "type": "enum", "name": "action", "property": "action", "values": actions }]);
+    device(REMOTE, "Remote", exposes)
+}
+
+#[test]
+fn a_switch_with_several_buttons_tells_which_one_was_pressed() {
+    let (mut translator, said) = paired(json!([hue_switch(&[
+        "on_press",
+        "on_press_release",
+        "on_hold",
+        "on_hold_release",
+        "off_press",
+        "off_press_release",
+        "off_hold",
+        "off_hold_release",
+        "dial_press_release",
+    ])]));
+    let hello = json!({ "type": "hello", "devices": [
+        { "id": REMOTE, "name": "Remote", "kind": "button", "buttons": ["On", "Off"] }
+    ]});
+    assert_eq!(said, [home(hello)]);
+
+    for (action, expected) in [
+        ("on_press", None),
+        ("on_press_release", Some(("On", "short"))),
+        ("off_press", None),
+        ("off_hold", Some(("Off", "long"))),
+        ("off_hold", None),
+        ("off_hold", None),
+        ("off_hold_release", None),
+        ("off_hold", Some(("Off", "long"))),
+        ("on_hold", Some(("On", "long"))),
+        ("on_hold", None),
+        ("on_press", None),
+        ("on_hold", Some(("On", "long"))),
+        ("dial_press_release", None),
+        ("on", None),
+        ("", None),
+    ] {
+        let said = heard(
+            &mut translator,
+            "zigbee2mqtt/Remote",
+            json!({ "action": action }),
+        );
+        let expected: Vec<_> = expected
+            .map(|(button, press)| {
+                home(json!({
+                    "type": "pressed", "device": REMOTE, "button": button, "press": press
+                }))
+            })
+            .into_iter()
+            .collect();
+        assert_eq!(said, expected, "{action}");
+    }
+}

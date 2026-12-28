@@ -1,6 +1,6 @@
 use crate::{
-    Command, CommandRequest, Event, Level, Measure, Measured, OnOff, Pressed, Reading, Refusal,
-    Sense, Sensed, Setting,
+    ButtonName, Command, CommandRequest, Event, Level, Measure, Measured, OnOff, Pressed, Reading,
+    Refusal, Sense, Sensed, Setting,
 };
 use std::{collections::BTreeMap, fmt, time::SystemTime};
 
@@ -49,7 +49,7 @@ pub fn checked_name(name: &str) -> Result<&str, InvalidName> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Kind {
     Controlled(State),
     Button(Option<Pressed>),
@@ -66,6 +66,7 @@ pub struct Device {
     room: Option<String>,
     kind: Kind,
     levels: Levels,
+    buttons: Vec<ButtonName>,
 }
 
 impl Device {
@@ -105,6 +106,30 @@ impl Device {
             room: None,
             kind,
             levels: Levels::new(),
+            buttons: Vec::new(),
+        }
+    }
+
+    pub fn with_buttons(self, buttons: Vec<ButtonName>) -> Self {
+        Self { buttons, ..self }
+    }
+
+    /// The buttons of a switch that has several, and none for a single button.
+    pub fn buttons(&self) -> &[ButtonName] {
+        &self.buttons
+    }
+
+    pub fn declare_buttons(&mut self, buttons: Vec<ButtonName>) -> bool {
+        let changed = buttons != self.buttons;
+        self.buttons = buttons;
+        changed
+    }
+
+    /// Whether a press may name this button, or none for a single button.
+    pub fn has_button(&self, which: Option<&ButtonName>) -> bool {
+        match which {
+            Some(which) => self.buttons.contains(which),
+            None => self.buttons.is_empty(),
         }
     }
 
@@ -121,7 +146,7 @@ impl Device {
     }
 
     pub fn kind(&self) -> Kind {
-        self.kind
+        self.kind.clone()
     }
 
     pub fn levels(&self) -> &Levels {
@@ -193,6 +218,11 @@ impl Device {
         }))
     }
 
+    /// A light that is off is not brightened or dimmed: that would turn it on.
+    pub fn ignores(&self, request: CommandRequest) -> bool {
+        request.is_a_step() && self.on_off() == Some(OnOff::Off)
+    }
+
     pub fn command_for(&self, request: CommandRequest) -> Result<Command, Refusal> {
         match self.kind {
             Kind::Controlled(state) => state.value.command_for(request),
@@ -226,10 +256,14 @@ impl Device {
     }
 
     pub fn record_press(&mut self, pressed: Pressed) -> Result<Event, Refusal> {
+        let has_button = self.has_button(pressed.which.as_ref());
         let Kind::Button(last_press) = &mut self.kind else {
             return Err(Refusal::NotSupported);
         };
-        *last_press = Some(pressed);
+        if !has_button {
+            return Err(Refusal::NotSupported);
+        }
+        *last_press = Some(pressed.clone());
         Ok(Event::Pressed {
             device: self.id.clone(),
             pressed,
@@ -451,7 +485,11 @@ mod tests {
 
     fn pressed(press: Press, seconds: u64) -> Pressed {
         let at = SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
-        Pressed { press, at }
+        Pressed {
+            press,
+            which: None,
+            at,
+        }
     }
 
     #[test]
@@ -465,11 +503,11 @@ mod tests {
         };
 
         for press in [pressed(Press::Short, 1), pressed(Press::Short, 2)] {
-            assert_eq!(button.record_press(press), event(press));
+            assert_eq!(button.record_press(press.clone()), event(press.clone()));
             assert_eq!(button.kind(), Kind::Button(Some(press)));
         }
         let long = pressed(Press::Long, 3);
-        assert_eq!(button.record_press(long), event(long));
+        assert_eq!(button.record_press(long.clone()), event(long.clone()));
         assert_eq!(button.kind(), Kind::Button(Some(long)));
     }
 
@@ -612,5 +650,51 @@ mod tests {
                 assert_eq!(bedroom.level(measure), Some(level));
             }
         }
+    }
+
+    #[test]
+    fn a_switch_with_several_buttons_records_which_one_was_pressed() {
+        let [on, off, left] = ["On", "Off", "Left"].map(|name| ButtonName::new(name).unwrap());
+        let mut switch = hall_button();
+        assert!(switch.declare_buttons(vec![on.clone(), off.clone()]));
+        assert!(!switch.declare_buttons(vec![on.clone(), off.clone()]));
+        assert_eq!(switch.buttons(), [on, off.clone()]);
+        let press_of = |which| Pressed {
+            which,
+            ..pressed(Press::Short, 1)
+        };
+
+        assert_eq!(
+            switch.record_press(press_of(Some(off.clone()))),
+            Ok(Event::Pressed {
+                device: DeviceId::new("hall-button"),
+                pressed: press_of(Some(off.clone())),
+            })
+        );
+        for unknown in [None, Some(left)] {
+            assert_eq!(
+                switch.record_press(press_of(unknown)),
+                Err(Refusal::NotSupported)
+            );
+        }
+        assert_eq!(switch.kind(), Kind::Button(Some(press_of(Some(off)))));
+    }
+
+    #[test]
+    fn a_button_is_named_like_a_device() {
+        assert_eq!(ButtonName::new(" On ").unwrap().as_str(), "On");
+        assert_eq!(ButtonName::new(" "), Err(InvalidName));
+    }
+
+    #[test]
+    fn a_light_that_is_off_ignores_steps_but_no_other_command() {
+        let step = CommandRequest::Brighten { percent: 20 };
+        let light = |on_off| {
+            let value = dimmed(at(1, on_off), 40);
+            Device::controlled(DeviceId::new("porch"), "Porch", value)
+        };
+        assert!(light(OnOff::Off).ignores(step));
+        assert!(!light(OnOff::On).ignores(step));
+        assert!(!light(OnOff::Off).ignores(CommandRequest::TurnOn));
     }
 }

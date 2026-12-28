@@ -134,6 +134,9 @@ describe('pressing a simulated button', () => {
 			headers: { 'content-type': 'application/json' },
 			body: '{"type":"press","press":"double"}'
 		});
+
+		await pressButton('hall-switch', 'long', 'Off');
+		expect(fetchMock.mock.lastCall![1]!.body).toBe('{"type":"press","press":"long","button":"Off"}');
 	});
 
 	test('fails with a general message, since the simulator gives no reason', async () => {

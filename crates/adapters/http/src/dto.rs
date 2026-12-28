@@ -1,10 +1,10 @@
 use application::{BackupStatus, Error, Home, Place};
 use domain::{
-    Action, AlertText, Automation, AutomationId, Brightness, CommandRequest, Condition, CoverValue,
-    Crossing, Days, Device, DeviceId, InvalidName, InvalidOffset, InvalidTime, Kind, Lasting,
-    Level, LightValue, Location, Measure, OnOff, Position, Press, Pressed, Reading, Scene, SceneId,
-    SceneStep, Sense, Sensed, Setting, SunEvent, SunOffset, TimeOfDay, TimeWindow, Trigger,
-    Weekday, tenths_of,
+    Action, AlertText, Automation, AutomationId, Brightness, ButtonName, CommandRequest, Condition,
+    CoverValue, Crossing, Days, Device, DeviceId, InvalidName, InvalidOffset, InvalidTime, Kind,
+    Lasting, Level, LightValue, Location, Measure, OnOff, Position, Press, Pressed, Reading, Scene,
+    SceneId, SceneStep, Sense, Sensed, Setting, SunEvent, SunOffset, TimeOfDay, TimeWindow,
+    Trigger, Weekday, tenths_of,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -55,6 +55,9 @@ enum KindDto {
     },
     Button {
         last_press: Option<PressedDto>,
+        /// The names of its buttons, left out if it has only one.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        buttons: Vec<String>,
     },
     Contact {
         last_reading: Option<SensedDto>,
@@ -68,6 +71,8 @@ enum KindDto {
 #[derive(Serialize)]
 struct PressedDto {
     press: PressDto,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    button: Option<String>,
     at: u64,
 }
 
@@ -158,6 +163,7 @@ impl From<Device> for DeviceDto {
             }
             Kind::Button(last_press) => KindDto::Button {
                 last_press: last_press.map(PressedDto::from),
+                buttons: device.buttons().iter().map(shown_button).collect(),
             },
             Kind::Sensor { sense, last } => {
                 let last_reading = last.map(SensedDto::from);
@@ -189,11 +195,17 @@ impl From<Device> for DeviceDto {
 }
 
 impl From<Pressed> for PressedDto {
-    fn from(Pressed { press, at }: Pressed) -> Self {
-        let press = press.into();
-        let at = millis_since_epoch(at);
-        Self { press, at }
+    fn from(Pressed { press, which, at }: Pressed) -> Self {
+        Self {
+            press: press.into(),
+            button: which.as_ref().map(shown_button),
+            at: millis_since_epoch(at),
+        }
     }
+}
+
+pub(crate) fn shown_button(name: &ButtonName) -> String {
+    name.as_str().to_owned()
 }
 
 impl From<Press> for PressDto {
@@ -463,6 +475,8 @@ fn shown(time: TimeOfDay) -> String {
 enum TriggerDto {
     Press {
         device: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        button: Option<String>,
         press: PressDto,
     },
     Sensor {
@@ -508,8 +522,16 @@ impl TryFrom<TriggerDto> for Trigger {
 
     fn try_from(trigger: TriggerDto) -> Result<Self, String> {
         match trigger {
-            TriggerDto::Press { device, press } => Ok(Self::Press {
+            TriggerDto::Press {
+                device,
+                button,
+                press,
+            } => Ok(Self::Press {
                 button: DeviceId::new(device),
+                which: button
+                    .map(|name| ButtonName::new(&name))
+                    .transpose()
+                    .map_err(|invalid| invalid.to_string())?,
                 press: press.into(),
             }),
             TriggerDto::Sensor { device, reading } => Ok(Self::Sensor {
@@ -555,8 +577,13 @@ impl TryFrom<TriggerDto> for Trigger {
 impl From<Trigger> for TriggerDto {
     fn from(trigger: Trigger) -> Self {
         match trigger {
-            Trigger::Press { button, press } => Self::Press {
+            Trigger::Press {
+                button,
+                which,
+                press,
+            } => Self::Press {
                 device: button.as_str().to_owned(),
+                button: which.as_ref().map(shown_button),
                 press: press.into(),
             },
             Trigger::Sensor { sensor, reading } => Self::Sensor {
@@ -762,6 +789,12 @@ pub(crate) enum CommandDto {
     SetBrightness {
         percent: i64,
     },
+    Brighten {
+        percent: i64,
+    },
+    Dim {
+        percent: i64,
+    },
     Open,
     Close,
     Stop,
@@ -803,6 +836,8 @@ impl From<CommandDto> for CommandRequest {
             CommandDto::TurnOn => Self::TurnOn,
             CommandDto::TurnOff => Self::TurnOff,
             CommandDto::SetBrightness { percent } => Self::SetBrightness { percent },
+            CommandDto::Brighten { percent } => Self::Brighten { percent },
+            CommandDto::Dim { percent } => Self::Dim { percent },
             CommandDto::Open => Self::Open,
             CommandDto::Close => Self::Close,
             CommandDto::Stop => Self::Stop,
@@ -823,6 +858,8 @@ impl From<CommandRequest> for CommandDto {
             CommandRequest::TurnOn => Self::TurnOn,
             CommandRequest::TurnOff => Self::TurnOff,
             CommandRequest::SetBrightness { percent } => Self::SetBrightness { percent },
+            CommandRequest::Brighten { percent } => Self::Brighten { percent },
+            CommandRequest::Dim { percent } => Self::Dim { percent },
             CommandRequest::Open => Self::Open,
             CommandRequest::Close => Self::Close,
             CommandRequest::Stop => Self::Stop,
@@ -990,6 +1027,14 @@ mod tests {
             (json!({ "type": "close" }), CommandRequest::Close),
             (json!({ "type": "stop" }), CommandRequest::Stop),
             (
+                json!({ "type": "brighten", "percent": 20 }),
+                CommandRequest::Brighten { percent: 20 },
+            ),
+            (
+                json!({ "type": "dim", "percent": 20 }),
+                CommandRequest::Dim { percent: 20 },
+            ),
+            (
                 json!({ "type": "set_position", "percent": 40 }),
                 CommandRequest::SetPosition { percent: 40 },
             ),
@@ -1023,7 +1068,15 @@ mod tests {
             (Press::Long, "long"),
         ] {
             let at = at_millis(1_797_548_000_456);
-            let pressed = Device::button(hall.clone(), "Hall button", Some(Pressed { press, at }));
+            let pressed = Device::button(
+                hall.clone(),
+                "Hall button",
+                Some(Pressed {
+                    press,
+                    which: None,
+                    at,
+                }),
+            );
             let last_press = json!({ "press": name, "at": 1_797_548_000_456_u64 });
             assert_eq!(json_of(pressed)["lastPress"], last_press);
         }
@@ -1051,5 +1104,29 @@ mod tests {
                 "lastReading": { "reading": "no_motion", "at": 1_797_548_000_123_u64 }
             })
         );
+    }
+
+    #[test]
+    fn a_switch_shows_its_buttons_and_which_was_pressed_last() {
+        let named = |name| ButtonName::new(name).unwrap();
+        let last_press = Pressed {
+            press: Press::Long,
+            which: Some(named("Off")),
+            at: at_millis(1_797_548_000_456),
+        };
+        let switch = Device::button(
+            DeviceId::new("hall-switch"),
+            "Hall switch",
+            Some(last_press),
+        )
+        .with_buttons(vec![named("On"), named("Off")]);
+        let expected = json!({
+            "id": "hall-switch",
+            "name": "Hall switch",
+            "kind": "button",
+            "lastPress": { "press": "long", "button": "Off", "at": 1_797_548_000_456_u64 },
+            "buttons": ["On", "Off"]
+        });
+        assert_eq!(json_of(switch), expected);
     }
 }

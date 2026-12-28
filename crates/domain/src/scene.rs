@@ -58,10 +58,15 @@ impl Scene {
             {
                 return Err(SceneRefusal::Twice(device.clone()));
             }
-            devices
+            let known = devices
                 .iter()
                 .find(|known| known.id() == device)
-                .ok_or_else(|| SceneRefusal::Unknown(device.clone()))?
+                .ok_or_else(|| SceneRefusal::Unknown(device.clone()))?;
+            // A scene always sets the same thing.
+            if command.is_a_step() {
+                return Err(SceneRefusal::Command(device.clone(), Refusal::NotSupported));
+            }
+            known
                 .command_for(*command)
                 .map_err(|refusal| SceneRefusal::Command(device.clone(), refusal))?;
         }
@@ -127,6 +132,28 @@ mod tests {
         ] {
             let scene = Scene::new("Evening", steps).unwrap();
             assert_eq!(scene.check(&lights()), expected);
+        }
+    }
+
+    #[test]
+    fn a_scene_does_not_brighten_or_dim_by_steps() {
+        let value = Setting::Light(LightValue {
+            on_off: OnOff::On,
+            brightness: crate::Brightness::new(40).ok(),
+            white: None,
+        });
+        let reported_at = SystemTime::UNIX_EPOCH;
+        let porch = DeviceId::new("porch");
+        let light = Device::controlled(porch.clone(), "Porch", State { value, reported_at });
+        for command in [
+            CommandRequest::Brighten { percent: 20 },
+            CommandRequest::Dim { percent: 20 },
+        ] {
+            let scene = Scene::new("Evening", vec![step("porch", command)]).unwrap();
+            assert_eq!(
+                scene.check(std::slice::from_ref(&light)),
+                Err(SceneRefusal::Command(porch.clone(), Refusal::NotSupported))
+            );
         }
     }
 }
