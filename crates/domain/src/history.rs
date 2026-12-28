@@ -1,4 +1,4 @@
-use crate::{AutomationId, DeviceId, Event, Level, Press, Reading, Setting};
+use crate::{AutomationId, ButtonName, DeviceId, Event, Level, Press, Reading, Setting};
 use std::{
     fmt,
     time::{Duration, SystemTime},
@@ -11,10 +11,10 @@ pub enum Cause {
     Device,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {
     Setting(Setting),
-    Press(Press),
+    Press(Press, Option<ButtonName>),
     Reading(Reading),
     Level(Level),
 }
@@ -33,9 +33,11 @@ impl Entry {
             Event::StateChanged { device, state } => {
                 (device, state.reported_at, Change::Setting(state.value))
             }
-            Event::Pressed { device, pressed } => {
-                (device, pressed.at, Change::Press(pressed.press))
-            }
+            Event::Pressed { device, pressed } => (
+                device,
+                pressed.at,
+                Change::Press(pressed.press, pressed.which.clone()),
+            ),
             Event::Sensed { device, sensed } => {
                 (device, sensed.at, Change::Reading(sensed.reading))
             }
@@ -185,6 +187,7 @@ mod tests {
             device: button.clone(),
             pressed: Pressed {
                 press: Press::Long,
+                which: ButtonName::new("On").ok(),
                 at: at(200),
             },
         };
@@ -193,7 +196,7 @@ mod tests {
             Some(Entry {
                 device: button,
                 at: at(200),
-                change: Change::Press(Press::Long),
+                change: Change::Press(Press::Long, ButtonName::new("On").ok()),
                 cause: Cause::Device,
             })
         );

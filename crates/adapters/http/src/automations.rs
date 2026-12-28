@@ -91,6 +91,7 @@ mod tests {
 
     fn dim_living_room_on_long_press() -> Automation {
         let trigger = Trigger::Press {
+            which: None,
             button: DeviceId::new("hall-button"),
             press: Press::Long,
         };
@@ -129,6 +130,21 @@ mod tests {
         expected["id"] = json!(7);
         assert_eq!(serde_json::to_value(shown).unwrap(), expected);
 
+        let mut on_a_switch = dim_living_room_json();
+        on_a_switch["triggers"][0]["button"] = json!("Off");
+        let read: AutomationDto = serde_json::from_value(on_a_switch.clone()).unwrap();
+        let read = Automation::try_from(read).unwrap();
+        let Trigger::Press { which, .. } = &read.triggers[0] else {
+            panic!("a press starts it");
+        };
+        assert_eq!(which, &domain::ButtonName::new("Off").ok());
+        let shown = serde_json::to_value(SavedAutomationDto::from((id, read))).unwrap();
+        assert_eq!(shown["triggers"], on_a_switch["triggers"]);
+        on_a_switch["triggers"][0]["button"] = json!(" ");
+        let blank: AutomationDto = serde_json::from_value(on_a_switch).unwrap();
+        let refused = "A name must have between 1 and 40 characters";
+        assert_eq!(Automation::try_from(blank), Err(refused.to_owned()));
+
         for (press, name) in [(Press::Short, "short"), (Press::Double, "double")] {
             for (command, json) in [
                 (CommandRequest::TurnOn, json!({ "type": "turn_on" })),
@@ -136,6 +152,7 @@ mod tests {
             ] {
                 let mut automation = dim_living_room_on_long_press();
                 automation.triggers = vec![Trigger::Press {
+                    which: None,
                     button: DeviceId::new("hall-button"),
                     press,
                 }];

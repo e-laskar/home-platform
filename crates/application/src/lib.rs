@@ -8,11 +8,11 @@ pub use access::{Access, AccessError, Token};
 pub use backups::{BackupFailure, BackupStatus, Backups};
 
 use domain::{
-    Automation, AutomationId, AutomationRefusal, Cause, CommandRequest, Condition, Device,
-    DeviceId, Entry, Event, InvalidBrightness, InvalidName, InvalidPosition, InvalidTarget, Kind,
-    Level, LocalMoment, Location, Measure, Moved, Press, Pressed, Reading, Refusal, Retention,
-    Scene, SceneId, SceneRefusal, SceneStep, Sense, Sensed, Setting, State, Trigger, WhiteTones,
-    checked_name,
+    Automation, AutomationId, AutomationRefusal, ButtonName, Cause, CommandRequest, Condition,
+    Device, DeviceId, Entry, Event, InvalidBrightness, InvalidName, InvalidPosition, InvalidTarget,
+    Kind, Level, LocalMoment, Location, Measure, Moved, Press, Pressed, Reading, Refusal,
+    Retention, Scene, SceneId, SceneRefusal, SceneStep, Sense, Sensed, Setting, State, Trigger,
+    WhiteTones, checked_name,
 };
 use ports::{
     AlertFailed, Alerts, AutomationRepository, Calendar, Clock, DeviceGateway, DeviceRepository,
@@ -34,10 +34,11 @@ pub struct Announcement {
     pub levels: BTreeMap<Measure, Option<Level>>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Announced {
     Controlled(Setting),
-    Button,
+    /// With the names of its buttons, if it has several.
+    Button(Vec<ButtonName>),
     Sensor {
         sense: Sense,
         reading: Option<Reading>,
@@ -75,6 +76,8 @@ pub enum Error {
     TwiceInScene { name: String },
     EmptyScene,
     NotAButton { name: String },
+    SeveralButtons { name: String },
+    NoSuchButton { name: String, which: ButtonName },
     NeitherOnNorOff { name: String },
     NeverReports { name: String },
     NotSupported { name: String },
@@ -112,6 +115,12 @@ impl fmt::Display for Error {
             Self::TwiceInScene { name } => write!(f, "{name} is in this scene twice"),
             Self::EmptyScene => f.write_str("A scene needs a device"),
             Self::NotAButton { name } => write!(f, "{name} is not a button"),
+            Self::SeveralButtons { name } => {
+                write!(f, "{name} has several buttons: choose one")
+            }
+            Self::NoSuchButton { name, which } => {
+                write!(f, "{name} has no button {}", which.as_str())
+            }
             Self::NeverReports { name } => write!(f, "{name} does not report this"),
             Self::NeitherOnNorOff { name } => write!(f, "{name} is neither a light nor a plug"),
             Self::NotSupported { name } => write!(f, "{name} does not support this command"),
@@ -275,21 +284,22 @@ impl Home {
             .and_then(|device| device.room())
             .map(str::to_owned);
         let now = self.clock.now();
-        let known = stored.filter(|device| announced_as(device.kind(), kind));
+        let known = stored.filter(|device| announced_as(&device.kind(), &kind));
         let is_new = known.is_none();
-        let device = known.unwrap_or_else(|| match kind {
-            Announced::Controlled(value) => {
+        let device = known.unwrap_or_else(|| match &kind {
+            &Announced::Controlled(value) => {
                 let reported_at = now;
                 Device::controlled(id.clone(), name, State { value, reported_at })
             }
-            Announced::Button => Device::button(id.clone(), name, None),
-            Announced::Sensor { sense, reading } => {
+            Announced::Button(_) => Device::button(id.clone(), name, None),
+            &Announced::Sensor { sense, reading } => {
                 let last = reading.map(|reading| Sensed { reading, at: now });
                 Device::sensor(id.clone(), name, sense, last)
             }
             Announced::Climate => Device::climate(id.clone(), name),
         });
         let mut device = device.in_room(room);
+        let mut redeclared = false;
         let recorded = match kind {
             Announced::Controlled(value) => device.record(State {
                 value,
@@ -299,11 +309,16 @@ impl Home {
                 reading: Some(reading),
                 ..
             } => device.record_reading(Sensed { reading, at: now }),
-            Announced::Button | Announced::Sensor { .. } | Announced::Climate => Ok(None),
+            Announced::Button(buttons) => {
+                redeclared = device.declare_buttons(buttons);
+                Ok(None)
+            }
+            Announced::Sensor { .. } | Announced::Climate => Ok(None),
         };
         let recorded = recorded.map_err(|refusal| refused(&device, refusal))?;
         let mut events: Vec<Event> = recorded.into_iter().collect();
-        if device.declare(levels.keys().copied()) || is_new {
+        redeclared |= device.declare(levels.keys().copied());
+        if redeclared || is_new {
             events.push(Event::Appeared { device: id });
         }
         for level in levels.into_values().flatten() {
@@ -315,11 +330,17 @@ impl Home {
         self.save_and_publish(device, events, Cause::Device)
     }
 
-    pub fn record_press(&self, id: &DeviceId, press: Press) -> Result<Device, Error> {
+    pub fn record_press(
+        &self,
+        id: &DeviceId,
+        which: Option<ButtonName>,
+        press: Press,
+    ) -> Result<Device, Error> {
         let _guard = self.lock_recording();
         let mut device = self.find(id)?;
         let pressed = Pressed {
             press,
+            which,
             at: self.clock.now(),
         };
         let event = device
@@ -598,6 +619,13 @@ impl Home {
                 AutomationRefusal::NoAction => Error::NoAction,
                 AutomationRefusal::Unknown(id) => Error::UnknownDevice(id),
                 AutomationRefusal::NotAButton(id) => Error::NotAButton { name: name_of(&id) },
+                AutomationRefusal::SeveralButtons(id) => {
+                    Error::SeveralButtons { name: name_of(&id) }
+                }
+                AutomationRefusal::NoSuchButton(id, which) => {
+                    let name = name_of(&id);
+                    Error::NoSuchButton { name, which }
+                }
                 AutomationRefusal::NeverReports(id) => Error::NeverReports { name: name_of(&id) },
                 AutomationRefusal::Command(id, refusal) => command_refused(name_of(&id), refusal),
             })?;
@@ -650,10 +678,10 @@ impl Home {
     }
 }
 
-fn announced_as(known: Kind, announced: Announced) -> bool {
+fn announced_as(known: &Kind, announced: &Announced) -> bool {
     match (known, announced) {
-        (Kind::Controlled(state), Announced::Controlled(value)) => state.value.same_kind(value),
-        (Kind::Button(_), Announced::Button) | (Kind::Climate, Announced::Climate) => true,
+        (Kind::Controlled(state), Announced::Controlled(value)) => state.value.same_kind(*value),
+        (Kind::Button(_), Announced::Button(_)) | (Kind::Climate, Announced::Climate) => true,
         (Kind::Sensor { sense: known, .. }, Announced::Sensor { sense, .. }) => known == sense,
         _ => false,
     }

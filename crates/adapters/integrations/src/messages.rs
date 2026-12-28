@@ -1,7 +1,7 @@
 use application::{Announced, Announcement};
 use domain::{
-    Brightness, ColorTemperature, Command, CoverValue, DeviceId, Level, LightValue, Measure, OnOff,
-    Position, Press, Reading, Sense, Setting, Target, White, WhiteTones, tenths_of,
+    Brightness, ButtonName, ColorTemperature, Command, CoverValue, DeviceId, Level, LightValue,
+    Measure, OnOff, Position, Press, Reading, Sense, Setting, Target, White, WhiteTones, tenths_of,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -19,7 +19,7 @@ pub(crate) enum Answer {
 pub(crate) enum Incoming {
     Hello(Vec<Result<Announcement, String>>),
     State(DeviceId, Setting),
-    Pressed(DeviceId, Press),
+    Pressed(DeviceId, Option<ButtonName>, Press),
     Sensed(DeviceId, Reading),
     Measured(DeviceId, Vec<Level>),
     Answer(u64, Answer),
@@ -37,6 +37,7 @@ enum Raw {
     },
     Pressed {
         device: String,
+        button: Option<String>,
         press: PressDto,
     },
     Sensed {
@@ -143,6 +144,8 @@ enum DeviceDto {
     Button {
         id: String,
         name: String,
+        #[serde(default)]
+        buttons: Vec<String>,
     },
     Contact {
         id: String,
@@ -223,7 +226,14 @@ impl TryFrom<Raw> for Incoming {
         Ok(match raw {
             Raw::Hello { devices } => Self::Hello(devices.into_iter().map(announcement).collect()),
             Raw::State { device, state } => Self::State(DeviceId::new(device), state.try_into()?),
-            Raw::Pressed { device, press } => Self::Pressed(DeviceId::new(device), press.into()),
+            Raw::Pressed {
+                device,
+                button,
+                press,
+            } => {
+                let which = button.as_deref().map(button_name).transpose()?;
+                Self::Pressed(DeviceId::new(device), which, press.into())
+            }
             Raw::Sensed { device, reading } => Self::Sensed(DeviceId::new(device), reading.into()),
             Raw::Measured { device, levels } => {
                 let levels = levels
@@ -237,6 +247,10 @@ impl TryFrom<Raw> for Incoming {
             Raw::Failed { id, reason } => Self::Answer(id, Answer::Failed(reason)),
         })
     }
+}
+
+fn button_name(name: &str) -> Result<ButtonName, String> {
+    ButtonName::new(name).map_err(|invalid| invalid.to_string())
 }
 
 fn measure(name: &str) -> Result<Measure, String> {
@@ -280,7 +294,13 @@ fn announcement(device: Value) -> Result<Announcement, String> {
             thermostat @ Setting::Thermostat(_) => (id, name, Announced::Controlled(thermostat)),
             _ => return Err(device.to_string()),
         },
-        DeviceDto::Button { id, name } => (id, name, Announced::Button),
+        DeviceDto::Button { id, name, buttons } => {
+            let buttons = buttons
+                .iter()
+                .map(|name| button_name(name).map_err(|_| device.to_string()))
+                .collect::<Result<_, _>>()?;
+            (id, name, Announced::Button(buttons))
+        }
         DeviceDto::Contact { id, name, reading } => (id, name, sensor(Sense::Contact, reading)?),
         DeviceDto::Motion { id, name, reading } => (id, name, sensor(Sense::Motion, reading)?),
         DeviceDto::Climate { id, name } => (id, name, Announced::Climate),

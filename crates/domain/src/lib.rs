@@ -22,7 +22,7 @@ pub use automation::{
     Action, AlertText, Automation, AutomationId, AutomationRefusal, InvalidAlert, Trigger,
 };
 pub use backup::{BackupName, KEPT_BACKUPS, backups_to_forget, is_backup_time};
-pub use button::{Press, Pressed};
+pub use button::{ButtonName, Press, Pressed};
 pub use command::{Command, CommandRequest, Refusal};
 pub use condition::{Condition, Days, InvalidWindow, NoDays, TimeWindow};
 pub use device::{Device, DeviceId, InvalidName, Kind, Levels, State, checked_name};

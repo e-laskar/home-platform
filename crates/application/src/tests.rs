@@ -339,7 +339,11 @@ fn a_device_stays_in_its_room_when_announced_again_even_as_another_kind() {
     let (home, _) = home(Ok(ON));
     home.move_to_room(&kitchen(), Some("Upstairs")).unwrap();
 
-    for kind in [Announced::Button, Announced::Climate, Announced::Climate] {
+    for kind in [
+        Announced::Button(vec![]),
+        Announced::Climate,
+        Announced::Climate,
+    ] {
         let announced = home.announce(Announcement {
             id: kitchen(),
             name: "Kitchen".into(),
@@ -400,13 +404,16 @@ fn home_with_a_button() -> (Home, Arc<Recorded>) {
 fn a_press_is_stored_with_its_time_and_published() {
     let (home, events) = home_with_a_button();
 
-    let device = home.record_press(&hall_button(), Press::Double).unwrap();
+    let device = home
+        .record_press(&hall_button(), None, Press::Double)
+        .unwrap();
 
     let pressed = Pressed {
         press: Press::Double,
+        which: None,
         at: FixedClock.now(),
     };
-    assert_eq!(device.kind(), Kind::Button(Some(pressed)));
+    assert_eq!(device.kind(), Kind::Button(Some(pressed.clone())));
     assert_eq!(home.devices().unwrap(), vec![device]);
     let event = Event::Pressed {
         device: hall_button(),
@@ -418,7 +425,7 @@ fn a_press_is_stored_with_its_time_and_published() {
 #[test]
 fn a_report_of_another_kind_of_device_is_refused() {
     let (home, events) = home(Ok(ON));
-    let not_a_button = home.record_press(&kitchen(), Press::Short);
+    let not_a_button = home.record_press(&kitchen(), None, Press::Short);
     let kitchen_refuses = Error::NotSupported {
         name: "Kitchen".into(),
     };
@@ -442,7 +449,7 @@ fn a_press_of_an_unknown_device_is_rejected() {
     let (home, _) = home_with_a_button();
     let attic = DeviceId::new("attic");
 
-    let pressed = home.record_press(&attic, Press::Long);
+    let pressed = home.record_press(&attic, None, Press::Long);
 
     assert_eq!(pressed, Err(Error::UnknownDevice(attic)));
 }

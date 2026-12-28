@@ -71,6 +71,8 @@ pub(crate) fn status_of(error: &Error) -> StatusCode {
         }
         Error::NotSupported { .. }
         | Error::NotAButton { .. }
+        | Error::SeveralButtons { .. }
+        | Error::NoSuchButton { .. }
         | Error::NeitherOnNorOff { .. }
         | Error::NeverReports { .. }
         | Error::InvalidBrightness(_)

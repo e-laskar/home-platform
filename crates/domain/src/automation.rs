@@ -1,7 +1,7 @@
 use crate::{
-    CommandRequest, Condition, Crossing, Device, DeviceId, InvalidName, Kind, Lasting, Level,
-    LocalMoment, Location, Moved, Press, Reading, Refusal, SceneId, SunEvent, SunOffset, TimeOfDay,
-    device::checked_name, sun_time_in_utc_minutes,
+    ButtonName, CommandRequest, Condition, Crossing, Device, DeviceId, InvalidName, Kind, Lasting,
+    Level, LocalMoment, Location, Moved, Press, Reading, Refusal, SceneId, SunEvent, SunOffset,
+    TimeOfDay, device::checked_name, sun_time_in_utc_minutes,
 };
 use std::{fmt, time::SystemTime};
 
@@ -22,6 +22,8 @@ impl AutomationId {
 pub enum Trigger {
     Press {
         button: DeviceId,
+        /// Which button, on a switch that has several.
+        which: Option<ButtonName>,
         press: Press,
     },
     Sensor {
@@ -103,6 +105,8 @@ pub enum AutomationRefusal {
     NoAction,
     Unknown(DeviceId),
     NotAButton(DeviceId),
+    SeveralButtons(DeviceId),
+    NoSuchButton(DeviceId, ButtonName),
     NeverReports(DeviceId),
     Command(DeviceId, Refusal),
 }
@@ -197,9 +201,18 @@ impl Automation {
         };
         for trigger in &self.triggers {
             match trigger {
-                Trigger::Press { button, .. } => {
-                    if !matches!(find(button)?.kind(), Kind::Button(_)) {
+                Trigger::Press { button, which, .. } => {
+                    let device = find(button)?;
+                    if !matches!(device.kind(), Kind::Button(_)) {
                         return Err(AutomationRefusal::NotAButton(button.clone()));
+                    }
+                    if !device.has_button(which.as_ref()) {
+                        return Err(match which {
+                            Some(which) => {
+                                AutomationRefusal::NoSuchButton(button.clone(), which.clone())
+                            }
+                            None => AutomationRefusal::SeveralButtons(button.clone()),
+                        });
                     }
                 }
                 Trigger::Sensor { sensor, reading }
@@ -297,6 +310,7 @@ mod tests {
     fn pressed(button: &str, press: Press) -> Trigger {
         Trigger::Press {
             button: id(button),
+            which: None,
             press,
         }
     }
@@ -783,5 +797,43 @@ mod tests {
         assert!(twice_a_day.is_due_at(&on_21_december_at(7, 30, 60), None));
         assert!(twice_a_day.is_due_at(&on_21_december_at(19, 0, 60), None));
         assert!(!twice_a_day.is_due_at(&on_21_december_at(12, 0, 60), None));
+    }
+
+    #[test]
+    fn a_press_names_the_button_of_a_switch_that_has_several() {
+        let on = ButtonName::new("On").unwrap();
+        let off = ButtonName::new("Off").unwrap();
+        let mut devices = home();
+        devices.push(
+            Device::button(id("hall-switch"), "Hall switch", None)
+                .with_buttons(vec![on.clone(), off.clone()]),
+        );
+        let gets = |button: &str, which: Option<&ButtonName>| Trigger::Press {
+            button: id(button),
+            which: which.cloned(),
+            press: Press::Short,
+        };
+        let check = |trigger| when(vec![trigger], turn_on_kitchen()).check(&devices);
+
+        assert_eq!(check(gets("hall-switch", Some(&off))), Ok(()));
+        assert_eq!(
+            check(gets("hall-switch", None)),
+            Err(AutomationRefusal::SeveralButtons(id("hall-switch")))
+        );
+        let left = ButtonName::new("Left").unwrap();
+        assert_eq!(
+            check(gets("hall-switch", Some(&left))),
+            Err(AutomationRefusal::NoSuchButton(id("hall-switch"), left))
+        );
+        assert_eq!(
+            check(gets("hall-button", Some(&on))),
+            Err(AutomationRefusal::NoSuchButton(
+                id("hall-button"),
+                on.clone()
+            ))
+        );
+        let on_off = when(vec![gets("hall-switch", Some(&off))], turn_on_kitchen());
+        assert!(on_off.is_triggered_by(&gets("hall-switch", Some(&off))));
+        assert!(!on_off.is_triggered_by(&gets("hall-switch", Some(&on))));
     }
 }
