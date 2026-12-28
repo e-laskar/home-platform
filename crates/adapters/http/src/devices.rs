@@ -88,8 +88,10 @@ pub(crate) fn status_of(error: &Error) -> StatusCode {
         | Error::TwiceInScene { .. }
         | Error::EmptyScene
         | Error::NoAlerts
+        | Error::NoWeather
+        | Error::WeatherNeedsPlace
         | Error::NoAction => StatusCode::UNPROCESSABLE_ENTITY,
-        Error::AlertFailed(_) => StatusCode::BAD_GATEWAY,
+        Error::AlertFailed(_) | Error::WeatherFailed(_) => StatusCode::BAD_GATEWAY,
         Error::DidNotRespond { .. } => StatusCode::GATEWAY_TIMEOUT,
         Error::StorageFailed(_) | Error::BackupFailed(_) => StatusCode::INTERNAL_SERVER_ERROR,
     }

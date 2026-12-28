@@ -48,8 +48,12 @@ async fn run() -> Result<(), Box<dyn Error>> {
     )
     .map_err(|invalid| format!("HOME_PLATFORM_ALERTS: {invalid}"))?;
 
+    let weather = server::weather_from(env::var("HOME_PLATFORM_WEATHER").ok().as_deref())
+        .map_err(|invalid| format!("HOME_PLATFORM_WEATHER: {invalid}"))?;
+
     let settings = server::Settings {
         alerts,
+        weather,
         dashboard: PathBuf::from(dashboard),
         database: database.clone(),
         integrations: std::path::absolute(integrations)?,

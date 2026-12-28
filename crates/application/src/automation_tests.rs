@@ -1,5 +1,6 @@
 mod room_tests;
 mod scene_tests;
+mod weather_tests;
 
 use super::*;
 use crate::history_fake::{FailingHistory, MemoryHistory};

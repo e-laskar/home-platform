@@ -79,6 +79,16 @@ The dashboard installs as an app, with its icon and without the address bar. Ins
 
 Away from home, or when the Pi is off, the app says that the home cannot be reached, and opens it once it answers.
 
+## See the weather
+
+For the temperature and the weather outside on the Weather page, add this line to `.env`, then run `docker compose up -d`:
+
+```bash
+HOME_PLATFORM_WEATHER=https://api.open-meteo.com
+```
+
+[Open-Meteo](https://open-meteo.com) is then told where the home is, to about a kilometer. Set the location of the home on the dashboard first.
+
 ## Get alerts on the phones
 
 Automations can send alerts to phones with the [ntfy](https://ntfy.sh) app, for Android and iPhone. ntfy runs on the Pi too, so alerts stay on your network: a phone gets them at home, or once it is back.

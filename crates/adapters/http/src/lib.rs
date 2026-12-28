@@ -14,6 +14,7 @@ mod rooms;
 mod scenes;
 #[cfg(test)]
 mod testing;
+mod weather;
 
 pub use access::{Gate, require_session};
 pub use host::{OwnNames, refuse_other_websites};
@@ -60,6 +61,7 @@ pub fn router(home: Arc<Home>, feed: LiveFeed, gate: Gate, dashboard: &Path) -> 
         .route("/api/alerts/test", post(alerts::send_test_alert))
         .route("/api/backups/download", get(backups::download_backup))
         .route("/api/place", get(place::show_place).put(place::set_place))
+        .route("/api/weather", get(weather::show_weather))
         .route("/api/history", get(history::list_history))
         .route("/api/live", get(live::live))
         .with_state(Api { home, feed })

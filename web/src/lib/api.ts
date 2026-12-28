@@ -146,6 +146,45 @@ export type Command =
 	| { type: 'set_target'; target: number }
 	| { type: 'set_color_temperature'; kelvin: number; percent?: number };
 
+export type Sky = 'clear' | 'partly_cloudy' | 'cloudy' | 'fog' | 'rain' | 'snow' | 'storm';
+/** Temperatures are in °C, humidity and chances in %, wind in km/h, rain in mm, and times those of the home. */
+export type Weather = {
+	at: string;
+	temperature: number;
+	feelsLike: number;
+	humidity: number;
+	wind: number;
+	gusts: number;
+	sky: Sky;
+	isDay: boolean;
+	/** The week that starts today. */
+	days: DayForecast[];
+};
+export type DayForecast = {
+	/** As YYYY-MM-DD. */
+	date: string;
+	sky: Sky;
+	lowest: number;
+	highest: number;
+	rainChance: number | null;
+	rain: number;
+	wind: number;
+	gusts: number;
+	uv: number | null;
+	sunrise: string;
+	sunset: string;
+	hours: HourForecast[];
+};
+export type HourForecast = {
+	at: string;
+	temperature: number;
+	sky: Sky;
+	isDay: boolean;
+	rainChance: number | null;
+	rain: number;
+	wind: number;
+};
+
 const RETRY_MS = 1000;
 /** How long the home has to answer: away from it, its address may take minutes to fail on its own. */
 const ANSWER_MS = 5000;
@@ -239,6 +278,11 @@ export async function applyScene(id: number): Promise<void> {
 
 export async function sendTestAlert(): Promise<void> {
 	await send('POST', '/api/alerts/test', undefined, 'Sending the test alert failed');
+}
+
+export async function loadWeather(): Promise<Weather> {
+	const response = await send('GET', '/api/weather', undefined, 'Loading the weather failed');
+	return response.json();
 }
 
 export async function loadHistory(device?: string, before?: number): Promise<HistoryEntry[]> {

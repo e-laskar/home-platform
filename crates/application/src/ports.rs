@@ -3,7 +3,7 @@
 use crate::Place;
 use domain::{
     Automation, AutomationId, Command, Device, DeviceId, Entry, Event, LocalMoment, Scene, SceneId,
-    Setting,
+    Setting, Weather,
 };
 use std::{fmt, future::Future, pin::Pin, time::SystemTime};
 
@@ -112,6 +112,14 @@ pub trait Alerts: Send + Sync {
         title: &'a str,
         message: &'a str,
     ) -> BoxFuture<'a, Result<(), AlertFailed>>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WeatherFailed(pub String);
+
+pub trait WeatherService: Send + Sync {
+    /// Implementations must give up with `WeatherFailed` rather than wait forever.
+    fn weather_at<'a>(&'a self, place: &'a Place) -> BoxFuture<'a, Result<Weather, WeatherFailed>>;
 }
 
 /// Why a backup could not be made, in words for the people of the home.

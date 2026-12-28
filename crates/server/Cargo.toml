@@ -15,6 +15,7 @@ adapter-http.workspace = true
 adapter-integrations.workspace = true
 adapter-secrets.workspace = true
 adapter-sqlite.workspace = true
+adapter-weather.workspace = true
 application.workspace = true
 axum.workspace = true
 domain.workspace = true

@@ -5,6 +5,7 @@ use tempfile::TempDir;
 
 fn settings_in(folder: &Path) -> Settings {
     Settings {
+        weather: None,
         dashboard: PathBuf::from("no-dashboard"),
         database: folder.join("home.db"),
         integrations: PathBuf::from("no-integrations"),

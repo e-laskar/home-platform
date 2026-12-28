@@ -72,6 +72,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "adapter-weather"
+version = "0.1.0"
+dependencies = [
+ "application",
+ "axum",
+ "domain",
+ "serde",
+ "serde_json",
+ "tokio",
+ "ureq",
+]
+
+[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2933,6 +2946,7 @@ dependencies = [
  "adapter-integrations",
  "adapter-secrets",
  "adapter-sqlite",
+ "adapter-weather",
  "application",
  "axum",
  "cucumber",

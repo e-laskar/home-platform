@@ -25,6 +25,7 @@ simulated-integration = { path = "crates/integrations/simulated" }
 zigbee-integration = { path = "crates/integrations/zigbee" }
 adapter-secrets = { path = "crates/adapters/secrets" }
 adapter-sqlite = { path = "crates/adapters/sqlite" }
+adapter-weather = { path = "crates/adapters/weather" }
 axum = { version = "0.8", features = ["ws"] }
 jiff = { version = "1", features = ["tzdb-bundle-always"] }
 serde = { version = "1", features = ["derive"] }

@@ -12,9 +12,10 @@ use adapter_http::{Gate, LiveFeed};
 use adapter_integrations::{Integrations, Launch, Timing};
 use adapter_secrets::Argon2Secrets;
 use adapter_sqlite::SqliteDevices;
+use adapter_weather::OpenMeteo;
 use application::{
     Access, Backups, Home, Storage,
-    ports::{Alerts, BackupDrive, Clock, StorageFailed},
+    ports::{Alerts, BackupDrive, Clock, StorageFailed, WeatherService},
 };
 use axum::Router;
 use calendar::ZonedCalendar;
@@ -73,6 +74,7 @@ pub struct Settings {
     pub behind_https: bool,
     pub launch: Launch,
     pub alerts: Option<Arc<dyn Alerts>>,
+    pub weather: Option<Arc<dyn WeatherService>>,
     /// Where nightly backups go, a folder the home never creates, so an unplugged drive is noticed.
     pub backups: Option<PathBuf>,
     /// More folders a backup holds, such as Zigbee2MQTT's.
@@ -87,6 +89,15 @@ pub fn alerts_from(
         return Ok(None);
     };
     Ok(Some(Arc::new(Ntfy::at(address, token)?)))
+}
+
+pub fn weather_from(
+    address: Option<&str>,
+) -> Result<Option<Arc<dyn WeatherService>>, adapter_weather::InvalidAddress> {
+    match address.map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(address) => Ok(Some(Arc::new(OpenMeteo::at(address)?))),
+    }
 }
 
 pub struct Started {
@@ -152,7 +163,8 @@ pub fn app(settings: &Settings) -> Result<Started, StorageFailed> {
     );
     let home = Arc::new(
         home.with_alerts(settings.alerts.clone())
-            .with_backups(backups),
+            .with_backups(backups)
+            .with_weather(settings.weather.clone()),
     );
 
     schedule::forget_old_history(&home, SystemTime::now(), retention);
@@ -267,6 +279,15 @@ mod tests {
         assert_eq!(sent(Some("")), Ok(false));
         assert_eq!(sent(Some("https://ntfy.sh/my-home")), Ok(true));
         assert_eq!(sent(Some("ntfy.sh")), Err(InvalidAddress));
+    }
+
+    #[test]
+    fn the_weather_is_asked_only_when_told_where() {
+        let asked = |address| weather_from(address).map(|weather| weather.is_some());
+        assert_eq!(asked(None), Ok(false));
+        assert_eq!(asked(Some(" ")), Ok(false));
+        assert_eq!(asked(Some("https://api.open-meteo.com")), Ok(true));
+        assert_eq!(asked(Some("on")), Err(adapter_weather::InvalidAddress));
     }
 
     #[test]

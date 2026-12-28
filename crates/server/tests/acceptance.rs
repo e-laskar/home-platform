@@ -47,6 +47,7 @@ struct World {
     porch_connects: Vec<u16>,
     minutes_gone: i64,
     phones: Option<Phones>,
+    weather_service: Option<String>,
     /// The folder of the backups, on the "USB drive", and where it is moved when unplugged.
     drive: Option<TempDir>,
     backup_folders: Vec<PathBuf>,
@@ -133,6 +134,7 @@ impl World {
         let alerts = self.phones.as_ref().map(|phones| phones.address.as_str());
         server::Settings {
             alerts: server::alerts_from(alerts, None).unwrap(),
+            weather: server::weather_from(self.weather_service.as_deref()).unwrap(),
             dashboard: PathBuf::from("no-dashboard-files"),
             database: storage.path().join("home.db"),
             integrations,
@@ -1951,6 +1953,74 @@ async fn minutes_go_by(world: &mut World, minutes: i64) {
         let (status, _) = world.post("/api/simulator/clock", body).await;
         assert_eq!(status, 204);
     }
+}
+
+async fn weather_service(world: &mut World, answer: (u16, Value)) {
+    let (status, told) = answer;
+    let status = axum::http::StatusCode::from_u16(status).unwrap();
+    let tell = move || async move { (status, axum::Json(told)) };
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    world.weather_service = Some(format!("http://{}", listener.local_addr().unwrap()));
+    let router = axum::Router::new().route("/v1/forecast", axum::routing::get(tell));
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    world.start_server().await;
+    world.open_dashboard().await;
+}
+
+#[given(expr = "a weather service that tells {float} °C and rain")]
+async fn weather_service_tells(world: &mut World, temperature: f64) {
+    let told = json!({
+        "current": {
+            "time": "2026-12-28T12:15", "temperature_2m": temperature,
+            "apparent_temperature": 2.9, "relative_humidity_2m": 79, "weather_code": 61,
+            "wind_speed_10m": 18.7, "wind_gusts_10m": 41.8, "is_day": 1
+        },
+        "daily": {
+            "time": ["2026-12-28"], "weather_code": [61], "temperature_2m_max": [9.3],
+            "temperature_2m_min": [4.3], "precipitation_probability_max": [100],
+            "precipitation_sum": [3.3], "wind_speed_10m_max": [21.9],
+            "wind_gusts_10m_max": [45.4], "uv_index_max": [0.7],
+            "sunrise": ["2026-12-28T08:17"], "sunset": ["2026-12-28T15:58"]
+        },
+        "hourly": {
+            "time": ["2026-12-28T12:00"], "temperature_2m": [8.5], "weather_code": [61],
+            "is_day": [1], "precipitation_probability": [80], "precipitation": [1.2],
+            "wind_speed_10m": [14.1]
+        }
+    });
+    weather_service(world, (200, told)).await;
+}
+
+#[given("a weather service that is down")]
+async fn weather_service_is_down(world: &mut World) {
+    weather_service(world, (503, Value::Null)).await;
+}
+
+#[when("I look at the weather")]
+async fn look_at_the_weather(world: &mut World) {
+    let weather = world.send(reqwest::Method::GET, "/api/weather", Value::Null);
+    world.reply = Some(weather.await);
+}
+
+#[then(expr = "it is {float} °C with rain")]
+async fn it_rains(world: &mut World, temperature: f64) {
+    let (status, weather) = world.reply.as_ref().unwrap();
+    assert_eq!(*status, 200);
+    assert_eq!(weather["temperature"], temperature);
+    assert_eq!(weather["sky"], "rain");
+    assert_eq!(weather["days"][0]["highest"], 9.3);
+    assert_eq!(weather["days"][0]["hours"][0]["temperature"], 8.5);
+}
+
+#[then("I am told the weather is not known")]
+async fn weather_not_known(world: &mut World) {
+    let (status, told) = world.reply.as_ref().unwrap();
+    assert_eq!(*status, 502);
+    let message = told["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("The weather is not known: "),
+        "{message}"
+    );
 }
 
 #[given("the phones of the home get its alerts")]

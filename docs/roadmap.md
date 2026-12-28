@@ -100,3 +100,7 @@ A light whose white goes from warm to cool shows its color temperature on the da
 ## 16. The dashboard as an app
 
 Phones install the dashboard as an app, with an icon and without the address bar ([ADR 0016](adr/0016-dashboard-installed-on-phones.md)). It opens even when the home cannot be reached, says so, and connects again on its own. Done.
+
+## 17. Weather
+
+A Weather page shows the temperature and the weather outside, where the home is, now and for the week ahead: a chart of the temperature, and for each day its sky, rain, wind, UV index, sunrise and sunset, and its hours. The weather comes from Open-Meteo, only if the home is told to ask it ([ADR 0017](adr/0017-weather-from-open-meteo.md)). Done.

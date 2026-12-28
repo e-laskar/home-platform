@@ -14,6 +14,7 @@
 	import Scenes from './Scenes.svelte';
 	import Sensor from './Sensor.svelte';
 	import Thermostat from './Thermostat.svelte';
+	import Weather from './Weather.svelte';
 
 	let { onloggedout }: { onloggedout: () => void } = $props();
 
@@ -34,8 +35,10 @@
 		return roomless.length ? [...groups, { room: undefined, devices: roomless }] : groups;
 	}
 
-	function pageOf(hash: string) {
-		return hash === '#history' ? 'history' : 'home';
+	type Page = 'home' | 'weather' | 'history';
+
+	function pageOf(hash: string): Page {
+		return hash === '#history' ? 'history' : hash === '#weather' ? 'weather' : 'home';
 	}
 
 	onMount(() => {
@@ -63,11 +66,11 @@
 		}
 	}
 
-	function open(event: MouseEvent, next: 'home' | 'history') {
+	function open(event: MouseEvent, next: Page) {
 		event.preventDefault();
 		error = '';
 		page = next;
-		window.location.hash = next === 'history' ? 'history' : '';
+		window.location.hash = next === 'home' ? '' : next;
 	}
 </script>
 
@@ -83,6 +86,10 @@
 		<a href="#home" aria-current={page === 'home' ? 'page' : undefined} onclick={(event) => open(event, 'home')}>
 			<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10.5 12 4l8 6.5V20h-5.5v-6h-5v6H4z" /></svg>
 			Home
+		</a>
+		<a href="#weather" aria-current={page === 'weather' ? 'page' : undefined} onclick={(event) => open(event, 'weather')}>
+			<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18.5a4 4 0 0 1-.5-7.97 5.5 5.5 0 0 1 10.6-1.3A4.7 4.7 0 0 1 17 18.5z" /></svg>
+			Weather
 		</a>
 		<a href="#history" aria-current={page === 'history' ? 'page' : undefined} onclick={(event) => open(event, 'history')}>
 			<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M12 7v5l3.5 2" /></svg>
@@ -108,6 +115,8 @@
 		{/if}
 		{#if page === 'history'}
 			<History {home} onerror={(message) => (error = message)} />
+		{:else if page === 'weather'}
+			<Weather place={home.place} />
 		{:else}
 		{@const rooms = roomsOf(home.devices)}
 		<datalist id="rooms">
