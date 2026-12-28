@@ -207,9 +207,9 @@ jobs:
     env:
       IMAGE: ghcr.io/${{ github.repository }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-      - name: Publish the image for both architectures as latest
-        run: |
-          docker buildx imagetools create \
-            -t "$IMAGE:latest" -t "$IMAGE:${{ github.sha }}" \
-            "$IMAGE:${{ github.sha }}-amd64" "$IMAGE:${{ github.sha }}-arm64"
+      - name: Publish the image for both architectures, as latest unless a newer commit is
+        run: .github/scripts/publish.sh
