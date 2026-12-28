@@ -4,7 +4,7 @@ The home runs with Docker Compose, next to [Mosquitto](https://mosquitto.org), a
 
 ## What you need
 
-- A Raspberry Pi 4 or 5 with 2 GB of memory or more, and Raspberry Pi OS Lite, 64-bit, based on Debian 13 "trixie": its Linux sandboxes the integrations.
+- A Raspberry Pi 4 or 5 with 2 GB of memory or more, and Raspberry Pi OS Lite, 64-bit, based on Debian 13 "trixie".
 - A Zigbee USB stick that Zigbee2MQTT supports, such as a Sonoff ZBDongle-E or ZBDongle-P. Plug it into a USB 2 port, or use a short extension cable: USB 3 ports disturb Zigbee.
 - Zigbee lights, plugs, covers such as shutters, thermostats, buttons, and contact, motion, temperature and humidity sensors. [The list of devices Zigbee2MQTT supports](https://www.zigbee2mqtt.io/supported-devices/) says which ones.
 
@@ -41,9 +41,17 @@ The home asks for a password, but it is meant for your home network: do not open
 
    Put its full path in `ZIGBEE_STICK`, in `.env`. If the Pi is not reached as `raspberrypi.local`, put its name in `HOME_PLATFORM_NAME`. Put a long password of your own in `ZIGBEE2MQTT_PASSWORD`: the Zigbee2MQTT page asks for it.
 
-4. Zigbee2MQTT may need to be told which kind of stick it is. Its [adapter settings](https://www.zigbee2mqtt.io/guide/configuration/adapter-settings.html) say whether to add `adapter: ember` or `adapter: zstack` under `serial` in `zigbee2mqtt/configuration.yaml`.
+4. Zigbee2MQTT may need to be told which kind of stick it is. Its [adapter settings](https://www.zigbee2mqtt.io/guide/configuration/adapter-settings.html) say whether to add `adapter: ember`, `adapter: zstack` or, for a ConBee, `adapter: deconz` under `serial` in `zigbee2mqtt/configuration.yaml`.
 
-5. Start everything:
+5. The home runs integrations in a sandbox that needs Landlock, which the Linux of Raspberry Pi OS is built without. Check yours:
+
+   ```bash
+   grep LANDLOCK /boot/config-$(uname -r)
+   ```
+
+   If it says `CONFIG_SECURITY_LANDLOCK is not set`, integrations do not start unless you add `HOME_PLATFORM_SANDBOX=off` to `.env`. They can then read the home's data and reach the network freely, though still inside the container: run only integrations you trust.
+
+6. Start everything:
 
    ```bash
    docker compose up -d
@@ -51,7 +59,7 @@ The home asks for a password, but it is meant for your home network: do not open
 
    The home is at <https://raspberrypi.local>, and Zigbee2MQTT at <https://raspberrypi.local:8443>.
 
-6. Open the home right away and choose its password: until then, anyone on the network could choose it. Everyone in the household logs in with it, once per device.
+7. Open the home right away and choose its password: until then, anyone on the network could choose it. Everyone in the household logs in with it, once per device.
 
 ## Trust the certificate
 
@@ -181,4 +189,4 @@ docker compose logs zigbee2mqtt
 
 Logs are kept to 30 MB a service, so they do not fill the SD card.
 
-If the logs say an integration is not started because this system cannot sandbox it, update the Pi and Docker: the sandbox needs Linux 6.7 or later, which Raspberry Pi OS "trixie" has.
+If the logs say an integration is not started because this system cannot sandbox it, its Linux is older than 6.7 or built without Landlock, as Raspberry Pi OS is: see step 5 of the installation.

@@ -124,6 +124,7 @@ impl FakeZigbee2Mqtt {
             .collect();
         let mut options = MqttOptions::new("fake-zigbee2mqtt", "127.0.0.1", port);
         options.set_keep_alive(Duration::from_secs(5));
+        options.set_max_packet_size(1024 * 1024, 1024 * 1024);
         let (client, mut events) = AsyncClient::new(options, 64);
         let fake = Self {
             _broker: broker,
@@ -159,6 +160,7 @@ impl FakeZigbee2Mqtt {
             .iter()
             .map(|device| device.name.clone())
             .collect();
+        fake.publish_definitions().await;
         fake.publish_devices().await;
         for name in names {
             fake.publish(
@@ -176,6 +178,13 @@ impl FakeZigbee2Mqtt {
             .publish(topic, QoS::AtLeastOnce, retain, payload.to_string())
             .await
             .unwrap();
+    }
+
+    /// As large as the one the real Zigbee2MQTT publishes before any device is paired.
+    async fn publish_definitions(&self) {
+        let definitions = json!({ "clusters": "x".repeat(230_000) });
+        self.publish("zigbee2mqtt/bridge/definitions", definitions, true)
+            .await;
     }
 
     async fn publish_devices(&self) {

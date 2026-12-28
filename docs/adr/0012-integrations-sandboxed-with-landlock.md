@@ -16,7 +16,7 @@ Integrations run inside [Landlock](https://landlock.io), the sandbox Linux offer
 - An integration may read and run the system's programs and libraries (`/usr`, `/lib`, `/lib64`, `/bin`, `/sbin`, `/etc`) and its own program. It may read and write only its data folder and `/dev/null`.
 - It may open TCP connections only to the ports it is allowed, and listen on none. A file next to the program, `<name>.permissions.json`, allows them, and may allow reading more paths: `{"connect": [1883], "read": ["/dev/ttyACM0"]}`. Without the file, it has no network.
 - It cannot send signals to the server or to other programs, when Linux 6.12 or later allows it.
-- Landlock restricts TCP from Linux 6.7. On an older Linux, an integration is not started, and the logs say why. `HOME_PLATFORM_SANDBOX=off` runs them unsandboxed, at the user's risk.
+- Landlock restricts TCP from Linux 6.7. On an older Linux, an integration is not started, and the logs say why. `HOME_PLATFORM_SANDBOX=off` runs them unsandboxed, at the user's risk. So it is on Raspberry Pi OS, whose Linux is built without Landlock.
 
 ## Consequences
 
